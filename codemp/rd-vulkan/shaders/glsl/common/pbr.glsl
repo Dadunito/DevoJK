@@ -313,8 +313,9 @@
 						continue;
 					float slotL = floor( light.origin.w / 100.0 ) - 1.0;
 					float channelL = floor( mod( light.origin.w, 100.0 ) / 10.0 ) - 1.0;
-					if ( slotL < 0.0 || slotL >= u_lights.devo_lamp_shadow_params.x || channelL < 0.0 )
+					if ( channelL < 0.0 )
 						continue;
+					bool shadowSlot = slotL >= 0.0 && slotL < u_lights.devo_lamp_shadow_params.x;
 					vec3  Ll = light.origin.xyz - position;
 					float d2 = dot( Ll, Ll );
 					float r2 = light.radius * light.radius;
@@ -325,10 +326,16 @@
 					vec4 layer = channelL < 3.5 ? devoMask : devoMask2;
 					float c = mod( channelL, 4.0 );
 					float vis = c < 0.5 ? layer.r : ( c < 1.5 ? layer.g : ( c < 2.5 ? layer.b : layer.a ) );
-					float strength = u_lights.devo_lamp_shadow[int( slotL ) * 2 + 1].w;
-					float blocked = ( 1.0 - DevoLampShadow( int( slotL ), position, vertexNormal, light.origin.xyz ) ) * strength;
-					float NLl = clamp( dot( vertexNormal, Ll ), 0.0, 1.0 );
-					outColor -= light.color * ( att * NLl * vis * blocked ) * diffuse;
+					float NLgeom = clamp( dot( vertexNormal, Ll ), 0.0, 1.0 );
+					float NLbump = clamp( dot( N, Ll ), 0.0, 1.0 );
+					// the baked light turned to the normal map: only the difference, so the
+					// brightness stays as baked and the bumps show
+					outColor += light.color * ( att * vis * ( NLbump - NLgeom ) ) * diffuse;
+					if ( shadowSlot ) {
+						float strength = u_lights.devo_lamp_shadow[int( slotL ) * 2 + 1].w;
+						float blocked = ( 1.0 - DevoLampShadow( int( slotL ), position, vertexNormal, light.origin.xyz ) ) * strength;
+						outColor -= light.color * ( att * NLbump * vis * blocked ) * diffuse;
+					}
 					continue;
 				}
 				if ( devoLamp && !devoAllowed ) {
@@ -424,12 +431,16 @@
 			// DevoGI low spec: where a character blocks the sun, the sun's baked light comes
 			// back out - as much as the bake says this spot sees the sun (devoSunVis), so a
 			// shadow never shows under a roof. The sun's shadow map holds the characters only.
-			if ( devoLow && dot( vertexNormal, u_lights.devo_sun_dir.xyz ) > 0.0 )
+			// The baked sun is also turned to the normal map per pixel (only the difference),
+			// so sunlit bumps show as in high spec.
+			if ( devoLow && dot( vertexNormal, u_lights.devo_sun_dir.xyz ) > 0.0 && devoSunVis > 0.0 )
 			{
 				vec3  L  = u_lights.devo_sun_dir.xyz;
 				float blockedVis = CalcDevoSunShadow( position, vertexNormal, L, 1.0, false );
-				float NL = clamp( dot( vertexNormal, L ), 0.0, 1.0 );
-				outColor -= u_lights.devo_sun_color.rgb * diffuse * ( NL * devoSunVis * ( 1.0 - blockedVis ) );
+				float NLgeom = clamp( dot( vertexNormal, L ), 0.0, 1.0 );
+				float NLbump = clamp( dot( N, L ), 0.0, 1.0 );
+				outColor += u_lights.devo_sun_color.rgb * diffuse * ( devoSunVis * ( NLbump - NLgeom ) );
+				outColor -= u_lights.devo_sun_color.rgb * diffuse * ( NLbump * devoSunVis * ( 1.0 - blockedVis ) );
 			}
 
 			// DevoGI: the sun, live, with its baked shadow (devoSunVis) until the

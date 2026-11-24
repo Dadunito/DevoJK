@@ -1109,9 +1109,8 @@ int R_DevoGI_LampShadowViews( viewParms_t *out, int maxViews )
 	// (low spec: only light sources with a baked mask - the shadow takes their baked
 	// light back out, and only the mask knows where that light is)
 	for ( const dgFixture &fx : gi_live.fixtures )
-		// low spec: only the lights the mapper placed (light entities), and only those with
-		// a mask - a rough, cheap approximation; everything else's light is simply baked
-		if ( !gi_lowShadows || ( fx.maskChannel >= 0 && fx.shader < 0 ) )
+		// low spec: only light sources with a mask (it says where their baked light is)
+		if ( !gi_lowShadows || fx.maskChannel >= 0 )
 			consider( fx.origin, fx.reach, Q_max( fx.rgb[0], Q_max( fx.rgb[1], fx.rgb[2] ) ), fx.maskChannel >= 0 );
 	for ( int i = 0; !gi_lowShadows && i < tr.refdef.num_dlights; i++ ) {
 		const dlight_t &dl = tr.refdef.dlights[i];
@@ -1450,24 +1449,60 @@ void R_DevoGI_FillLights( const trRefdef_t *refdef, vkUniformLight_t *u )
 	if ( room <= 0 )
 		return;
 
-	// low spec: no live light at all - only the light sources with a character's shadow
-	// view go in, for the shader to take their baked light out where a character blocks it
+	/*
+	Low spec: no live light at all. In go the light sources with a character's shadow
+	view (the shader takes their baked light out where a character blocks it) and the
+	few strongest light sources around the camera, whose baked light the shader turns
+	per pixel to the surfaces' normal maps - the bumps that high spec's live light
+	shows, at the brightness the bake gave. All of them need a mask: it says where
+	their baked light is.
+	*/
 	if ( gi_lowShadows ) {
-		for ( int k = 0; k < lampSlots && (int)u->num_lights < maxLights; k++ ) {
-			const dgFixture *fx = NULL;
-			for ( const dgFixture &f : gi_live.fixtures )
-				if ( DistanceSquared( f.origin, gi_lampShadow[k].origin ) < 0.01f ) { fx = &f; break; }
-			if ( !fx || fx->maskChannel < 0 || fx->maskChannel >= dgLiveLighting::maskLayers * 4 )
-				continue;
+		if ( !gi_lowMasks )
+			return;
+		auto addFixture = [&]( const dgFixture &fx, int slot ) {
+			if ( fx.maskChannel < 0 || fx.maskChannel >= dgLiveLighting::maskLayers * 4 || (int)u->num_lights >= maxLights )
+				return;
 			vkUniformLightEntry_t &e = u->light[u->num_lights++];
-			VectorCopy( fx->origin, e.origin );
-			const bool area = fx->halfU > 0 || fx->halfV > 0;
-			e.origin[3] = ( area ? 1.0f : 2.0f ) + 10.0f * ( fx->maskChannel + 1 ) + 100.0f * ( k + 1 );
-			VectorScale( fx->rgb, shift, e.color );
-			e.radius = fx->reach;
-			VectorCopy( fx->normal, e.normal );
-			e.normal[3] = 16.0f + 4.0f * fx->halfU * fx->halfV / (float)M_PI;
+			VectorCopy( fx.origin, e.origin );
+			const bool area = fx.halfU > 0 || fx.halfV > 0;
+			e.origin[3] = ( area ? 1.0f : 2.0f ) + 10.0f * ( fx.maskChannel + 1 ) + ( slot >= 0 ? 100.0f * ( slot + 1 ) : 0.0f );
+			VectorScale( fx.rgb, shift, e.color );
+			e.radius = fx.reach;
+			VectorCopy( fx.normal, e.normal );
+			e.normal[3] = 16.0f + 4.0f * fx.halfU * fx.halfV / (float)M_PI;
+		};
+		std::vector<char> added( gi_live.fixtures.size(), 0 );
+		for ( int k = 0; k < lampSlots; k++ ) {
+			for ( size_t f = 0; f < gi_live.fixtures.size(); f++ ) {
+				if ( DistanceSquared( gi_live.fixtures[f].origin, gi_lampShadow[k].origin ) < 0.01f ) {
+					addFixture( gi_live.fixtures[f], k );
+					added[f] = 1;
+					break;
+				}
+			}
 		}
+		// the strongest few around the camera, for the normal maps
+		const int bumpLights = 4;
+		static std::vector<std::pair<float, int>> closeBy;
+		closeBy.clear();
+		for ( size_t f = 0; f < gi_live.fixtures.size(); f++ ) {
+			const dgFixture &fx = gi_live.fixtures[f];
+			if ( added[f] || fx.maskChannel < 0 )
+				continue;
+			const float d2 = DistanceSquared( fx.origin, refdef->vieworg );
+			if ( d2 > fx.reach * fx.reach )
+				continue;
+			const float power = Q_max( fx.rgb[0], Q_max( fx.rgb[1], fx.rgb[2] ) );
+			closeBy.push_back( std::make_pair( power / ( d2 + 128.0f * 128.0f ), (int)f ) );
+		}
+		if ( (int)closeBy.size() > bumpLights ) {
+			std::nth_element( closeBy.begin(), closeBy.begin() + bumpLights, closeBy.end(),
+				[]( const std::pair<float, int> &a, const std::pair<float, int> &b ) { return a.first > b.first; } );
+			closeBy.resize( bumpLights );
+		}
+		for ( const auto &n : closeBy )
+			addFixture( gi_live.fixtures[n.second], -1 );
 		return;
 	}
 
