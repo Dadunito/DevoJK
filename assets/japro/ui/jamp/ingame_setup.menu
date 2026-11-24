@@ -942,7 +942,7 @@
 			forecolor			.615 .615 .956 1
 			descText			"Change the aspect ratio."
 			cvarTest			ui_aspectratio
-			showCvar			{ -1 }
+			showCvar			{ "-1" }
 			visible				0
 
 			mouseenter			{ show highlight2 }
@@ -979,7 +979,7 @@
 			forecolor			.615 .615 .956 1
 			descText			"Change the aspect ratio."
 			cvarTest			ui_aspectratio
-			hideCvar			{ -1 }
+			hideCvar			{ "-1" }
 			visible				0
 
 			mouseenter			{ show highlight2 }
@@ -1198,7 +1198,7 @@
 			forecolor			.615 .615 .956 1
 			descText			"Draw the game at a share of the desktop resolution, stretched to the screen. Below 100% is faster, above 100% sharper."
 			cvarTest			ui_aspectratio
-			showCvar			{ -1 }
+			showCvar			{ "-1" }
 			visible				0
 
 			mouseenter			{ show highlight3 }
