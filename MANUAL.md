@@ -122,7 +122,7 @@ For the console or an autoexec.
 | `r_devoGI_rebuild` | 0 | Set to 1 to bake the next map again |
 | `r_devoGI_sunShadow` | 1 | Live sun shadows (high spec) |
 | `r_devoGI_sunStrength` | 1 | Brightness of the live sun (high spec), no rebake needed |
-| `r_bloom_threshold` / `r_bloom_intensity` | 0.85 / 0.2 | With bloom on: how bright a spot must be to glow, and how strongly |
+| `r_bloom_intensity` | 0.03 | With bloom on: how strongly bright spots glow (0.005 subtle, 0.08 very strong) |
 | `r_devoGI_sunShadowSize` | 2048 | Sun shadow detail |
 | `r_devoGI_sunShadowRange` / `...RangeFar` | 768 / 4096 | Reach of the sharp and the coarse sun shadows |
 | `r_devoGI_lampShadows` | 4 | Lights close to you that throw moving shadows, 0 to 4 |

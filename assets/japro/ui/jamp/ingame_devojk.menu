@@ -832,29 +832,11 @@
 		}
 		itemDef
 		{
-			name				dvj_r_bloom_threshold
-			type				ITEM_TYPE_SLIDER
-			group				page_vulkan
-			text				"Bloom threshold *"
-			rect				326 286 290 12
-			textalign			ITEM_ALIGN_RIGHT
-			textalignx			167
-			textaligny			-3
-			font				2
-			textscale			0.55
-			forecolor			1 .682 0 1
-			descText			"How bright a spot must be to bloom. Lower: more of the picture glows."
-			visible				1
-			cvarfloat			"r_bloom_threshold" 0.85 0.5 1.0
-			action { play "sound/interface/button1.wav" }
-		}
-		itemDef
-		{
 			name				dvj_r_bloom_intensity
 			type				ITEM_TYPE_SLIDER
 			group				page_vulkan
 			text				"Bloom strength *"
-			rect				326 299 290 12
+			rect				326 286 290 12
 			textalign			ITEM_ALIGN_RIGHT
 			textalignx			167
 			textaligny			-3
@@ -863,7 +845,7 @@
 			forecolor			1 .682 0 1
 			descText			"How strongly bright spots glow."
 			visible				1
-			cvarfloat			"r_bloom_intensity" 0.2 0.05 1.0
+			cvarfloat			"r_bloom_intensity" 0.03 0.005 0.08
 			action { play "sound/interface/button1.wav" }
 		}
 		itemDef
@@ -872,7 +854,7 @@
 			type				ITEM_TYPE_MULTI
 			group				page_vulkan
 			text				"Lens flares"
-			rect				326 312 290 12
+			rect				326 299 290 12
 			textalign			ITEM_ALIGN_RIGHT
 			textalignx			167
 			textaligny			-3
@@ -891,7 +873,7 @@
 			type				ITEM_TYPE_MULTI
 			group				page_vulkan
 			text				"Draw the sun"
-			rect				326 325 290 12
+			rect				326 312 290 12
 			textalign			ITEM_ALIGN_RIGHT
 			textalignx			167
 			textaligny			-3
@@ -910,7 +892,7 @@
 			type				ITEM_TYPE_MULTI
 			group				page_vulkan
 			text				"Fast sky"
-			rect				326 338 290 12
+			rect				326 325 290 12
 			textalign			ITEM_ALIGN_RIGHT
 			textalignx			167
 			textaligny			-3
@@ -929,7 +911,7 @@
 			type				ITEM_TYPE_MULTI
 			group				page_vulkan
 			text				"Fog"
-			rect				326 351 290 12
+			rect				326 338 290 12
 			textalign			ITEM_ALIGN_RIGHT
 			textalignx			167
 			textaligny			-3
@@ -948,7 +930,7 @@
 			type				ITEM_TYPE_MULTI
 			group				page_vulkan
 			text				"Grass and sprites *"
-			rect				326 364 290 12
+			rect				326 351 290 12
 			textalign			ITEM_ALIGN_RIGHT
 			textalignx			167
 			textaligny			-3
@@ -967,7 +949,7 @@
 			type				ITEM_TYPE_MULTI
 			group				page_vulkan
 			text				"Patch stitching"
-			rect				326 377 290 12
+			rect				326 364 290 12
 			textalign			ITEM_ALIGN_RIGHT
 			textalignx			167
 			textaligny			-3
@@ -986,7 +968,7 @@
 			type				ITEM_TYPE_MULTI
 			group				page_vulkan
 			text				"Marks on models"
-			rect				326 390 290 12
+			rect				326 377 290 12
 			textalign			ITEM_ALIGN_RIGHT
 			textalignx			167
 			textaligny			-3
@@ -1005,7 +987,7 @@
 			type				ITEM_TYPE_MULTI
 			group				page_vulkan
 			text				"Dithering"
-			rect				326 403 290 12
+			rect				326 390 290 12
 			textalign			ITEM_ALIGN_RIGHT
 			textalignx			167
 			textaligny			-3
