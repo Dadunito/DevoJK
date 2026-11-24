@@ -967,6 +967,17 @@ int R_DevoGI_LampShadowViews( viewParms_t *out, int maxViews )
 		}
 		if ( !R_inPVS( tr.refdef.vieworg, origin, NULL ) )
 			return;
+		// its light must reach into the view (unless the camera stands inside its reach):
+		// shadows behind the player or off to the side are not drawn at all
+		if ( dist > reach ) {
+			vec3_t d;
+			VectorSubtract( origin, tr.refdef.vieworg, d );
+			const float halfFov = DEG2RAD( Q_max( tr.refdef.fov_x, tr.refdef.fov_y ) * 0.5f );
+			const float toAxis = acosf( Com_Clamp( -1.0f, 1.0f, DotProduct( d, tr.refdef.viewaxis[0] ) / dist ) );
+			const float sphere = asinf( Com_Clamp( 0.0f, 1.0f, reach / dist ) );
+			if ( toAxis - sphere > halfFov )
+				return;
+		}
 		// how much of its light falls on the things that move
 		float lit = 0.0f;
 		for ( const mover &m : movers ) {
@@ -1155,7 +1166,10 @@ int R_DevoGI_LampShadowViews( viewParms_t *out, int maxViews )
 		// full strength within three quarters of the range, fading out towards its edge
 		// (measured to the nearest point of the light's reach, as the selection does)
 		const float byDistance = Com_Clamp( 0.0f, 1.0f, ( reachOut + c.reach - c.dist ) / ( reachOut * 0.25f ) );
-		const float next = Q_min( 1.0f, f.fade + dt / fadeInTime );
+		// right by the light its shadows come almost at once; further off they ease in
+		const float closeness = Com_Clamp( 0.0f, 1.0f, 1.0f - c.dist / Q_max( 1.0f, c.reach ) );
+		const float timeIn = fadeInTime + ( 0.15f - fadeInTime ) * closeness;
+		const float next = Q_min( 1.0f, f.fade + dt / timeIn );
 		if ( addLight( c.origin, c.reach, c.itemsOnly, byDistance * ease( next ), p.sides ) ) {
 			f.fade = next;
 			f.reach = c.reach;
@@ -1163,9 +1177,13 @@ int R_DevoGI_LampShadowViews( viewParms_t *out, int maxViews )
 			f.strength = byDistance;
 		}
 	};
-	// 1. picked lights that already have their slot
+	// a light the camera stands well within the reach of: its shadows must show now
+	auto isClose = [&]( const pick &p ) {
+		return cand[p.cand].dist < cand[p.cand].reach * 0.75f;
+	};
+	// 1. picked lights that already have their slot, and close newcomers
 	for ( const pick &p : picks )
-		if ( fades[p.fade].fade > 0.0f )
+		if ( fades[p.fade].fade > 0.0f || isClose( p ) )
 			fadeIn( p );
 	// 2. lights no longer picked: they keep their slot while they fade out (also with
 	// nothing moving near them any more - the fade also eases a near light's live part)
@@ -1177,9 +1195,9 @@ int R_DevoGI_LampShadowViews( viewParms_t *out, int maxViews )
 		if ( f.fade > 0.0f )
 			addLight( f.origin, f.reach, f.itemsOnly, f.strength * ease( f.fade ), sidesOf( f.origin, f.reach, f.itemsOnly ) );
 	}
-	// 3. newcomers, in the slots left
+	// 3. the other newcomers, in the slots left
 	for ( const pick &p : picks )
-		if ( fades[p.fade].fade <= 0.0f )
+		if ( fades[p.fade].fade <= 0.0f && !isClose( p ) )
 			fadeIn( p );
 	// forget the lights that have faded out completely
 	for ( size_t i = 0; i < fades.size(); ) {
