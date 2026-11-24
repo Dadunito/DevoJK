@@ -414,6 +414,7 @@ through a wall.
 */
 static bool					gi_lowShadows;
 static int					gi_maskPageSize;	// the masks' page size (low spec: half the lightmaps')
+static bool					gi_lowMasks;		// low spec: the bake has light source masks (they are freed once uploaded)
 
 // the sun's real-time shadow maps, two cascades (see R_DevoGI_SunShadowView)
 static float				gi_shadowMvp[2][16];	// world -> each cascade, as last drawn
@@ -485,6 +486,7 @@ byte *R_DevoGI_Process( const char *mapName, const byte *fileBase, const dheader
 	gi_smoothMapNormals = false;
 	gi_liveActive = false;
 	gi_lowShadows = false;
+	gi_lowMasks = false;
 	gi_live = dgLiveLighting();
 	gi_liveAlpha.clear();
 	gi_shadowValid[0] = gi_shadowValid[1] = false;
@@ -670,6 +672,7 @@ byte *R_DevoGI_Process( const char *mapName, const byte *fileBase, const dheader
 		gi_livePageSize = ps;
 		gi_maskPageSize = bs;
 		gi_lowShadows = true;
+		gi_lowMasks = !result.live.lampMask.empty();
 		ri.Printf( PRINT_ALL, "DevoGI: low spec: everything baked, characters cast real-time shadows%s\n",
 			result.live.lampMask.empty() ? " from the sun (this bake has no light source masks yet: rebake for those indoors)" : " from the sun and the light sources" );
 	}
@@ -712,6 +715,17 @@ qboolean R_DevoGI_LiveActive( void )
 qboolean R_DevoGI_LowShadows( void )
 {
 	return gi_lowShadows ? qtrue : qfalse;
+}
+
+/*
+DevoGI draws the characters' shadows itself (high spec, or low spec with
+r_devoGI_lowShadows): then the game's old stencil and projected shadows (cg_shadows 2
+and 3) stay off - they know nothing about where the light comes from and show
+through floors and walls.
+*/
+qboolean R_DevoGI_OwnShadows( void )
+{
+	return ( gi_liveActive || gi_lowShadows ) ? qtrue : qfalse;
 }
 
 // how many lightmap pixels one lamp mask pixel covers per side (low spec: 2)
@@ -990,7 +1004,8 @@ int R_DevoGI_LampShadowViews( viewParms_t *out, int maxViews )
 {
 	gi_numLampShadows = 0;
 	Com_Memset( gi_lampShadowValid, 0, sizeof( gi_lampShadowValid ) );
-	const int wanted = Com_Clampi( 0, DEVO_LAMP_SHADOW_MAX, r_devoGI_lampShadows->integer );
+	// (low spec: two lights at most, it is all about speed there)
+	const int wanted = Com_Clampi( 0, gi_lowShadows ? 2 : DEVO_LAMP_SHADOW_MAX, r_devoGI_lampShadows->integer );
 	if ( !( gi_liveActive || gi_lowShadows ) || !vk_devoShadow.active || !tr.world || wanted <= 0
 		|| ( tr.refdef.rdflags & RDF_NOWORLDMODEL ) )
 		return 0;
@@ -1094,7 +1109,9 @@ int R_DevoGI_LampShadowViews( viewParms_t *out, int maxViews )
 	// (low spec: only light sources with a baked mask - the shadow takes their baked
 	// light back out, and only the mask knows where that light is)
 	for ( const dgFixture &fx : gi_live.fixtures )
-		if ( !gi_lowShadows || fx.maskChannel >= 0 )
+		// low spec: only the lights the mapper placed (light entities), and only those with
+		// a mask - a rough, cheap approximation; everything else's light is simply baked
+		if ( !gi_lowShadows || ( fx.maskChannel >= 0 && fx.shader < 0 ) )
 			consider( fx.origin, fx.reach, Q_max( fx.rgb[0], Q_max( fx.rgb[1], fx.rgb[2] ) ), fx.maskChannel >= 0 );
 	for ( int i = 0; !gi_lowShadows && i < tr.refdef.num_dlights; i++ ) {
 		const dlight_t &dl = tr.refdef.dlights[i];
@@ -1364,7 +1381,7 @@ void R_DevoGI_FillLights( const trRefdef_t *refdef, vkUniformLight_t *u )
 	// lamp tiers: the lamps' light and soft shadows are baked into the live layer, so on
 	// lightmapped surfaces a live lamp only adds its highlights, inside its baked mask
 	// (low spec: the masks only say where a character's shadow may take light out)
-	u->devo_shadow_offset[3] = ( gi_live.lampsBaked || ( gi_lowShadows && !gi_live.lampMask.empty() ) ) ? 1.0f : 0.0f;
+	u->devo_shadow_offset[3] = ( gi_live.lampsBaked || ( gi_lowShadows && gi_lowMasks ) ) ? 1.0f : 0.0f;
 	// how much the final gamma pass scales the picture up (overbright), so the shader knows
 	// where on-screen white is and can roll the brightest live light off before it clips
 	u->devo_shadow_offset[2] = (float)( 1 << tr.overbrightBits );

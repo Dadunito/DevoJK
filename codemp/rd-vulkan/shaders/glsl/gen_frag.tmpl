@@ -417,6 +417,16 @@ void main() {
 			// the surface colour is the plain texture and the vertex colour is the light.
 			#if !defined(USE_CL0_IDENT) && !defined(USE_TX1) && !defined(USE_TX2)
 				diffuse = vec4( texture( texture0, tc0 ).rgb, base.a );
+				// low spec: a character's shadow on a map model (a ship, a crate) takes the
+				// sun back out as well. Such a model has no lightmap to say how much sun a spot
+				// sees, but its baked vertex colour holds the sun where the vertex saw it:
+				// about as bright as full sun at this angle means sunlit, much darker means shade
+				if ( devoLow ) {
+					const vec3 lumaW = vec3( 0.2126, 0.7152, 0.0722 );
+					float sunHere = dot( lumaW, u_lights.devo_sun_color.rgb ) * max( dot( normalize( var_Normal.xyz ), u_lights.devo_sun_dir.xyz ), 0.0 );
+					devoSunVis = sunHere > 1e-4 ? clamp( ( dot( lumaW, frag_color0.rgb ) / sunHere - 0.4 ) / 0.6, 0.0, 1.0 ) : 0.0;
+					devoLowSurface = true;
+				}
 				// DevoGI high spec: the vertex colour is bounce light only (from the light
 				// probes, see R_DevoGI_PatchVertexColors), so the sun and the light sources
 				// are drawn live here, with their real-time shadows, as on players

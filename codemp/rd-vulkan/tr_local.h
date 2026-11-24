@@ -2899,6 +2899,7 @@ int			R_DevoGI_LampShadowViews( viewParms_t *out, int maxViews );
 qboolean	R_DevoGI_IsPickup( const refEntity_t *e );
 qboolean	R_DevoGI_IsCharacter( const refEntity_t *e );
 qboolean	R_DevoGI_LowShadows( void );
+qboolean	R_DevoGI_OwnShadows( void );
 int			R_DevoGI_LampMaskScale( int lightmapSize );
 void		RB_DrawDevoShadowViews( void );
 
