@@ -2298,7 +2298,9 @@ static void gi_bounce_character( const giBake &bake, const std::vector<gvec3> &t
 		if ( l <= 1e-6f )
 			return;
 		if ( around > 1e-6f )
-			c = c * Com_Clamp( 0.55f, 1.7f, powf( l / around, contrast ) );
+			// darker spots may get much darker, brighter ones only a little brighter: lifting
+			// the sunlit ground outdoors by more washed it out
+			c = c * Com_Clamp( 0.55f, 1.2f, powf( l / around, contrast ) );
 		const float l2 = gi_luma( c );
 		c = gmax( gvec3( l2, l2, l2 ) + ( c - gvec3( l2, l2, l2 ) ) * bleed, gvec3( 0, 0, 0 ) );
 		const float l3 = gi_luma( c );
