@@ -328,7 +328,7 @@ static_assert( sizeof( dsurface_t ) == 148, "dsurface_t must match the BSP file"
 #include <vector>
 
 // Bump this whenever the bake changes in a way that should invalidate old .devogi files.
-#define DEVOGI_VERSION		24
+#define DEVOGI_VERSION		25
 
 #define DEVOGI_BSP_LM_SIZE	128			// lightmap page size stored in every Q3/JA BSP
 #define DEVOGI_LM_SIZE		gi_lmSize	// page size we are baking right now (128 * scale)
@@ -2041,6 +2041,41 @@ so it works on a coarse grid: one texel in every 'step' of the lightmap each way
 texel then takes the blend of the grid points near it. Light only spreads along
 surfaces facing about the same way (never round a corner onto another wall).
 */
+static void gi_wide_soften( const giBake &bake, const std::vector<gvec3> &texelPos, std::vector<gvec3> &values,
+	float spread, int step );
+
+/*
+The look of the bounce light. Physically right bounce light is very even: it fills
+every shade with the same soft glow and the colours of the walls it came off fade
+into grey. Two touches make it read: local contrast (a spot brighter than the bounce
+light around it gets a bit brighter, a darker one a bit darker, so the level's overall
+brightness stays) and stronger colour (the tint a red wall or a green floor gives its
+neighbours, pushed further away from grey).
+ind holds 4 floats per texel (rgb + ambient occlusion, which is kept).
+*/
+static void gi_bounce_character( const giBake &bake, const std::vector<gvec3> &texelPos, std::vector<float> &ind, int step ) {
+	const float contrast = 0.45f;	// exponent on (spot / its surroundings)
+	const float bleed = 1.6f;		// colour, 1 = as traced
+	std::vector<gvec3> local( bake.texels.size() );
+	for ( size_t i = 0; i < bake.texels.size(); i++ )
+		local[i] = gvec3( ind[i * 4], ind[i * 4 + 1], ind[i * 4 + 2] );
+	gi_wide_soften( bake, texelPos, local, 160.0f, step );
+	gi_parallel_for( (int)bake.texels.size(), [&]( int i ) {
+		gvec3 c( ind[i * 4], ind[i * 4 + 1], ind[i * 4 + 2] );
+		const float l = gi_luma( c ), around = gi_luma( local[i] );
+		if ( l <= 1e-6f )
+			return;
+		if ( around > 1e-6f )
+			c = c * Com_Clamp( 0.55f, 1.7f, powf( l / around, contrast ) );
+		const float l2 = gi_luma( c );
+		c = gmax( gvec3( l2, l2, l2 ) + ( c - gvec3( l2, l2, l2 ) ) * bleed, gvec3( 0, 0, 0 ) );
+		const float l3 = gi_luma( c );
+		if ( l3 > 1e-6f )
+			c = c * ( l2 / l3 );		// colour only: the brightness stays
+		ind[i * 4] = c.x; ind[i * 4 + 1] = c.y; ind[i * 4 + 2] = c.z;
+	} );
+}
+
 static void gi_wide_soften( const giBake &bake, const std::vector<gvec3> &texelPos, std::vector<gvec3> &values,
 	float spread, int step ) {
 	step = Q_max( 1, step );
@@ -5066,6 +5101,8 @@ bool DG_Bake( const char *mapName, const byte *fileBase, const dgSettings &setti
 	int done = 0;
 	if ( !liveOnly ) {
 		runChain( "Bounce light", bounces, done, bounces );
+		gi_bounce_character( bake, texelPos, bake.indirect, stride * 2 );
+		gi_compose( bake, intensity );
 	} else {
 		// a map without a sun (indoors) has no sun bounce: that chain would bounce nothing
 		const int sunChain = gi_hasSun ? sunBounces : 0;
@@ -5111,9 +5148,9 @@ bool DG_Bake( const char *mapName, const byte *fileBase, const dgSettings &setti
 		// exposure match, which then darkened all live light, the sun included)
 		const float skyBack = 1.0f / Q_max( 1.0f, g_set.liveSky );
 		std::vector<float> liveLayer = bake.indirect;
-		// the live layer is toned down a touch: under the live sun, surfaces open to the
-		// whole bright sky (rooftops, tower tops) came out a little too bright
-		const float liveTone = 0.9f;
+		// the live layer is toned down a touch: with the live sun on top, high spec came
+		// out a little brighter than low spec
+		const float liveTone = 0.84f;
 		for ( size_t i = 0; i < bake.texels.size(); i++ ) {
 			liveLayer[i * 4 + 0] = ( liveLayer[i * 4 + 0] + sunBounce[i].x ) * liveTone;
 			liveLayer[i * 4 + 1] = ( liveLayer[i * 4 + 1] + sunBounce[i].y ) * liveTone;
@@ -5122,6 +5159,8 @@ bool DG_Bake( const char *mapName, const byte *fileBase, const dgSettings &setti
 			bake.indirect[i * 4 + 1] = bake.indirect[i * 4 + 1] * skyBack + sunBounce[i].y;
 			bake.indirect[i * 4 + 2] = bake.indirect[i * 4 + 2] * skyBack + sunBounce[i].z;
 		}
+		gi_bounce_character( bake, texelPos, liveLayer, stride * 2 );
+		gi_bounce_character( bake, texelPos, bake.indirect, stride * 2 );
 		bake.direct = fullDirect;
 		gi_compose( bake, intensity );
 		bake.indirect.swap( liveLayer );	// the live layer is what gi_build_bounce_maps stores
@@ -5189,13 +5228,25 @@ bool DG_Bake( const char *mapName, const byte *fileBase, const dgSettings &setti
 		}
 		const float match = nn > 0 ? Com_Clamp( 0.6f, 1.6f, (float)( on / nn ) ) : 1.0f;
 		exposure *= match;
+		/*
+		Low spec has everything in its lightmaps. Next to high spec (same light, the sun
+		drawn live) it looked a little darker and its corners flatter, so it gets a touch
+		more brightness, and its ambient occlusion also darkens the direct light a little
+		(high spec's live sun and lamps sit on bounce light whose occlusion shows clearly;
+		in low spec the same occlusion drowned in the baked direct light).
+		*/
+		const float lowBright = liveOnly ? 1.0f : 1.1f;
+		const float lowAO = liveOnly ? 0.0f : 0.35f;
 		for ( size_t i = 0; i < bake.texels.size(); i++ ) {
 			const giTexel &tx = bake.texels[i];
 			if ( tx.styleValue != 0 )
 				continue;
 			float *px = &bake.light[( ( (size_t)tx.page * DEVOGI_LM_SIZE + tx.y ) * DEVOGI_LM_SIZE + tx.x ) * 3];
-			px[0] *= exposure; px[1] *= exposure; px[2] *= exposure;
+			const float ao = Com_Clamp( 0.0f, 1.0f, bake.indirect[i * 4 + 3] );
+			const float k = exposure * lowBright * ( 1.0f - lowAO * ( 1.0f - ao ) );
+			px[0] *= k; px[1] *= k; px[2] *= k;
 		}
+		exposure *= lowBright;		// map models' vertex colours below follow the lightmaps
 		dg_print( "DevoGI: exposure x%.2f (match x%.2f, r_devoGI_exposure %.2f)\n", exposure, match, g_set.exposure );
 	}
 
@@ -5681,6 +5732,138 @@ static bool gi_parse_sun( const char *shaderName, gvec3 &color, float &intensity
 	}
 }
 
+/*
+A sky without a sun line (q3map_sun) often still has a sun painted into its sky box:
+a small, burnt-out white disc. Clouds can be just as bright, but are rarely pure
+white and never that small. So: take the purest white of the six faces (all three
+channels at the top of the range, loosening step by step if none is), find where most
+of it gathers, and accept it as the sun only if nearly all of it sits in one small
+spot above the horizon. That spot's middle is the sun's direction, its colour the
+sun's colour. The strength is a typical q3map_sun value; the calibration matches it
+to the map's original lighting anyway.
+*/
+static bool gi_sky_find_sun( const char *shaderName, gvec3 &color, gvec3 &dir ) {
+	const char *p = R_DevoGI_FindShaderText( shaderName );
+	char farbox[MAX_QPATH] = "";
+	int depth = 0;
+	while ( p ) {
+		const char *token = COM_ParseExt( &p, qtrue );
+		if ( !token[0] )
+			break;
+		if ( token[0] == '{' ) { depth++; continue; }
+		if ( token[0] == '}' ) { if ( --depth <= 0 ) break; continue; }
+		if ( depth == 1 && !Q_stricmp( token, "skyparms" ) ) {
+			token = COM_ParseExt( &p, qfalse );
+			if ( token[0] && token[0] != '-' )
+				Q_strncpyz( farbox, token, sizeof( farbox ) );
+		}
+	}
+	if ( !farbox[0] )
+		return false;
+
+	struct hotPixel { gvec3 d, c; float w; byte white; };
+	std::vector<hotPixel> hot;
+	static const char *suffix[6] = { "rt", "bk", "lf", "ft", "up", "dn" };
+	for ( int f = 0; f < 6; f++ ) {
+		char name[MAX_QPATH];
+		Com_sprintf( name, sizeof( name ), "%s_%s", farbox, suffix[f] );
+		byte *pic = NULL;
+		int w = 0, h = 0;
+		dg_load_image( name, &pic, &w, &h );
+		if ( !pic || w <= 0 || h <= 0 ) {
+			if ( pic )
+				dg_free_image( pic );
+			return false;
+		}
+		for ( int y = 0; y < h; y++ ) {
+			for ( int x = 0; x < w; x++ ) {
+				const byte *px = &pic[( (size_t)y * w + x ) * 4];
+				const byte white = Q_min( px[0], Q_min( px[1], px[2] ) );
+				if ( white < 240 )
+					continue;
+				// the direction of this pixel (the inverse of gi_sky_radiance's mapping)
+				const float s = ( x + 0.5f ) / w * 2.0f - 1.0f, t = 1.0f - ( y + 0.5f ) / h * 2.0f;
+				gvec3 d;
+				switch ( f ) {
+					case 0: d = gvec3( 1, -s, t ); break;
+					case 1: d = gvec3( -1, s, t ); break;
+					case 2: d = gvec3( s, 1, t ); break;
+					case 3: d = gvec3( -s, -1, t ); break;
+					case 4: d = gvec3( -t, -s, 1 ); break;
+					default: d = gvec3( t, -s, -1 ); break;
+				}
+				// the piece of sky this pixel covers (smaller towards a face's corners)
+				const float r2 = 1.0f + s * s + t * t;
+				hotPixel hp;
+				hp.d = gnorm( d );
+				hp.c = gvec3( px[0] / 255.0f, px[1] / 255.0f, px[2] / 255.0f );
+				hp.w = 4.0f / ( (float)w * h ) / ( r2 * sqrtf( r2 ) );
+				hp.white = white;
+				hot.push_back( hp );
+			}
+		}
+		dg_free_image( pic );
+	}
+
+	const float spot = cosf( DEG2RAD( 6.0f ) );		// how far around its middle a sun disc reaches
+	for ( int level = 255; level >= 240; level -= 5 ) {
+		float total = 0;
+		gvec3 seed;
+		float seedWeight = 0;
+		// the densest bit of white: a few candidates, each counted over its spot
+		std::vector<const hotPixel *> set;
+		for ( const hotPixel &hp : hot )
+			if ( hp.white >= level ) {
+				set.push_back( &hp );
+				total += hp.w;
+			}
+		if ( set.empty() )
+			continue;
+		const size_t step = Q_max( (size_t)1, set.size() / 256 );
+		for ( size_t i = 0; i < set.size(); i += step ) {
+			float sum = 0;
+			for ( const hotPixel *q : set )
+				if ( gdot( set[i]->d, q->d ) >= spot )
+					sum += q->w;
+			if ( sum > seedWeight ) {
+				seedWeight = sum;
+				seed = set[i]->d;
+			}
+		}
+		// settle on the middle of that spot
+		gvec3 mid = seed, col;
+		float inSpot = 0;
+		for ( int it = 0; it < 4; it++ ) {
+			gvec3 sum;
+			col = gvec3();
+			inSpot = 0;
+			for ( const hotPixel *q : set )
+				if ( gdot( mid, q->d ) >= spot ) {
+					sum += q->d * q->w;
+					col += q->c * q->w;
+					inSpot += q->w;
+				}
+			if ( inSpot <= 0 )
+				break;
+			mid = gnorm( sum );
+		}
+		// most of the white must be in the spot, and the spot must not be a whole cloud bank
+		if ( inSpot <= 0 || inSpot < 0.6f * total || inSpot > 0.03f || mid.z < 0.05f ) {
+			if ( set.size() > 64 )
+				return false;		// lots of scattered white: clouds, not a sun
+			continue;
+		}
+		dir = mid;
+		color = col * ( 1.0f / inSpot );
+		const float m = Q_max( color.x, Q_max( color.y, color.z ) );
+		color = m > 0 ? color * ( 1.0f / m ) : gvec3( 1, 1, 1 );
+		dg_print( "DevoGI: %s has no sun line; found the sun in its sky box (%s): elevation %.0f degrees\n",
+			shaderName, farbox, asinf( Com_Clamp( -1.0f, 1.0f, dir.z ) ) * 57.2957795f );
+		return true;
+	}
+	return false;
+}
+
 void DG_ExtractLights( const char *mapName, const byte *fileBase, const dgSettings &settings )
 {
 	g_set = settings;
@@ -5726,6 +5909,16 @@ void DG_ExtractLights( const char *mapName, const byte *fileBase, const dgSettin
 		if ( gi_parse_light_shader( in[i].shader, lightShaders[i] ) ) {
 			emits[i] = 1;
 			numEmitting++;
+		}
+	}
+	if ( !gi_hasSun ) {
+		for ( int i = 0; i < numShaders && !gi_hasSun; i++ ) {
+			if ( !( scene.shaders[i].surfaceFlags & SURF_SKY ) )
+				continue;
+			if ( gi_sky_find_sun( in[i].shader, gi_sunColor, gi_sunDir ) ) {
+				gi_sunIntensity = 65.0f;
+				gi_hasSun = true;
+			}
 		}
 	}
 

@@ -1485,11 +1485,29 @@
 		}
 		itemDef
 		{
+			name				dvj_r_devoGI_itemShadowRange
+			type				ITEM_TYPE_SLIDER
+			group				page_devogi
+			text				"Pickup item shadow reach"
+			rect				326 234 290 12
+			textalign			ITEM_ALIGN_RIGHT
+			textalignx			167
+			textaligny			-3
+			font				2
+			textscale			0.55
+			forecolor			1 .682 0 1
+			descText			"Weapons, medpacks and ammo throw shadows from lights this far away."
+			visible				0
+			cvarfloat			"r_devoGI_itemShadowRange" 3072 1024 8192
+			action { play "sound/interface/button1.wav" }
+		}
+		itemDef
+		{
 			name				dvj_cg_saberTrail
 			type				ITEM_TYPE_MULTI
 			group				page_devogi
 			text				"Saber trail"
-			rect				326 234 290 12
+			rect				326 247 290 12
 			textalign			ITEM_ALIGN_RIGHT
 			textalignx			167
 			textaligny			-3
@@ -1508,7 +1526,7 @@
 			type				ITEM_TYPE_SLIDER
 			group				page_devogi
 			text				"Saber trail length"
-			rect				326 247 290 12
+			rect				326 260 290 12
 			textalign			ITEM_ALIGN_RIGHT
 			textalignx			167
 			textaligny			-3
@@ -1526,7 +1544,7 @@
 			type				ITEM_TYPE_SLIDER
 			group				page_devogi
 			text				"SFX saber core"
-			rect				326 260 290 12
+			rect				326 273 290 12
 			textalign			ITEM_ALIGN_RIGHT
 			textalignx			167
 			textaligny			-3
@@ -1544,7 +1562,7 @@
 			type				ITEM_TYPE_SLIDER
 			group				page_devogi
 			text				"SFX saber glow width"
-			rect				326 273 290 12
+			rect				326 286 290 12
 			textalign			ITEM_ALIGN_RIGHT
 			textalignx			167
 			textaligny			-3
@@ -1562,7 +1580,7 @@
 			type				ITEM_TYPE_SLIDER
 			group				page_devogi
 			text				"SFX saber glow strength"
-			rect				326 286 290 12
+			rect				326 299 290 12
 			textalign			ITEM_ALIGN_RIGHT
 			textalignx			167
 			textaligny			-3
@@ -1580,7 +1598,7 @@
 			type				ITEM_TYPE_MULTI
 			group				page_devogi
 			text				"Speed trail"
-			rect				326 299 290 12
+			rect				326 312 290 12
 			textalign			ITEM_ALIGN_RIGHT
 			textalignx			167
 			textaligny			-3

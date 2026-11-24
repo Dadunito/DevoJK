@@ -113,6 +113,7 @@ DEVOGI = [
     ("r_devoGI_lampShadows", "Near-light shadows", "list", [("Off", 0), ("1", 1), ("2", 2), ("3", 3), ("4", 4)], "How many lights close to you throw the shadows of moving things."),
     ("r_devoGI_lampShadowSize", "Near-light shadow detail *", "list", [("256", 256), ("512", 512), ("1024", 1024)], "Sharper near-light shadows, slower."),
     ("r_devoGI_lampShadowRange", "Near-light shadow reach", "slider", (1024, 256, 2048), "Lights closer than this may throw shadows."),
+    ("r_devoGI_itemShadowRange", "Pickup item shadow reach", "slider", (3072, 1024, 8192), "Weapons, medpacks and ammo throw shadows from lights this far away."),
     ("cg_saberTrail", "Saber trail", "list", [("Off", 0), ("Normal", 1), ("Normal, smooth", 2), ("SFX", 3)], "The trail sabers leave while swinging."),
     ("cg_saberTrailLength", "Saber trail length", "slider", (1.0, 0.1, 4.0), "1 = normal, 2 = twice as long."),
     ("cg_shaderSaberCore", "SFX saber core", "slider", (0.625, 0.2, 2.0), "Thickness of the white core."),

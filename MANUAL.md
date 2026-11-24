@@ -117,8 +117,11 @@ For the console or an autoexec.
 | `r_devoGI_lampShadows` | 4 | Lights close to you that throw moving shadows, 0 to 4 |
 | `r_devoGI_lampShadowSize` | 512 | Their shadow detail |
 | `r_devoGI_lampShadowRange` | 1024 | How close a light must be |
+| `r_devoGI_itemShadowRange` | 3072 | Pickup items (weapons, medpacks, ammo) throw shadows from lights this far away |
 | `r_devoLights` | 0 | Preview the map's lights as plain dynamic lights (for mappers) |
 
 ## For mappers
 
 DevoQ3Map2 ships the same baker: `mapcompiler -devogi [-live] [options] maps/mp/yourmap.bsp` writes the `.devogi` file. Ship it inside your pk3 next to the bsp, and players get the new lighting with no bake at all. Run `mapcompiler -help devogi` for every option.
+
+The sun comes from the sky shader's `q3map_sun` (or `q3map_sunExt`, `sun`, `q3gl2_sun`). A sky without one still gets a sun when its sky box has one painted in: the baker looks for a small, burnt-out white spot above the horizon and lights the map from there. Give the sky shader a `q3map_sun` line to set the sun yourself.

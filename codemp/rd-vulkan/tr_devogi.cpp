@@ -79,6 +79,7 @@ static cvar_t *r_devoGI_prebake;
 static cvar_t *r_devoGI_prebakeSet;
 static cvar_t *r_devoGI_lampShadowSize;
 static cvar_t *r_devoGI_lampShadowRange;
+static cvar_t *r_devoGI_itemShadowRange;
 
 void R_DevoGI_Register( void )
 {
@@ -110,6 +111,7 @@ void R_DevoGI_Register( void )
 	r_devoGI_lampShadows	= ri.Cvar_Get( "r_devoGI_lampShadows",	"4",	CVAR_ARCHIVE, "DevoGI live lighting: how many light sources right by the player (the map's lights, sabers, blaster bolts) throw the shadows of moving things - players, weapons, doors (0 = none, up to 4)" );
 	r_devoGI_lampShadowSize	= ri.Cvar_Get( "r_devoGI_lampShadowSize",	"512",	CVAR_ARCHIVE | CVAR_LATCH, "DevoGI live lighting: resolution of each near-light shadow view (256, 512 or 1024)" );
 	r_devoGI_lampShadowRange = ri.Cvar_Get( "r_devoGI_lampShadowRange", "1024", CVAR_ARCHIVE, "DevoGI live lighting: lights closer to the camera than this (game units) may throw moving things' shadows" );
+	r_devoGI_itemShadowRange = ri.Cvar_Get( "r_devoGI_itemShadowRange", "3072", CVAR_ARCHIVE, "DevoGI live lighting: pickup items (weapons, medpacks, ammo, shields) throw shadows from lights up to this far from the camera, further than anything else (game units)" );
 	r_devoGI_liveBounces	= ri.Cvar_Get( "r_devoGI_liveBounces",	"24",	CVAR_ARCHIVE | CVAR_LATCH, "DevoGI: light bounces of the bounce-only light that live lighting (r_devoGI_live 1) uses (1-32); the full bake keeps r_devoGI_bounces" );
 	r_devoGI_liveSky		= ri.Cvar_Get( "r_devoGI_liveSky",		"6",	CVAR_ARCHIVE | CVAR_LATCH, "DevoGI: sky light in the live layer (r_devoGI_live 1), times r_devoGI_sky: with no sun baked in, the sky all around lights the shade" );
 	r_devoGI_gpu			= ri.Cvar_Get( "r_devoGI_gpu",			"1",	CVAR_ARCHIVE, "DevoGI: trace the bake's rays on the graphics card (much faster, same result; falls back to the CPU when it can't)" );
@@ -731,6 +733,27 @@ Lights: the map's lamps that have a baked mask channel (their live light can tak
 the baked light back out where a mover blocks it) and the game's own lights -
 sabers, blaster bolts. Fills in 'out' with the views to draw, returns how many.
 */
+/*
+Is this entity a pickup item: a weapon, medpack, bacta, ammo, shield or flag lying in
+the level? The game gives the renderer no item flag, so this goes by the model's path:
+pickup models live under models/items, models/map_objects/mp, models/weapons2 (the
+world model of a weapon on the floor; a weapon in a player's hand is part of the
+player's own model) and models/flags.
+*/
+qboolean R_DevoGI_IsPickup( const refEntity_t *e )
+{
+	if ( e->reType != RT_MODEL || !e->hModel )
+		return qfalse;
+	const model_t *model = R_GetModelByHandle( e->hModel );
+	if ( !model || model->type == MOD_BRUSH )
+		return qfalse;
+	static const char *prefixes[] = { "models/items/", "models/map_objects/mp/", "models/weapons2/", "models/flags/" };
+	for ( const char *prefix : prefixes )
+		if ( !Q_stricmpn( model->name, prefix, (int)strlen( prefix ) ) )
+			return qtrue;
+	return qfalse;
+}
+
 int R_DevoGI_LampShadowViews( viewParms_t *out, int maxViews )
 {
 	gi_numLampShadows = 0;
@@ -741,7 +764,7 @@ int R_DevoGI_LampShadowViews( viewParms_t *out, int maxViews )
 		return 0;
 
 	// the things that move: a sphere around each
-	struct mover { vec3_t centre; float radius; };
+	struct mover { vec3_t centre; float radius; bool pickup; };
 	static std::vector<mover> movers;
 	movers.clear();
 	for ( int i = 0; i < tr.refdef.num_entities; i++ ) {
@@ -749,6 +772,7 @@ int R_DevoGI_LampShadowViews( viewParms_t *out, int maxViews )
 		if ( e.reType != RT_MODEL || ( e.renderfx & ( RF_FIRST_PERSON | RF_DEPTHHACK | RF_NOSHADOW ) ) )
 			continue;
 		mover m;
+		m.pickup = R_DevoGI_IsPickup( &e ) != qfalse;
 		const model_t *model = R_GetModelByHandle( e.hModel );
 		if ( model && model->type == MOD_BRUSH && model->data.bmodel ) {
 			const bmodel_t *bm = model->data.bmodel;
@@ -770,29 +794,81 @@ int R_DevoGI_LampShadowViews( viewParms_t *out, int maxViews )
 		return 0;
 
 	// the lights that may throw shadows, nearest to the camera first
-	struct candidate { float dist; vec3_t origin; float reach; };
+	// Pickup items (weapons, medpacks, ammo...) sit still or turn on the spot, and their
+	// shadows show from far away: lights out to r_devoGI_itemShadowRange throw them too,
+	// in views that draw only the items. Only lights whose baked mask carries the level's
+	// own shadows (a mask channel) qualify that far out: one without would light through
+	// walls when drawn live.
+	struct candidate { float dist; vec3_t origin; float reach; bool itemsOnly; };
 	static std::vector<candidate> cand;
 	cand.clear();
 	const float range = Q_max( 64.0f, r_devoGI_lampShadowRange->value );
-	auto consider = [&]( const vec3_t origin, float reach ) {
+	const float itemRange = Q_max( range, r_devoGI_itemShadowRange->value );
+	bool anyPickup = false;
+	for ( const mover &m : movers )
+		anyPickup |= m.pickup;
+	auto consider = [&]( const vec3_t origin, float reach, bool masked ) {
 		const float dist = Distance( origin, tr.refdef.vieworg );
-		if ( dist > range + reach || reach < 8.0f )
+		if ( reach < 8.0f )
 			return;
+		bool itemsOnly = false;
+		if ( dist > range + reach ) {
+			if ( !anyPickup || !masked || dist > itemRange + reach )
+				return;
+			itemsOnly = true;
+		}
 		if ( !R_inPVS( tr.refdef.vieworg, origin, NULL ) )
 			return;
 		candidate c;
 		c.dist = dist;
 		VectorCopy( origin, c.origin );
 		c.reach = reach;
+		c.itemsOnly = itemsOnly;
 		cand.push_back( c );
 	};
 	// every lamp may be one of the near ones - also those without a mask channel, which
 	// are otherwise kept baked only: up close they are drawn live too (see the shader)
 	for ( const dgFixture &fx : gi_live.fixtures )
-		consider( fx.origin, fx.reach );
+		consider( fx.origin, fx.reach, fx.maskChannel >= 0 );
 	for ( int i = 0; i < tr.refdef.num_dlights; i++ )
-		consider( tr.refdef.dlights[i].origin, tr.refdef.dlights[i].radius );
-	std::sort( cand.begin(), cand.end(), []( const candidate &a, const candidate &b ) { return a.dist < b.dist; } );
+		consider( tr.refdef.dlights[i].origin, tr.refdef.dlights[i].radius, false );
+	// the near lights first (everything's shadows), then the item-only ones; nearest first
+	std::sort( cand.begin(), cand.end(), []( const candidate &a, const candidate &b ) {
+		return a.itemsOnly != b.itemsOnly ? !a.itemsOnly : a.dist < b.dist; } );
+
+	/*
+	A light that just got its shadow view would switch its shadows on at once (a pop):
+	whether a light gets one changes as the player walks (something moves into its reach,
+	a nearer light takes its place). So each light's shadows fade in over a moment
+	after it is picked, on top of the fade by distance.
+	*/
+	struct lampFade { vec3_t origin; float fade; int lastMs; };
+	static std::vector<lampFade> fades;
+	const int nowMs = ri.Milliseconds();
+	static int lastMs = nowMs;
+	const float dt = Com_Clamp( 0.0f, 0.1f, ( nowMs - lastMs ) / 1000.0f );
+	lastMs = nowMs;
+	auto fadeFor = [&]( const vec3_t origin ) -> float {
+		lampFade *f = NULL;
+		for ( lampFade &o : fades )
+			if ( DistanceSquared( o.origin, origin ) < 1.0f ) { f = &o; break; }
+		if ( !f ) {
+			fades.push_back( lampFade() );
+			f = &fades.back();
+			VectorCopy( origin, f->origin );
+			f->fade = 0.0f;
+			f->lastMs = nowMs;
+		}
+		if ( nowMs - f->lastMs > 250 || nowMs < f->lastMs )
+			f->fade = 0.0f;		// it had no shadow view a moment ago: start over
+		f->fade = Q_min( 1.0f, f->fade + dt / 0.6f );
+		f->lastMs = nowMs;
+		return f->fade * f->fade * ( 3.0f - 2.0f * f->fade );
+	};
+	// forget lights that have not had a view for a while
+	for ( size_t i = 0; i < fades.size(); )
+		if ( nowMs - fades[i].lastMs > 2000 || nowMs < fades[i].lastMs ) { fades[i] = fades.back(); fades.pop_back(); }
+		else i++;
 
 	static const vec3_t faceAxis[6] = { { 1, 0, 0 }, { -1, 0, 0 }, { 0, 1, 0 }, { 0, -1, 0 }, { 0, 0, 1 }, { 0, 0, -1 } };
 	const float spread = tanf( DEG2RAD( gi_lampShadowFov * 0.5f ) );
@@ -806,6 +882,8 @@ int R_DevoGI_LampShadowViews( viewParms_t *out, int maxViews )
 		// which sides of the light's cube have something moving in them
 		int sides = 0;
 		for ( const mover &m : movers ) {
+			if ( c.itemsOnly && !m.pickup )
+				continue;
 			vec3_t d;
 			VectorSubtract( m.centre, c.origin, d );
 			if ( VectorLength( d ) > c.reach + m.radius )
@@ -840,7 +918,8 @@ int R_DevoGI_LampShadowViews( viewParms_t *out, int maxViews )
 		ls.reach = c.reach;
 		// full strength within three quarters of the range, fading out towards its edge
 		// (measured to the nearest point of the light's reach, as the selection does)
-		ls.strength = Com_Clamp( 0.0f, 1.0f, ( range + c.reach - c.dist ) / ( range * 0.25f ) );
+		const float reachOut = c.itemsOnly ? itemRange : range;
+		ls.strength = Com_Clamp( 0.0f, 1.0f, ( reachOut + c.reach - c.dist ) / ( reachOut * 0.25f ) ) * fadeFor( c.origin );
 		for ( int f = 0; f < 6; f++ ) {
 			ls.tile[f] = -1;
 			if ( !( sides & ( 1 << f ) ) )
@@ -873,6 +952,7 @@ int R_DevoGI_LampShadowViews( viewParms_t *out, int maxViews )
 			v.zNear = 2.0f;
 			v.devoShadow = 3 + t;
 			v.devoShadowRange = c.reach;
+			v.devoItemsOnly = c.itemsOnly ? qtrue : qfalse;
 		}
 	}
 	return views;

@@ -932,6 +932,7 @@ typedef struct viewParms_s {
 									// of a near-lamp shadow view (0 = a normal view)
 	float			devoShadowRange;// sun: half the side of the square its view covers (orthographic);
 									// near lamp: how far its light reaches (the view's far plane)
+	qboolean		devoItemsOnly;	// near lamp view that draws only pickup items (see R_DevoGI_IsPickup)
 } viewParms_t;
 
 // DevoGI: which kind of shadow view a view is
@@ -2894,6 +2895,7 @@ void		R_DevoGI_FillLights( const trRefdef_t *refdef, vkUniformLight_t *uniform )
 qboolean	R_DevoGI_SunShadowView( const viewParms_t *mainView, viewParms_t *out, int cascade );
 void		R_DevoGI_SunShadowDrawn( const viewParms_t *view );
 int			R_DevoGI_LampShadowViews( viewParms_t *out, int maxViews );
+qboolean	R_DevoGI_IsPickup( const refEntity_t *e );
 void		RB_DrawDevoShadowViews( void );
 
 // Vulkan

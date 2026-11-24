@@ -1547,6 +1547,8 @@ static void R_AddEntitySurface( const trRefdef_t *refdef, trRefEntity_t *ent, in
 			return;
 		if ( ent->e.reType != RT_MODEL )
 			return;
+		if ( tr.viewParms.devoItemsOnly && !R_DevoGI_IsPickup( &ent->e ) )
+			return;
 	}
 
 	// simple generated models, like sprites and beams, are not culled
