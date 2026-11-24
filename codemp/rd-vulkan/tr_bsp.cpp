@@ -3303,6 +3303,14 @@ void RE_LoadWorldMap_Actual( const char *name, world_t &worldData, int index )
 		((int *)header)[i] = LittleLong ( ((int *)header)[i]);
 	}
 
+	// DevoJK: lightmaps for models - the map is read from a copy whose models got
+	// lightmaps of their own (see R_DevoGI_ConvertMap); the original stays untouched
+	byte *devoConverted = index ? NULL : R_DevoGI_ConvertMap( name, fileBase );
+	if ( devoConverted ) {
+		header = (dheader_t *)devoConverted;
+		fileBase = devoConverted;
+	}
+
 	// load into heap
 	R_LoadShaders( &header->lumps[LUMP_SHADERS], worldData );
 	// DevoJK: find the map's own light sources (lamp shaders, glowing lamps, the sun, light
@@ -3394,6 +3402,8 @@ void RE_LoadWorldMap_Actual( const char *name, world_t &worldData, int index )
 	{
 		ri.FS_FreeFile( buffer );
 	}
+	if ( devoConverted )
+		Z_Free( devoConverted );
 }
 
 // new wrapper used for convenience to tell z_malloc()-fail recovery code whether it's safe to dump the cached-bsp or not.
