@@ -72,6 +72,10 @@ struct dgHost {
 	// optional: progress of the bake, 0..1 overall. Called only from the thread that
 	// called DG_Bake, about ten times a second (force = a new step just started).
 	void		(*progress)( const char *mapName, const char *stage, float overall, bool force );
+	// optional: the size in bytes of a game file (path with extension, looked up the way
+	// the game does: the last pk3 in alphabetical order wins), or -1 if there is none.
+	// Lets a bake notice textures a texture pack replaced later (see DG_MaterialsChanged).
+	long long	(*fileSize)( const char *path );
 };
 
 // Must be called once before anything else.
@@ -193,6 +197,7 @@ struct dgResult {
 	std::vector<uint8_t>	vertexColors;		// RGBA per BSP draw vertex (may be empty)
 	std::vector<dgLightmapMove>	lightmapMoves;	// surfaces moved onto the new pages
 	dgLiveLighting			live;				// the same lighting split for real-time use
+	std::vector<uint8_t>	materials;			// what it was made from (see DG_MaterialsChanged)
 };
 
 // number of lightmap pages in a result (the BSP's own plus the new ones)
@@ -233,3 +238,20 @@ size_t					DG_CacheHeaderSize( void );
 // layer and gives them mask channels first - instead of baking them like white lamps.
 bool					DG_FixtureColored( const dgFixture &fx );
 bool					DG_CacheHeaderMatches( const uint8_t *head, size_t length, uint64_t bspHash, uint64_t settingsHash );
+
+/*
+Textures and shaders. A bake remembers what it was made from: the text of every
+shader the map uses and every image file it read (by name and size, see
+dgHost::fileStamp), in the file's "MATS" section. When a texture pack later replaces
+some of them (a zzz_something.pk3), the bake still loads - the settings did not change -
+but DG_MaterialsChanged tells, after DG_ExtractLights for the same map, so the host can
+offer to bake again. Files made before this existed have no such section: never changed.
+DG_CacheSectionsOffset: where the tagged sections start, from the file's header
+(0 if it is not a .devogi header), for hosts that read only parts of a file.
+*/
+bool					DG_MaterialsChanged( const uint8_t *mats, size_t length );
+// While on, DG_ReadCache and DG_CacheHeaderMatches ignore the settings in the file's key
+// (map version, file version and resolution must still fit): to keep using a bake
+// whose settings or shaders changed, when the player chooses not to bake again.
+void					DG_SetAcceptAnySettings( bool on );
+size_t					DG_CacheSectionsOffset( const uint8_t *head, size_t length );

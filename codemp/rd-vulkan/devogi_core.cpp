@@ -319,6 +319,8 @@ static_assert( sizeof( dsurface_t ) == 148, "dsurface_t must match the BSP file"
 #include <algorithm>
 #include <functional>
 #include <unordered_map>
+#include <unordered_set>
+#include <mutex>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -373,9 +375,32 @@ static int dg_ms( void ) {
 	return ( g_host && g_host->milliseconds ) ? g_host->milliseconds() : 0;
 }
 
+/*
+Every image the current map's light extraction and bake read, by name without
+extension (lower case): written into the bake (see DG_MaterialsChanged), so a texture
+pack that later replaces one of them is noticed. Cleared by DG_ExtractLights.
+*/
+static std::mutex						gi_usedImagesLock;
+static std::unordered_set<std::string>	gi_usedImages;
+
+static std::string dg_image_key( const char *name ) {
+	std::string k = name ? name : "";
+	for ( char &c : k ) {
+		c = ( c >= 'A' && c <= 'Z' ) ? (char)( c - 'A' + 'a' ) : ( c == '\\' ? '/' : c );
+	}
+	const size_t dot = k.find_last_of( '.' ), slash = k.find_last_of( '/' );
+	if ( dot != std::string::npos && ( slash == std::string::npos || dot > slash ) )
+		k.resize( dot );
+	return k;
+}
+
 static void dg_load_image( const char *name, byte **pic, int *w, int *h ) {
 	*pic = NULL;
 	*w = *h = 0;
+	if ( name && name[0] ) {
+		std::lock_guard<std::mutex> lock( gi_usedImagesLock );
+		gi_usedImages.insert( dg_image_key( name ) );
+	}
 	if ( g_host && g_host->loadImage && !g_host->loadImage( name, pic, w, h ) )
 		*pic = NULL;
 }
@@ -1073,19 +1098,44 @@ static void gi_shader_texture( const char *shaderName, char *out, int outSize ) 
 	const char *p = R_DevoGI_FindShaderText( shaderName );
 	if ( !p )
 		return;
+	/*
+	The first stage's colour texture. PBR material files (.mtr, which the game reads in
+	place of a .shader of the same name) keep their extra maps under their own keywords
+	(normalMap, normalHeightMap, specularMap, rmoMap...), or mark a whole stage as one
+	("stage normalMap" with a plain "map" in it): those stages hold no colour.
+	*/
 	int depth = 0;
+	char stageMap[MAX_QPATH] = "";
+	bool colourStage = true;
 	while ( 1 ) {
 		const char *token = COM_ParseExt( &p, qtrue );
 		if ( !token[0] )
 			break;
-		if ( token[0] == '{' ) { depth++; continue; }
-		if ( token[0] == '}' ) { if ( --depth <= 0 ) break; continue; }
-		if ( depth >= 2 && ( !Q_stricmp( token, "map" ) || !Q_stricmp( token, "clampmap" ) ) ) {
-			token = COM_ParseExt( &p, qfalse );
-			if ( token[0] && token[0] != '$' && token[0] != '*' ) {
-				Q_strncpyz( out, token, outSize );
+		if ( token[0] == '{' ) {
+			if ( ++depth == 2 ) {
+				stageMap[0] = '\0';
+				colourStage = true;
+			}
+			continue;
+		}
+		if ( token[0] == '}' ) {
+			if ( depth == 2 && stageMap[0] && colourStage ) {
+				Q_strncpyz( out, stageMap, outSize );
 				return;
 			}
+			if ( --depth <= 0 )
+				break;
+			continue;
+		}
+		if ( depth == 2 && !Q_stricmp( token, "stage" ) ) {
+			token = COM_ParseExt( &p, qfalse );
+			colourStage = !token[0] || !Q_stricmp( token, "diffuseMap" ) || !Q_stricmp( token, "colorMap" );
+			continue;
+		}
+		if ( depth >= 2 && !stageMap[0] && ( !Q_stricmp( token, "map" ) || !Q_stricmp( token, "clampmap" ) ) ) {
+			token = COM_ParseExt( &p, qfalse );
+			if ( token[0] && token[0] != '$' && token[0] != '*' )
+				Q_strncpyz( stageMap, token, sizeof( stageMap ) );
 		}
 	}
 }
@@ -3944,13 +3994,13 @@ static uint64_t gi_bsp_hash( const byte *fileBase, const dheader_t *header ) {
 // 5: no shade test after all (it inverted the ambient occlusion); the layer 10% dimmer.
 #define DEVOGI_LIVE_REVISION	5
 
-static uint64_t gi_settings_hash( int scale ) {
+static uint64_t gi_settings_hash_ex( int scale, uint64_t shadersHash ) {
 	char buf[512];
 	Com_sprintf( buf, sizeof( buf ), "aa%g sh%g v%d ex%g r%d b%d i%g s%g ls%g lo%d sb%g e%d ao%g aod%g aor%g sat%g x%d rl%d gl%g lh%llx", g_set.aa, g_set.sheen, DEVOGI_VERSION, g_set.exposure,
 		Com_Clampi( 8, 1024, g_set.rays ), Com_Clampi( 1, 16, g_set.bounces ) * 100 + Com_Clampi( 1, 32, g_set.liveBounces ),
 		g_set.intensity, g_set.sky, g_set.liveSky, g_set.liveOnly ? DEVOGI_LIVE_REVISION : 0, g_set.sunBounceBlur, g_set.entityLights,
 		g_set.ao, g_set.aoDirect, g_set.aoDistance, g_set.saturation, scale,
-		g_set.relight, g_set.glow, (unsigned long long)( g_set.relight ? gi_lightsHash : 0 ) );
+		g_set.relight, g_set.glow, (unsigned long long)shadersHash );
 	// added later, so files baked without it (boost 1) keep their hash
 	if ( g_set.lampBoost != 1.0f ) {
 		const size_t len = strlen( buf );
@@ -5872,6 +5922,10 @@ void DG_ExtractLights( const char *mapName, const byte *fileBase, const dgSettin
 	gi_hasSun = false;
 	Q_strncpyz( gi_lightsMap, mapName, sizeof( gi_lightsMap ) );
 	gi_lightsHash = 0;
+	{
+		std::lock_guard<std::mutex> lock( gi_usedImagesLock );
+		gi_usedImages.clear();
+	}
 	if ( !fileBase )
 		return;		// no map: no lights (DevoGI is off for it)
 	const int startTime = dg_ms();
@@ -6126,10 +6180,129 @@ uint64_t DG_BspHash( const byte *bsp )
 	return gi_bsp_hash( bsp, (const dheader_t *)bsp );
 }
 
+/*
+The cache key. Shader texts are no longer part of it: a changed shader or texture is
+told apart (DG_MaterialsChanged), so the player can choose to bake again. Files made
+before kept the shader texts in their key; they stay valid while those texts do.
+*/
+static std::unordered_map<uint64_t, uint64_t> gi_legacySettingsHash;
+
+static uint64_t gi_settings_hash( int scale ) {
+	const uint64_t h = gi_settings_hash_ex( scale, 0 );
+	gi_legacySettingsHash[h] = gi_settings_hash_ex( scale, g_set.relight ? gi_lightsHash : 0 );
+	return h;
+}
+
+static bool gi_acceptAnySettings;
+
+void DG_SetAcceptAnySettings( bool on )
+{
+	gi_acceptAnySettings = on;
+}
+
+static bool gi_settings_match( uint64_t inFile, uint64_t wanted ) {
+	if ( inFile == wanted || gi_acceptAnySettings )
+		return true;
+	const auto it = gi_legacySettingsHash.find( wanted );
+	return it != gi_legacySettingsHash.end() && it->second == inFile;
+}
+
 uint64_t DG_SettingsHash( const dgSettings &settings, int scale )
 {
 	g_set = settings;
 	return gi_settings_hash( scale );
+}
+
+// the image files a name (without extension) can stand for, every extension an image
+// loader may pick, with their sizes: a replaced or newly added one changes this
+static uint64_t gi_image_stamp( const std::string &name ) {
+	if ( !g_host || !g_host->fileSize )
+		return 0;
+	static const char *exts[] = { ".png", ".tga", ".jpg", ".jpeg", ".dds", ".webp" };
+	uint64_t h = 1469598103934665603ULL;
+	bool any = false;
+	for ( const char *ext : exts ) {
+		const long long size = g_host->fileSize( ( name + ext ).c_str() );
+		if ( size < 0 )
+			continue;
+		any = true;
+		h = gi_fnv( h, ext, strlen( ext ) );
+		h = gi_fnv( h, &size, sizeof( size ) );
+	}
+	return any ? h : 0;
+}
+
+// the "MATS" section: shader texts' fingerprint, then every image read with its stamp
+static std::vector<byte> gi_materials( void ) {
+	std::vector<std::string> names;
+	{
+		std::lock_guard<std::mutex> lock( gi_usedImagesLock );
+		names.assign( gi_usedImages.begin(), gi_usedImages.end() );
+	}
+	std::sort( names.begin(), names.end() );
+	std::vector<byte> m;
+	const uint64_t sh = gi_lightsHash;
+	const int32_t n = (int32_t)names.size();
+	m.insert( m.end(), (const byte *)&sh, (const byte *)&sh + 8 );
+	m.insert( m.end(), (const byte *)&n, (const byte *)&n + 4 );
+	for ( const std::string &name : names ) {
+		const int32_t len = (int32_t)name.size();
+		const uint64_t stamp = gi_image_stamp( name );
+		m.insert( m.end(), (const byte *)&len, (const byte *)&len + 4 );
+		m.insert( m.end(), name.begin(), name.end() );
+		m.insert( m.end(), (const byte *)&stamp, (const byte *)&stamp + 8 );
+	}
+	return m;
+}
+
+bool DG_MaterialsChanged( const uint8_t *mats, size_t length )
+{
+	if ( !mats || length < 12 )
+		return false;		// made before materials were recorded
+	uint64_t sh;
+	int32_t n;
+	memcpy( &sh, mats, 8 );
+	memcpy( &n, mats + 8, 4 );
+	bool changed = false;
+	if ( sh != gi_lightsHash ) {
+		dg_print( "DevoGI: the map's shaders changed since the bake\n" );
+		changed = true;
+	}
+	size_t at = 12;
+	int shown = 0;
+	for ( int32_t i = 0; i < n; i++ ) {
+		int32_t len;
+		if ( length - at < 4 )
+			break;
+		memcpy( &len, mats + at, 4 );
+		at += 4;
+		if ( len < 0 || length - at < (size_t)len + 8 )
+			break;
+		const std::string name( (const char *)mats + at, (size_t)len );
+		at += len;
+		uint64_t stamp;
+		memcpy( &stamp, mats + at, 8 );
+		at += 8;
+		if ( stamp != gi_image_stamp( name ) ) {
+			if ( shown++ < 8 )
+				dg_print( "DevoGI: texture changed since the bake: %s\n", name.c_str() );
+			changed = true;
+		}
+	}
+	if ( shown > 8 )
+		dg_print( "DevoGI: ... and %d more textures\n", shown - 8 );
+	return changed;
+}
+
+size_t DG_CacheSectionsOffset( const uint8_t *head, size_t length )
+{
+	if ( !head || length < sizeof( devogiHeader_t ) )
+		return 0;
+	devogiHeader_t h;
+	memcpy( &h, head, sizeof( h ) );
+	if ( memcmp( h.magic, "DVGI", 4 ) || h.lightmapBytes < 0 || h.numVertexColors < 0 )
+		return 0;
+	return sizeof( devogiHeader_t ) + (size_t)h.lightmapBytes + (size_t)h.numVertexColors * 4;
 }
 
 /*
@@ -6186,8 +6359,13 @@ std::vector<byte> DG_WriteCache( uint64_t bspHash, uint64_t settingsHash, const 
 	gi_put( file, result.lightmaps.data(), result.lightmaps.size() );
 	gi_put( file, result.vertexColors.data(), (size_t)numVC * 4 );
 
+	size_t s = gi_section_begin( file, "MATS" );	// first: hosts may read just this one
+	const std::vector<byte> mats = gi_materials();
+	gi_put( file, mats.data(), mats.size() );
+	gi_section_end( file, s );
+
 	const dgLiveLighting &live = result.live;
-	size_t s = gi_section_begin( file, "BNCE" );
+	s = gi_section_begin( file, "BNCE" );
 	gi_put_i32( file, live.bouncePageSize );
 	gi_put_i32( file, live.relit ? 1 : 0 );
 	gi_put( file, live.bounce.data(), live.bounce.size() );
@@ -6230,6 +6408,7 @@ static bool gi_read_sections( const byte *p, const byte *end, dgResult &result )
 	dgLiveLighting &live = result.live;
 	live = dgLiveLighting();
 	result.lightmapMoves.clear();
+	result.materials.clear();
 	while ( end - p >= 8 ) {
 		char tag[4];
 		int32_t size;
@@ -6285,6 +6464,9 @@ static bool gi_read_sections( const byte *p, const byte *end, dgResult &result )
 			live.lampsBaked = baked != 0;
 			live.lampMask.assign( q, qend );
 		}
+		else if ( !memcmp( tag, "MATS", 4 ) ) {
+			result.materials.assign( q, qend );
+		}
 		else if ( !memcmp( tag, "MOVE", 4 ) ) {
 			int32_t n = 0;
 			if ( !get( &n, 4 ) || n < 0 || (size_t)( qend - q ) != (size_t)n * sizeof( dgLightmapMove ) )
@@ -6315,7 +6497,7 @@ bool DG_CacheHeaderMatches( const byte *head, size_t length, uint64_t bspHash, u
 	devogiHeader_t h;
 	memcpy( &h, head, sizeof( h ) );
 	return !memcmp( h.magic, "DVGI", 4 ) && h.version == DEVOGI_VERSION
-		&& h.bspHash == bspHash && h.settingsHash == settingsHash;
+		&& h.bspHash == bspHash && gi_settings_match( h.settingsHash, settingsHash );
 }
 
 bool DG_ReadCache( const byte *data, size_t length, const byte *bsp,
@@ -6337,7 +6519,7 @@ bool DG_ReadCache( const byte *data, size_t length, const byte *bsp,
 	const int numPages = (int)( outBytes / pageBytes );
 
 	if ( memcmp( h.magic, "DVGI", 4 ) || h.version != DEVOGI_VERSION
-		|| h.bspHash != bspHash || h.settingsHash != settingsHash
+		|| h.bspHash != bspHash || !gi_settings_match( h.settingsHash, settingsHash )
 		|| outBytes % pageBytes != 0 || numPages < bspPages || h.pageSize != pageSize
 		|| ( h.numVertexColors != 0 && h.numVertexColors != numDrawVerts )
 		|| length < sizeof( devogiHeader_t ) + outBytes + (size_t)h.numVertexColors * 4 )

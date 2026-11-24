@@ -30,6 +30,7 @@ This file is part of DevoJK by Devoted, licensed under GPLv2.
 #include "devogi_core.h"
 
 #include <algorithm>
+#include <string>
 #include <vector>
 
 /*
@@ -233,9 +234,42 @@ static void Host_Progress( const char *mapName, const char *stage, float overall
 	RE_EndFrame( &frontEnd, &backEnd );
 }
 
+// the size of a game file, found the way the game finds it (-1: there is none)
+static long long Host_FileSize( const char *path ) {
+	return (long long)ri.FS_ReadFile( path, NULL );
+}
+
 static const dgHost gi_host = {
-	Host_Print, Host_Milliseconds, Host_LoadImage, Host_FreeImage, Host_ShaderText, Host_Progress
+	Host_Print, Host_Milliseconds, Host_LoadImage, Host_FreeImage, Host_ShaderText, Host_Progress, Host_FileSize
 };
+
+#ifdef _WIN32
+#pragma comment( lib, "user32.lib" )	// MessageBoxA (windows.h comes with the renderer's headers)
+#endif
+
+/*
+The map's bake still fits the map and its detail, but a texture pack changed some of
+its textures or shaders since (or the lighting settings changed): ask whether to bake
+it again rather than throwing a long bake away. The answer No holds for the rest of
+the session (the map loads with its old bake).
+*/
+static std::vector<std::string> gi_keepOldBake;
+
+static bool R_DevoGI_AskRebake( const char *mapName, const char *question ) {
+	for ( const std::string &m : gi_keepOldBake )
+		if ( !Q_stricmp( m.c_str(), mapName ) )
+			return false;
+	bool yes = false;
+#ifdef _WIN32
+	const char *text = va( "%s\n\n%s\n\n"
+		"Yes: bake the lighting again now (this takes a while).\n"
+		"No: keep the existing lighting for now.", question, mapName );
+	yes = MessageBoxA( GetActiveWindow(), text, "DevoJK", MB_YESNO | MB_ICONQUESTION | MB_SETFOREGROUND | MB_TOPMOST ) == IDYES;
+#endif
+	if ( !yes )
+		gi_keepOldBake.push_back( mapName );
+	return yes;
+}
 
 /*
 ===========================================================================
@@ -302,9 +336,10 @@ static float R_DevoGI_Shift( void ) {
 /*
 Maps made for rend2 (the modern OpenJK renderer) already bring their own,
 better lighting: HDR lightmaps (maps/<name>/lm_0000.hdr), an HDR light grid
-(lightgrid.raw), HDR vertex light (vertlight.raw) and reflection probes
-(cubemaps/<name>/env.json). DevoGI on top of those would only fight them, so it
-stays off for such maps - it is meant for the older maps that have none of this.
+(lightgrid.raw) and HDR vertex light (vertlight.raw). DevoGI on top of those would
+only fight them, so it stays off for such maps - it is meant for the older maps that
+have none of this. Reflection probes alone (cubemaps/<name>/env.json) don't count:
+PBR texture packs add them for the original maps, whose lighting is still the old one.
 */
 static qboolean R_DevoGI_IsRend2Map( const char *mapName )
 {
@@ -312,7 +347,7 @@ static qboolean R_DevoGI_IsRend2Map( const char *mapName )
 	COM_StripExtension( COM_SkipPath( (char *)mapName ), base, sizeof( base ) );
 	static const char *patterns[] = {
 		"maps/%s/lm_0000.hdr", "maps/%s/lm_0000.tga", "maps/%s/lightgrid.raw",
-		"maps/%s/vertlight.raw", "cubemaps/%s/env.json",
+		"maps/%s/vertlight.raw",
 	};
 	for ( const char *pattern : patterns ) {
 		char f[MAX_QPATH];
@@ -391,25 +426,52 @@ byte *R_DevoGI_Process( const char *mapName, const byte *fileBase, const dheader
 
 	dgResult result;
 	bool haveResult = false;
+	bool askedRebake = false;
 
 	// ---- 1. is there a baked file for exactly this map and these settings? ----
 	if ( !r_devoGI_rebuild->integer ) {
 		void *cache = NULL;
 		const int len = ri.FS_ReadFile( cacheName, &cache );
 		if ( cache ) {
-			haveResult = DG_ReadCache( (const byte *)cache, len > 0 ? (size_t)len : 0, fileBase, bspHash, settingsHash, scale, result );
+			const size_t cacheLen = len > 0 ? (size_t)len : 0;
+			haveResult = DG_ReadCache( (const byte *)cache, cacheLen, fileBase, bspHash, settingsHash, scale, result );
+			const char *question = NULL;
+			if ( haveResult && DG_MaterialsChanged( result.materials.data(), result.materials.size() ) )
+				question = "Texture and shader change detected. Rebake?";
+			if ( !haveResult ) {
+				// it fits the map and the detail, only not the settings key: the lighting
+				// settings changed, or (bakes from before textures were tracked) the shaders
+				DG_SetAcceptAnySettings( true );
+				haveResult = DG_ReadCache( (const byte *)cache, cacheLen, fileBase, bspHash, settingsHash, scale, result );
+				DG_SetAcceptAnySettings( false );
+				if ( haveResult )
+					question = result.materials.empty() ? "Texture and shader change detected (or the lighting settings changed). Rebake?"
+						: "The lighting settings changed since this map was baked. Rebake?";
+			}
 			ri.FS_FreeFile( cache );
+			if ( question ) {
+				ri.Printf( PRINT_ALL, "DevoGI: %s: %s\n", base, question );
+				if ( R_DevoGI_AskRebake( base, question ) ) {
+					haveResult = false;
+					askedRebake = true;
+					result = dgResult();
+				} else {
+					ri.Printf( PRINT_ALL, "DevoGI: keeping the existing bake of %s\n", base );
+				}
+			}
 			if ( haveResult )
 				ri.Printf( PRINT_ALL, "DevoGI: using baked lighting from %s (%dx%d lightmaps)\n", cacheName, result.pageSize, result.pageSize );
+			else if ( askedRebake )
+				ri.Printf( PRINT_ALL, "DevoGI: baking %s again\n", cacheName );
 			else
-				ri.Printf( PRINT_ALL, "DevoGI: %s is out of date (map, shaders or settings changed), baking again\n", cacheName );
+				ri.Printf( PRINT_ALL, "DevoGI: %s is out of date (map or settings changed), baking again\n", cacheName );
 		}
 	}
 	ri.Cvar_Set( "r_devoGI_rebuild", "0" );
 
 	// ---- 2. no: bake it, and save the result for next time ----
 	if ( !haveResult ) {
-		if ( !r_devoGI_prebake->integer ) {
+		if ( !r_devoGI_prebake->integer && !askedRebake ) {
 			ri.Printf( PRINT_ALL, "DevoGI: no baked lighting for %s and in-game baking is off (r_devoGI_prebake 0): original lighting\n", base );
 			return NULL;
 		}

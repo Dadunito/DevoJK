@@ -8,7 +8,7 @@ DevoGI gives every map new lighting. It works out how light bounces around the m
 
 ### Rend2 maps are left alone
 
-Some maps are made for rend2 and bring their own modern lighting: HDR lightmaps (`maps/<map>/*.hdr`), a light grid and vertex light (`*.raw`), and reflection probes (`cubemaps/<map>/`). DevoGI switches itself off on those maps automatically, in both performance modes, and they keep the lighting their author made.
+Some maps are made for rend2 and bring their own modern lighting: HDR lightmaps (`maps/<map>/*.hdr`), a light grid and vertex light (`*.raw`). DevoGI switches itself off on those maps automatically, in both performance modes, and they keep the lighting their author made. Reflection probes alone (`cubemaps/<map>/`, which PBR texture packs add for the original maps) don't count: those maps still get DevoGI.
 
 ## Performance mode
 
@@ -59,6 +59,12 @@ Settings marked **(rebake)** in the menu change the baked file. A map bakes agai
 It reads your settings from `EternalJK/eternaljk.cfg`, so the files it makes are exactly what the game expects. Change bake settings in the game first, then prebake.
 
 Rend2 maps show up in the list as **Rend2 map, \*.HDR and \*.RAW detected, not recommended to bake**, and **All** skips them. The game keeps their own lighting either way.
+
+### Texture packs
+
+Texture and shader packs work the way the game loads them: the pk3 files of a folder are read in alphabetical order and each one overrides the ones before it, which is why packs are named `zzz_something.pk3`. Packs bigger than 2 GB are fine. PBR material files (`shaders/<name>.mtr`) are used in place of the `.shader` file of the same name, by the game and by the baker alike.
+
+Every bake remembers which textures and shaders it was made from. When a pack added later replaces some of them, nothing is baked again by itself: the game asks **Texture and shader change detected. Rebake?** when the map loads, and the Precompile tool asks the same when it opens. Answer No to keep the existing lighting.
 
 ## Recommended settings
 
