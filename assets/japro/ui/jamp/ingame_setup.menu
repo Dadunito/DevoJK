@@ -1172,6 +1172,47 @@
 
 		itemDef
 		{
+			name				resolution_scaling
+			group				video
+			type				ITEM_TYPE_MULTI
+			text				"Resolution Scaling:"
+			cvarFloatList
+			{ "50%" 50
+			"60%" 60
+			"67%" 67
+			"75%" 75
+			"80%" 80
+			"85%" 85
+			"90%" 90
+			"100%" 100
+			"125%" 125
+			"150%" 150
+			"200%" 200 }
+			cvar				"r_resolutionScale"
+			rect				220 83 300 20
+			textalign			ITEM_ALIGN_RIGHT
+			textalignx			165
+			textaligny			0
+			font 				4
+			textscale 			1
+			forecolor			.615 .615 .956 1
+			descText			"Draw the game at a share of the desktop resolution, stretched to the screen. Below 100% is faster, above 100% sharper."
+			cvarTest			ui_aspectratio
+			showCvar			{ -1 }
+			visible				0
+
+			mouseenter			{ show highlight3 }
+			mouseexit			{ hide highlight3 }
+			action
+			{
+				play			"sound/interface/button1"
+				setcvar			ui_r_modified	1
+				setcvar			ui_vidrestart	1
+			}
+		}
+
+		itemDef
+		{
 			name				customResolutionWidth
 			group				video
 	  		type				ITEM_TYPE_NUMERICFIELD

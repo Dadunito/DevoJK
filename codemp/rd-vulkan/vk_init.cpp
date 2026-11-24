@@ -71,6 +71,12 @@ static void vk_set_render_scale( void )
 	{
 		vk.blitFilter = GL_LINEAR;
 	}
+
+	// resolution scaling (r_resolutionScale): smooth stretching
+	if (!r_renderScale->integer && (gls.windowWidth != glConfig.vidWidth || gls.windowHeight != glConfig.vidHeight))
+	{
+		vk.blitFilter = GL_LINEAR;
+	}
 }
 
 void get_viewport_rect( VkRect2D *r )
@@ -345,6 +351,13 @@ void vk_create_window( void ) {
 			if (r_renderScale->integer){
 				glConfig.vidWidth = r_renderWidth->integer;
 				glConfig.vidHeight = r_renderHeight->integer;
+			}
+			// resolution scaling with the desktop resolution: a share of the desktop's
+			// size, in percent (even sizes), smoothly stretched to the screen
+			else if (r_resolutionScale->integer != 100 && ri.Cvar_VariableIntegerValue("r_mode") == -2) {
+				const int pct = r_resolutionScale->integer;
+				glConfig.vidWidth = Q_max(320, (gls.windowWidth * pct / 100) & ~1);
+				glConfig.vidHeight = Q_max(240, (gls.windowHeight * pct / 100) & ~1);
 			}
 
 			gls.captureWidth = glConfig.vidWidth;

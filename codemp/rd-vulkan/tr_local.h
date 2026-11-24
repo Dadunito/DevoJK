@@ -2098,6 +2098,7 @@ extern cvar_t	*r_bloom_modulate;
 extern cvar_t	*r_renderWidth;
 extern cvar_t	*r_renderHeight;
 extern cvar_t	*r_renderScale;
+extern cvar_t	*r_resolutionScale;
 #ifdef HDR_DELUXE_LIGHTMAP
 extern cvar_t	*r_deluxeMapping;
 extern cvar_t	*r_deluxeSpecular;

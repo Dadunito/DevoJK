@@ -124,6 +124,7 @@ For the console or an autoexec.
 | `r_devoGI_lampShadowSize` | 512 | Their shadow detail |
 | `r_devoGI_lampShadowRange` | 1024 | How close a light must be |
 | `r_devoGI_itemShadowRange` | 3072 | Pickup items (weapons, medpacks, ammo) throw shadows from lights this far away |
+| `r_resolutionScale` | 100 | With Desktop Resolution: draw at this percent of the desktop resolution, stretched to the screen (below 100 faster, above 100 sharper). In Setup, Video: Resolution Scaling |
 | `r_devoLights` | 0 | Preview the map's lights as plain dynamic lights (for mappers) |
 
 ## For mappers

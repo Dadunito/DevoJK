@@ -202,6 +202,7 @@ cvar_t	*r_bloom_modulate;
 cvar_t	*r_renderWidth;
 cvar_t	*r_renderHeight;
 cvar_t	*r_renderScale;
+cvar_t	*r_resolutionScale;
 cvar_t	*r_ignorehwgamma;
 
 #ifdef HDR_DELUXE_LIGHTMAP
@@ -1038,6 +1039,8 @@ void R_Register( void )
 		" 3 - linear filtering, stretch to full size\n"
 		" 4 - linear filtering, preserve aspect ratio (black bars on sides)\n");
 	ri.Cvar_CheckRange(r_renderScale, 0, 4, qtrue);
+	r_resolutionScale					= ri.Cvar_Get("r_resolutionScale",					"100",						CVAR_ARCHIVE | CVAR_LATCH, "Resolution scaling with the desktop resolution (r_mode -2), in percent: the game draws at this share of the desktop resolution and stretches it to the screen (below 100 is faster, above 100 sharper)");
+	ri.Cvar_CheckRange(r_resolutionScale, 25, 200, qtrue);
 	r_ignorehwgamma						= ri.Cvar_Get("r_ignorehwgamma",					"0",						CVAR_ARCHIVE_ND | CVAR_LATCH, "Overrides hardware gamma capabilities");
 	ri.Cvar_CheckRange(r_ignorehwgamma, 0, 1, qtrue);
 
