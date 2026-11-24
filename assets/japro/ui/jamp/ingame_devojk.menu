@@ -165,7 +165,7 @@
 			font				2
 			textscale			0.55
 			forecolor			1 .682 0 1
-			descText			"MSAA: smooths jagged edges. 8x looks best, 4x is a good middle."
+			descText			"MSAA: smooths jagged edges. 4x is the default, 8x smoother but slower."
 			visible				1
 			cvar				"r_ext_multisample"
 			cvarFloatList { "Off" 0 "2x" 2 "4x" 4 "8x" 8 }
@@ -557,7 +557,7 @@
 			type				ITEM_TYPE_MULTI
 			group				page_vulkan
 			text				"Reflections *"
-			rect				326 104 290 12
+			rect				24 403 290 12
 			textalign			ITEM_ALIGN_RIGHT
 			textalignx			167
 			textaligny			-3
@@ -576,7 +576,7 @@
 			type				ITEM_TYPE_MULTI
 			group				page_vulkan
 			text				"Deluxe maps"
-			rect				326 117 290 12
+			rect				326 104 290 12
 			textalign			ITEM_ALIGN_RIGHT
 			textalignx			167
 			textaligny			-3
@@ -595,7 +595,7 @@
 			type				ITEM_TYPE_SLIDER
 			group				page_vulkan
 			text				"Deluxe specular"
-			rect				326 130 290 12
+			rect				326 117 290 12
 			textalign			ITEM_ALIGN_RIGHT
 			textalignx			167
 			textaligny			-3
@@ -613,7 +613,7 @@
 			type				ITEM_TYPE_SLIDER
 			group				page_vulkan
 			text				"Bump strength X *"
-			rect				326 143 290 12
+			rect				326 130 290 12
 			textalign			ITEM_ALIGN_RIGHT
 			textalignx			167
 			textaligny			-3
@@ -631,7 +631,7 @@
 			type				ITEM_TYPE_SLIDER
 			group				page_vulkan
 			text				"Bump strength Y *"
-			rect				326 156 290 12
+			rect				326 143 290 12
 			textalign			ITEM_ALIGN_RIGHT
 			textalignx			167
 			textaligny			-3
@@ -649,7 +649,7 @@
 			type				ITEM_TYPE_SLIDER
 			group				page_vulkan
 			text				"Parallax depth *"
-			rect				326 169 290 12
+			rect				326 156 290 12
 			textalign			ITEM_ALIGN_RIGHT
 			textalignx			167
 			textaligny			-3
@@ -667,7 +667,7 @@
 			type				ITEM_TYPE_SLIDER
 			group				page_vulkan
 			text				"Base shininess *"
-			rect				326 182 290 12
+			rect				326 169 290 12
 			textalign			ITEM_ALIGN_RIGHT
 			textalignx			167
 			textaligny			-3
@@ -685,7 +685,7 @@
 			type				ITEM_TYPE_MULTI
 			group				page_vulkan
 			text				"Screen-space AO *"
-			rect				326 195 290 12
+			rect				326 182 290 12
 			textalign			ITEM_ALIGN_RIGHT
 			textalignx			167
 			textaligny			-3
@@ -704,7 +704,7 @@
 			type				ITEM_TYPE_MULTI
 			group				page_vulkan
 			text				"Dynamic lights"
-			rect				326 208 290 12
+			rect				326 195 290 12
 			textalign			ITEM_ALIGN_RIGHT
 			textalignx			167
 			textaligny			-3
@@ -723,7 +723,7 @@
 			type				ITEM_TYPE_MULTI
 			group				page_vulkan
 			text				"Dynamic light method"
-			rect				326 221 290 12
+			rect				326 208 290 12
 			textalign			ITEM_ALIGN_RIGHT
 			textalignx			167
 			textaligny			-3
@@ -742,7 +742,7 @@
 			type				ITEM_TYPE_MULTI
 			group				page_vulkan
 			text				"Dynamic light mode"
-			rect				326 234 290 12
+			rect				326 221 290 12
 			textalign			ITEM_ALIGN_RIGHT
 			textalignx			167
 			textaligny			-3
@@ -761,7 +761,7 @@
 			type				ITEM_TYPE_MULTI
 			group				page_vulkan
 			text				"Glow *"
-			rect				326 247 290 12
+			rect				326 234 290 12
 			textalign			ITEM_ALIGN_RIGHT
 			textalignx			167
 			textaligny			-3
@@ -780,7 +780,7 @@
 			type				ITEM_TYPE_MULTI
 			group				page_vulkan
 			text				"Glow on every layer *"
-			rect				326 260 290 12
+			rect				326 247 290 12
 			textalign			ITEM_ALIGN_RIGHT
 			textalignx			167
 			textaligny			-3
@@ -799,7 +799,7 @@
 			type				ITEM_TYPE_SLIDER
 			group				page_vulkan
 			text				"Glow strength"
-			rect				326 273 290 12
+			rect				326 260 290 12
 			textalign			ITEM_ALIGN_RIGHT
 			textalignx			167
 			textaligny			-3
@@ -817,7 +817,7 @@
 			type				ITEM_TYPE_MULTI
 			group				page_vulkan
 			text				"Bloom *"
-			rect				326 286 290 12
+			rect				326 273 290 12
 			textalign			ITEM_ALIGN_RIGHT
 			textalignx			167
 			textaligny			-3
@@ -832,11 +832,47 @@
 		}
 		itemDef
 		{
+			name				dvj_r_bloom_threshold
+			type				ITEM_TYPE_SLIDER
+			group				page_vulkan
+			text				"Bloom threshold *"
+			rect				326 286 290 12
+			textalign			ITEM_ALIGN_RIGHT
+			textalignx			167
+			textaligny			-3
+			font				2
+			textscale			0.55
+			forecolor			1 .682 0 1
+			descText			"How bright a spot must be to bloom. Lower: more of the picture glows."
+			visible				1
+			cvarfloat			"r_bloom_threshold" 0.85 0.5 1.0
+			action { play "sound/interface/button1.wav" }
+		}
+		itemDef
+		{
+			name				dvj_r_bloom_intensity
+			type				ITEM_TYPE_SLIDER
+			group				page_vulkan
+			text				"Bloom strength *"
+			rect				326 299 290 12
+			textalign			ITEM_ALIGN_RIGHT
+			textalignx			167
+			textaligny			-3
+			font				2
+			textscale			0.55
+			forecolor			1 .682 0 1
+			descText			"How strongly bright spots glow."
+			visible				1
+			cvarfloat			"r_bloom_intensity" 0.2 0.05 1.0
+			action { play "sound/interface/button1.wav" }
+		}
+		itemDef
+		{
 			name				dvj_r_flares
 			type				ITEM_TYPE_MULTI
 			group				page_vulkan
 			text				"Lens flares"
-			rect				326 299 290 12
+			rect				326 312 290 12
 			textalign			ITEM_ALIGN_RIGHT
 			textalignx			167
 			textaligny			-3
@@ -855,7 +891,7 @@
 			type				ITEM_TYPE_MULTI
 			group				page_vulkan
 			text				"Draw the sun"
-			rect				326 312 290 12
+			rect				326 325 290 12
 			textalign			ITEM_ALIGN_RIGHT
 			textalignx			167
 			textaligny			-3
@@ -874,7 +910,7 @@
 			type				ITEM_TYPE_MULTI
 			group				page_vulkan
 			text				"Fast sky"
-			rect				326 325 290 12
+			rect				326 338 290 12
 			textalign			ITEM_ALIGN_RIGHT
 			textalignx			167
 			textaligny			-3
@@ -893,7 +929,7 @@
 			type				ITEM_TYPE_MULTI
 			group				page_vulkan
 			text				"Fog"
-			rect				326 338 290 12
+			rect				326 351 290 12
 			textalign			ITEM_ALIGN_RIGHT
 			textalignx			167
 			textaligny			-3
@@ -912,7 +948,7 @@
 			type				ITEM_TYPE_MULTI
 			group				page_vulkan
 			text				"Grass and sprites *"
-			rect				326 351 290 12
+			rect				326 364 290 12
 			textalign			ITEM_ALIGN_RIGHT
 			textalignx			167
 			textaligny			-3
@@ -931,7 +967,7 @@
 			type				ITEM_TYPE_MULTI
 			group				page_vulkan
 			text				"Patch stitching"
-			rect				326 364 290 12
+			rect				326 377 290 12
 			textalign			ITEM_ALIGN_RIGHT
 			textalignx			167
 			textaligny			-3
@@ -950,7 +986,7 @@
 			type				ITEM_TYPE_MULTI
 			group				page_vulkan
 			text				"Marks on models"
-			rect				326 377 290 12
+			rect				326 390 290 12
 			textalign			ITEM_ALIGN_RIGHT
 			textalignx			167
 			textaligny			-3
@@ -969,7 +1005,7 @@
 			type				ITEM_TYPE_MULTI
 			group				page_vulkan
 			text				"Dithering"
-			rect				326 390 290 12
+			rect				326 403 290 12
 			textalign			ITEM_ALIGN_RIGHT
 			textalignx			167
 			textaligny			-3
@@ -1405,7 +1441,7 @@
 			forecolor			1 .682 0 1
 			descText			"High spec: brightness of the live sun. No rebake needed."
 			visible				0
-			cvarfloat			"r_devoGI_sunStrength" 0.85 0.3 1.5
+			cvarfloat			"r_devoGI_sunStrength" 1.0 0.3 1.5
 			action { play "sound/interface/button1.wav" }
 		}
 		itemDef
@@ -1516,7 +1552,7 @@
 			forecolor			1 .682 0 1
 			descText			"Lights closer than this may throw shadows."
 			visible				0
-			cvarfloat			"r_devoGI_lampShadowRange" 1280 256 2048
+			cvarfloat			"r_devoGI_lampShadowRange" 1024 256 2048
 			action { play "sound/interface/button1.wav" }
 		}
 		itemDef

@@ -5704,6 +5704,19 @@ static QINLINE int ClampSaberColor(int color) {
 }
 //rgb
 
+/*
+DevoJK: the light a blade casts. A blade is a white-hot core in a coloured glow, so the
+light it throws on the walls is mostly white with its colour as a tint, not the plain
+blade colour (that looked like a flat coloured overlay). Same brightness as before.
+*/
+static void CG_SaberLightColor( const vec3_t bladeRgb, vec3_t out )
+{
+	const float bright = Q_max( bladeRgb[0], Q_max( bladeRgb[1], bladeRgb[2] ) );
+	int i;
+	for ( i = 0; i < 3; i++ )
+		out[i] = bladeRgb[i] * 0.6f + bright * 0.4f;
+}
+
 static void CG_RGBForSaberColor( saber_colors_t color, vec3_t rgb, int cnum, int bnum ) //rgb
 {
 	clientInfo_t *ci = &cgs.clientinfo[cnum];
@@ -5849,6 +5862,7 @@ static void CG_DoSaberLight( saberInfo_t *saber, int cnum, int bnum )//rgb
 			}
 		}
 
+		CG_SaberLightColor( rgb, rgb );
 		trap->R_AddLightToScene( mid, diameter + (Q_flrand(0.0f, 1.0f)*8.0f), rgb[0], rgb[1], rgb[2] );
 	}
 }
@@ -5944,8 +5958,10 @@ void CG_DoSaber( vec3_t origin, vec3_t dir, float length, float lengthMax, float
 	if (doLight)
 	{	// always add a light because sabers cast a nice glow before they slice you in half!!  or something...
 		float light = length*1.4f + Q_flrand(0.0f, 1.0f)*3.0f; //rgb
+		vec3_t lightRgb;
 		CG_RGBForSaberColor( color, rgb , cnum, bnum ); //rgb
-		trap->R_AddLightToScene( mid, light, rgb[0], rgb[1], rgb[2] ); //rgb
+		CG_SaberLightColor( rgb, lightRgb );
+		trap->R_AddLightToScene( mid, light, lightRgb[0], lightRgb[1], lightRgb[2] ); //rgb
 	}
 
 	Com_Memset( &saber, 0, sizeof( refEntity_t ));
@@ -6132,7 +6148,11 @@ void CG_DoSFXSaber( vec3_t blade_muz, vec3_t blade_tip, vec3_t trail_tip, vec3_t
 	CG_RGBForSaberColor(color, rgb, cnum, bnum);
 	VectorScale(rgb, 0.66f, rgb);
 	if ( doLight ) {
-		trap->R_AddLightToScene(mid, (blade_len*2.0f) + (Q_flrand(0.0f, 1.0f)*10.0f), rgb[0], rgb[1], rgb[2]);
+		// the same reach as the classic blade's light: twice the blade threw a big flat
+		// patch of colour across the walls
+		vec3_t lightRgb;
+		CG_SaberLightColor( rgb, lightRgb );
+		trap->R_AddLightToScene(mid, (blade_len*1.4f) + (Q_flrand(0.0f, 1.0f)*3.0f), lightRgb[0], lightRgb[1], lightRgb[2]);
 	}
 
 	// Distance Scale

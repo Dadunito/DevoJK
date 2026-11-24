@@ -82,7 +82,9 @@ These are the defaults, and what DevoJK was tuned with.
 | Sky light | 0.5 (low spec), 6 (high spec) | |
 | Sun shadow detail | 2048 | 4096 for very sharp sun shadows |
 | Near-light shadows | 4, detail 512 | Fewer for more frames per second |
-| Anti-aliasing | 8x | 4x is a good middle |
+| Anti-aliasing | 4x | 8x is smoother but slower |
+| Anisotropic filtering | 8x | |
+| Supersampling | Off | Very slow |
 | Screen-space AO | Off | DevoGI already bakes its own |
 
 ## Sabers
@@ -119,12 +121,13 @@ For the console or an autoexec.
 | `r_devoGI_progress` | 1 | Progress bar while baking |
 | `r_devoGI_rebuild` | 0 | Set to 1 to bake the next map again |
 | `r_devoGI_sunShadow` | 1 | Live sun shadows (high spec) |
-| `r_devoGI_sunStrength` | 0.85 | Brightness of the live sun (high spec), no rebake needed |
+| `r_devoGI_sunStrength` | 1 | Brightness of the live sun (high spec), no rebake needed |
+| `r_bloom_threshold` / `r_bloom_intensity` | 0.85 / 0.2 | With bloom on: how bright a spot must be to glow, and how strongly |
 | `r_devoGI_sunShadowSize` | 2048 | Sun shadow detail |
 | `r_devoGI_sunShadowRange` / `...RangeFar` | 768 / 4096 | Reach of the sharp and the coarse sun shadows |
 | `r_devoGI_lampShadows` | 4 | Lights close to you that throw moving shadows, 0 to 4 |
 | `r_devoGI_lampShadowSize` | 512 | Their shadow detail |
-| `r_devoGI_lampShadowRange` | 1280 | How close a light must be |
+| `r_devoGI_lampShadowRange` | 1024 | How close a light must be |
 | `r_devoGI_itemShadowRange` | 3072 | Pickup items (weapons, medpacks, ammo) throw shadows from lights this far away |
 | `r_resolutionScale` | 100 | With Desktop Resolution: draw at this percent of the desktop resolution, stretched to the screen (below 100 faster, above 100 sharper). In Setup, Video: Resolution Scaling |
 | `r_devoLights` | 0 | Preview the map's lights as plain dynamic lights (for mappers) |

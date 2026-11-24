@@ -107,7 +107,7 @@ void R_DevoGI_Register( void )
 	r_devoGI_prebake		= ri.Cvar_Get( "r_devoGI_prebake",		"1",	CVAR_ARCHIVE, "DevoGI: bake a map's lighting in the game when it has none yet (0 = never bake in the game, use the Precompile tool; maps without a baked file keep their original lighting)" );
 	r_devoGI_prebakeSet		= ri.Cvar_Get( "r_devoGI_prebakeSet",	"0",	CVAR_ARCHIVE, "DevoGI: which versions to bake when a map loads\n 0: only the one the current performance mode needs\n 1: high spec too\n 2: low spec too\n 3: both, so switching mode never waits" );
 	r_devoGI_sunShadow		= ri.Cvar_Get( "r_devoGI_sunShadow",	"1",	CVAR_ARCHIVE, "DevoGI live lighting: real-time sun shadows from everything, players and moving objects included (0 = only the baked sun shadows)" );
-	r_devoGI_sunStrength	= ri.Cvar_Get( "r_devoGI_sunStrength",	"0.85",	CVAR_ARCHIVE, "DevoGI live lighting (high spec): strength of the live sun, 1 = as baked (no rebake needed)" );
+	r_devoGI_sunStrength	= ri.Cvar_Get( "r_devoGI_sunStrength",	"1",	CVAR_ARCHIVE, "DevoGI live lighting (high spec): strength of the live sun, 1 = as baked (no rebake needed)" );
 	r_devoGI_sunShadowSize	= ri.Cvar_Get( "r_devoGI_sunShadowSize",	"2048",	CVAR_ARCHIVE | CVAR_LATCH, "DevoGI live lighting: sun shadow map resolution (1024, 2048 or 4096 - sharper but slower)" );
 	r_devoGI_sunShadowRange	= ri.Cvar_Get( "r_devoGI_sunShadowRange",	"768",	CVAR_ARCHIVE, "DevoGI live lighting: reach of the sharp sun shadow map around the player, in game units (256-2048; the coarser one takes over further away)" );
 	r_devoGI_sunShadowRangeFar = ri.Cvar_Get( "r_devoGI_sunShadowRangeFar", "4096", CVAR_ARCHIVE, "DevoGI live lighting: reach of the second, coarser sun shadow map, in game units (up to 8192; beyond it the baked shadows take over)" );
@@ -115,7 +115,7 @@ void R_DevoGI_Register( void )
 	r_devoGI_normalMaps		= ri.Cvar_Get( "r_devoGI_normalMaps",	"1",	CVAR_ARCHIVE | CVAR_LATCH, "DevoGI: how strongly the surfaces' normal maps (.mtr normalMap, or a texture's _n / _nh twin) shape the baked light (0 = not at all, 1 = like the live light). Needs a rebake" );
 	r_devoGI_lampShadows	= ri.Cvar_Get( "r_devoGI_lampShadows",	"4",	CVAR_ARCHIVE, "DevoGI live lighting: how many light sources right by the player (the map's lights, sabers, blaster bolts) throw the shadows of moving things - players, weapons, doors (0 = none, up to 4)" );
 	r_devoGI_lampShadowSize	= ri.Cvar_Get( "r_devoGI_lampShadowSize",	"512",	CVAR_ARCHIVE | CVAR_LATCH, "DevoGI live lighting: resolution of each near-light shadow view (256, 512 or 1024)" );
-	r_devoGI_lampShadowRange = ri.Cvar_Get( "r_devoGI_lampShadowRange", "1280", CVAR_ARCHIVE, "DevoGI live lighting: lights closer to the camera than this (game units) may throw moving things' shadows" );
+	r_devoGI_lampShadowRange = ri.Cvar_Get( "r_devoGI_lampShadowRange", "1024", CVAR_ARCHIVE, "DevoGI live lighting: lights closer to the camera than this (game units) may throw moving things' shadows" );
 	r_devoGI_itemShadowRange = ri.Cvar_Get( "r_devoGI_itemShadowRange", "3072", CVAR_ARCHIVE, "DevoGI live lighting: pickup items (weapons, medpacks, ammo, shields) throw shadows from lights up to this far from the camera, further than anything else (game units)" );
 	r_devoGI_liveBounces	= ri.Cvar_Get( "r_devoGI_liveBounces",	"24",	CVAR_ARCHIVE | CVAR_LATCH, "DevoGI: light bounces of the bounce-only light that live lighting (r_devoGI_live 1) uses (1-32); the full bake keeps r_devoGI_bounces" );
 	r_devoGI_liveSky		= ri.Cvar_Get( "r_devoGI_liveSky",		"6",	CVAR_ARCHIVE | CVAR_LATCH, "DevoGI: sky light in the live layer (r_devoGI_live 1), times r_devoGI_sky: with no sun baked in, the sky all around lights the shade" );
@@ -257,8 +257,8 @@ The map's bake still fits the map and its detail, but a texture pack changed som
 its textures or shaders since (or the lighting settings changed): ask whether to bake
 it again rather than throwing a long bake away. The question is drawn on the same
 loading screen as the bake's progress (no window of its own, which a full-screen game
-would hide), and answered with the keyboard: Y or Enter bakes again, N or Escape keeps
-the old bake. Without an answer it keeps the old bake after half a minute. The answer
+would hide), and answered with the keyboard: Y bakes again, N keeps the old bake
+(Escape would stop the map from loading, so it is not one of the answers). Without an answer it keeps the old bake after half a minute. The answer
 No holds for the rest of the session (the map loads with its old bake).
 */
 static std::vector<std::string> gi_keepOldBake;
@@ -309,8 +309,8 @@ static bool R_DevoGI_AskRebake( const char *mapName, const char *question ) {
 			if ( gi_progressFont ) {
 				RE_Font_DrawString( 110, 182, va( "Lighting: %s", mapName ), grey, gi_progressFont, -1, 0.8f );
 				RE_Font_DrawString( 110, 206, question, white, gi_progressFont, -1, 0.8f );
-				RE_Font_DrawString( 110, 240, "Y or Enter:  bake the lighting again now (this takes a while)", gold, gi_progressFont, -1, 0.7f );
-				RE_Font_DrawString( 110, 262, "N or Esc:  keep the existing lighting for now", gold, gi_progressFont, -1, 0.7f );
+				RE_Font_DrawString( 110, 240, "Y:  bake the lighting again now (this takes a while)", gold, gi_progressFont, -1, 0.7f );
+				RE_Font_DrawString( 110, 262, "N:  keep the existing lighting for now", gold, gi_progressFont, -1, 0.7f );
 				RE_Font_DrawString( 110, 290, va( "Keeping the existing lighting in %d s", ( left + 999 ) / 1000 ), grey, gi_progressFont, -1, 0.6f );
 			}
 			int frontEnd = 0, backEnd = 0;
@@ -321,8 +321,8 @@ static bool R_DevoGI_AskRebake( const char *mapName, const char *question ) {
 			PeekMessageA( &msg, NULL, 0, 0, PM_NOREMOVE );
 
 			const bool focus = R_DevoGI_GameHasFocus();
-			const bool keyYes = focus && ( ( GetAsyncKeyState( 'Y' ) & 0x8000 ) || ( GetAsyncKeyState( VK_RETURN ) & 0x8000 ) );
-			const bool keyNo = focus && ( ( GetAsyncKeyState( 'N' ) & 0x8000 ) || ( GetAsyncKeyState( VK_ESCAPE ) & 0x8000 ) );
+			const bool keyYes = focus && ( GetAsyncKeyState( 'Y' ) & 0x8000 );
+			const bool keyNo = focus && ( GetAsyncKeyState( 'N' ) & 0x8000 );
 			if ( !armed ) {
 				armed = !keyYes && !keyNo;
 			} else if ( keyYes ) {
@@ -332,8 +332,8 @@ static bool R_DevoGI_AskRebake( const char *mapName, const char *question ) {
 			}
 			Sleep( 16 );
 		}
-		// the answer's key press must not reach the game afterwards (Escape opens the menu)
-		while ( ( GetAsyncKeyState( 'Y' ) | GetAsyncKeyState( 'N' ) | GetAsyncKeyState( VK_RETURN ) | GetAsyncKeyState( VK_ESCAPE ) ) & 0x8000 )
+		// the answer's key press must not reach the game afterwards
+		while ( ( GetAsyncKeyState( 'Y' ) | GetAsyncKeyState( 'N' ) ) & 0x8000 )
 			Sleep( 10 );
 		MSG msg;
 		while ( PeekMessageA( &msg, NULL, WM_KEYFIRST, WM_KEYLAST, PM_REMOVE ) )
@@ -934,8 +934,8 @@ int R_DevoGI_LampShadowViews( viewParms_t *out, int maxViews )
 		}
 		movers.push_back( m );
 	}
-	if ( movers.empty() )
-		return 0;
+	// (with nothing moving there is nothing to pick, but the lights picked before still
+	// fade out below)
 
 	/*
 	The lights that may throw the movers' shadows. Ranked by how strongly they light the
@@ -1108,46 +1108,85 @@ int R_DevoGI_LampShadowViews( viewParms_t *out, int maxViews )
 		return true;
 	};
 
-	// 1. the picked lights, fading in
-	for ( const candidate &c : cand ) {
-		if ( gi_numLampShadows >= wanted )
-			break;
-		const int sides = sidesOf( c.origin, c.reach, c.itemsOnly );
+	/*
+	The lights that should have shadows now: the best few with something moving near
+	them. Slots go first to those that already have one (fading in or at full), then to
+	the ones on their way out, which keep theirs until they have faded, and only then
+	to newcomers - so a light never vanishes because a newcomer took its place: one
+	fades out while the other fades in after it.
+	*/
+	struct pick { int cand; int sides; int fade; };
+	static std::vector<pick> picks;
+	picks.clear();
+	for ( size_t i = 0; i < cand.size() && (int)picks.size() < wanted; i++ ) {
+		const int sides = sidesOf( cand[i].origin, cand[i].reach, cand[i].itemsOnly );
 		if ( !sides )
 			continue;
+		pick p;
+		p.cand = (int)i;
+		p.sides = sides;
+		p.fade = -1;
+		picks.push_back( p );
+	}
+	// their fade entries (made before any pointers are taken: the list may grow)
+	for ( pick &p : picks ) {
+		const candidate &c = cand[p.cand];
 		lampFade *f = fadeOf( c.origin );
 		if ( !f ) {
-			fades.push_back( lampFade() );
-			f = &fades.back();
-			VectorCopy( c.origin, f->origin );
-			f->fade = 0.0f;
+			lampFade nf;
+			VectorCopy( c.origin, nf.origin );
+			nf.fade = 0.0f;
+			nf.reach = c.reach;
+			nf.itemsOnly = c.itemsOnly;
+			nf.strength = 0.0f;
+			nf.picked = false;
+			fades.push_back( nf );
 		}
+	}
+	for ( pick &p : picks ) {
+		lampFade *f = fadeOf( cand[p.cand].origin );
+		p.fade = (int)( f - fades.data() );
+		f->picked = true;
+	}
+	auto fadeIn = [&]( const pick &p ) {
+		const candidate &c = cand[p.cand];
+		lampFade &f = fades[p.fade];
 		const float reachOut = c.itemsOnly ? itemRange : range;
 		// full strength within three quarters of the range, fading out towards its edge
 		// (measured to the nearest point of the light's reach, as the selection does)
 		const float byDistance = Com_Clamp( 0.0f, 1.0f, ( reachOut + c.reach - c.dist ) / ( reachOut * 0.25f ) );
-		const float fadeBefore = f->fade;
-		f->fade = Q_min( 1.0f, f->fade + dt / fadeInTime );
-		if ( !addLight( c.origin, c.reach, c.itemsOnly, byDistance * ease( f->fade ), sides ) ) {
-			f->fade = fadeBefore;
-			break;
+		const float next = Q_min( 1.0f, f.fade + dt / fadeInTime );
+		if ( addLight( c.origin, c.reach, c.itemsOnly, byDistance * ease( next ), p.sides ) ) {
+			f.fade = next;
+			f.reach = c.reach;
+			f.itemsOnly = c.itemsOnly;
+			f.strength = byDistance;
 		}
-		f->reach = c.reach;
-		f->itemsOnly = c.itemsOnly;
-		f->strength = byDistance;
-		f->picked = true;
-	}
-	// 2. lights that were picked a moment ago, fading out in the views left over
-	for ( size_t i = 0; i < fades.size(); ) {
+	};
+	// 1. picked lights that already have their slot
+	for ( const pick &p : picks )
+		if ( fades[p.fade].fade > 0.0f )
+			fadeIn( p );
+	// 2. lights no longer picked: they keep their slot while they fade out (also with
+	// nothing moving near them any more - the fade also eases a near light's live part)
+	for ( size_t i = 0; i < fades.size(); i++ ) {
 		lampFade &f = fades[i];
-		if ( !f.picked ) {
-			f.fade -= dt / fadeOutTime;
-			const int sides = f.fade > 0.0f ? sidesOf( f.origin, f.reach, f.itemsOnly ) : 0;
-			if ( !sides || !addLight( f.origin, f.reach, f.itemsOnly, f.strength * ease( Q_max( 0.0f, f.fade ) ), sides ) ) {
-				fades[i] = fades.back();	// nothing left to fade (or no room): forget it
-				fades.pop_back();
-				continue;
-			}
+		if ( f.picked || f.fade <= 0.0f )
+			continue;
+		f.fade = Q_max( 0.0f, f.fade - dt / fadeOutTime );
+		if ( f.fade > 0.0f )
+			addLight( f.origin, f.reach, f.itemsOnly, f.strength * ease( f.fade ), sidesOf( f.origin, f.reach, f.itemsOnly ) );
+	}
+	// 3. newcomers, in the slots left
+	for ( const pick &p : picks )
+		if ( fades[p.fade].fade <= 0.0f )
+			fadeIn( p );
+	// forget the lights that have faded out completely
+	for ( size_t i = 0; i < fades.size(); ) {
+		if ( !fades[i].picked && fades[i].fade <= 0.0f ) {
+			fades[i] = fades.back();
+			fades.pop_back();
+			continue;
 		}
 		i++;
 	}
