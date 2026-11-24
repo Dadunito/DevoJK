@@ -276,6 +276,12 @@ static bool R_DevoGI_AskRebake( const char *mapName, const char *question ) {
 	for ( const std::string &m : gi_keepOldBake )
 		if ( !Q_stricmp( m.c_str(), mapName ) )
 			return false;
+	// the answer No also survives vid_restart (which reloads the renderer): the maps
+	// are listed in a setting that lasts until the game is closed
+	cvar_t *kept = ri.Cvar_Get( "r_devoGI_keptBakes", "", CVAR_TEMP, "DevoGI: maps whose old bake the player chose to keep this session" );
+	const std::string keptList = std::string( ";" ) + kept->string + ";";
+	if ( keptList.find( std::string( ";" ) + mapName + ";" ) != std::string::npos )
+		return false;
 	bool yes = false;
 #ifdef _WIN32
 	if ( tr.registered && tr.whiteShader ) {
@@ -332,6 +338,20 @@ static bool R_DevoGI_AskRebake( const char *mapName, const char *question ) {
 			}
 			Sleep( 16 );
 		}
+		// the map goes on loading (or starts baking) after this: say so, so the short
+		// pause that follows doesn't look like a hang
+		for ( int frame = 0; frame < 2; frame++ ) {		// both swap-chain images
+			RE_BeginFrame( STEREO_CENTER );
+			const float black[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
+			const float white[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
+			RE_SetColor( black );
+			RE_StretchPic( 0, 0, 640, 480, 0, 0, 1, 1, tr.whiteShader->index );
+			RE_SetColor( NULL );
+			if ( gi_progressFont )
+				RE_Font_DrawString( 250, 230, "Please, wait!", white, gi_progressFont, -1, 1.0f );
+			int frontEnd = 0, backEnd = 0;
+			RE_EndFrame( &frontEnd, &backEnd );
+		}
 		// the answer's key press must not reach the game afterwards
 		while ( ( GetAsyncKeyState( 'Y' ) | GetAsyncKeyState( 'N' ) ) & 0x8000 )
 			Sleep( 10 );
@@ -341,8 +361,10 @@ static bool R_DevoGI_AskRebake( const char *mapName, const char *question ) {
 		yes = answer == 1;
 	}
 #endif
-	if ( !yes )
+	if ( !yes ) {
 		gi_keepOldBake.push_back( mapName );
+		ri.Cvar_Set( "r_devoGI_keptBakes", va( "%s%s%s", kept->string, kept->string[0] ? ";" : "", mapName ) );
+	}
 	return yes;
 }
 
