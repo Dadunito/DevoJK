@@ -143,10 +143,19 @@ void main() {
 	vec3 viewDir, lightColor, ambientColor;
 	vec3 L, N, E;
 
+	// DevoJK: parallax - surfaces with a height map (the alpha of a normalHeightMap / _nh
+	// texture) look deep: every texture of the stage is read where the view ray meets
+	// the height field (see DevoParallax). Depth: the stage's parallaxDepth or r_baseParallax.
+	vec2 tc0 = frag_tex_coord0;
+#if defined(PER_PIXEL_LIGHTING)
+	if ( normal_texture_set > -1 && u_global.normalScale.w > 0.0 )
+		tc0 = DevoParallax( frag_tex_coord0, var_Normal.xyz, var_Tangent, var_ViewDir.xyz, u_global.normalScale.w );
+#endif
+
 #ifdef USE_CL0_IDENT
-	vec4 color0 = texture(texture0, frag_tex_coord0) * vec4( identity_color );
+	vec4 color0 = texture(texture0, tc0) * vec4( identity_color );
 #else
-	vec4 color0 = texture(texture0, frag_tex_coord0) * frag_color0;
+	vec4 color0 = texture(texture0, tc0) * frag_color0;
 #endif
 
 	vec4 base;
@@ -319,9 +328,9 @@ void main() {
 		if (alpha_test_func == 1) {
 			base.a =  base.a > 0.0 ? 1.0 : 0.0;
 		} else if (alpha_test_func == 2) {
-			base.a = CorrectAlpha(alpha_test_value, 1.0 - base.a, frag_tex_coord0);
+			base.a = CorrectAlpha(alpha_test_value, 1.0 - base.a, tc0);
 		} else if (alpha_test_func == 3) {
-			base.a = CorrectAlpha(alpha_test_value, base.a, frag_tex_coord0);
+			base.a = CorrectAlpha(alpha_test_value, base.a, tc0);
 		}
 	} else
 	// specialization: alpha-test function
@@ -402,7 +411,7 @@ void main() {
 			// the light twice - squared, which made map models far too dark. As in rend2,
 			// the surface colour is the plain texture and the vertex colour is the light.
 			#if !defined(USE_CL0_IDENT) && !defined(USE_TX1) && !defined(USE_TX2)
-				diffuse = vec4( texture( texture0, frag_tex_coord0 ).rgb, base.a );
+				diffuse = vec4( texture( texture0, tc0 ).rgb, base.a );
 				// DevoGI high spec: the vertex colour is bounce light only (from the light
 				// probes, see R_DevoGI_PatchVertexColors), so the sun and the light sources
 				// are drawn live here, with their real-time shadows, as on players
@@ -414,7 +423,7 @@ void main() {
 			attenuation = 1.0;
 		#endif
 
-		N = CalcNormal( var_Normal.xyz, var_Tangent, frag_tex_coord0 );	
+		N = CalcNormal( var_Normal.xyz, var_Tangent, tc0 );	
 
 		#if defined(USE_LIGHTMAP) || defined(USE_LIGHT_VERTEX)
 			ambientColor = lightColor;
@@ -446,7 +455,7 @@ void main() {
 		// metallic roughness workflow
 		if ( physical_texture_set < 0 )
 		{
-			vec4 ORMS = texture( physical_texture, frag_tex_coord0 );
+			vec4 ORMS = texture( physical_texture, tc0 );
 			ORMS.xyzw *= u_global.specularScale.zwxy;
 			specular.rgb = mix( vec3( 0.08 ) * ORMS.w, diffuse.rgb, ORMS.z );
 			diffuse.rgb *= vec3( 1.0 - ORMS.z );
@@ -458,7 +467,7 @@ void main() {
 		// specular gloss workflow
 		else 
 		{
-			specular = texture( physical_texture, frag_tex_coord0 );
+			specular = texture( physical_texture, tc0 );
 			specular.rgb *= u_global.specularScale.xyz;
 			roughness = mix( 1.0, 0.01, specular.a * ( 1.0 - u_global.specularScale.w ) );
 		}

@@ -1473,6 +1473,135 @@ struct giBake {
 	float						texelSize;	// typical texel size (median), for filter radii
 };
 
+/*
+Normal maps. The baked light follows the bumps of a surface's normal map the way the
+renderer's live light does: each lightmap texel's shading normal is tilted by the
+normal map, averaged over the patch of texture the texel covers (a texel is about a
+unit across at the default detail, so fine grain averages out and larger shapes -
+bricks, panels, grooves - show in the light). The map is found like the renderer
+finds it: the shader's (or .mtr's) "normalMap" / "normalHeightMap", a stage marked
+"stage normalMap", or else the colour texture's name plus _n or _nh. Decoded like
+the renderer: x and y from red and green around the middle, z made up to unit length,
+x along the texture's s direction and y along its t direction.
+*/
+struct giNormalMap {
+	int						w = 0, h = 0;
+	std::vector<int8_t>		xy;		// per pixel: x, y in -127..127
+};
+static std::vector<giNormalMap>	gi_normalMaps;		// per BSP shader (empty: none)
+
+static bool gi_shader_normal_map( const char *shaderName, char *out, int outSize ) {
+	out[0] = '\0';
+	const char *p = R_DevoGI_FindShaderText( shaderName );
+	if ( p ) {
+		int depth = 0;
+		bool normalStage = false;
+		char stageMap[MAX_QPATH] = "";
+		while ( 1 ) {
+			const char *token = COM_ParseExt( &p, qtrue );
+			if ( !token[0] )
+				break;
+			if ( token[0] == '{' ) {
+				if ( ++depth == 2 ) {
+					normalStage = false;
+					stageMap[0] = '\0';
+				}
+				continue;
+			}
+			if ( token[0] == '}' ) {
+				if ( depth == 2 && normalStage && stageMap[0] ) {
+					Q_strncpyz( out, stageMap, outSize );
+					break;
+				}
+				if ( --depth <= 0 )
+					break;
+				continue;
+			}
+			if ( depth < 2 )
+				continue;
+			if ( !Q_stricmp( token, "normalMap" ) || !Q_stricmp( token, "normalHeightMap" ) || !Q_stricmp( token, "normalParallaxMap" ) ) {
+				token = COM_ParseExt( &p, qfalse );
+				if ( token[0] && token[0] != '$' )
+					Q_strncpyz( out, token, outSize );
+				break;
+			}
+			if ( !Q_stricmp( token, "stage" ) ) {
+				token = COM_ParseExt( &p, qfalse );
+				normalStage = !Q_stricmp( token, "normalMap" ) || !Q_stricmp( token, "normalParallaxMap" );
+				continue;
+			}
+			if ( !stageMap[0] && ( !Q_stricmp( token, "map" ) || !Q_stricmp( token, "clampmap" ) ) ) {
+				token = COM_ParseExt( &p, qfalse );
+				if ( token[0] && token[0] != '$' && token[0] != '*' )
+					Q_strncpyz( stageMap, token, sizeof( stageMap ) );
+			}
+		}
+	}
+	COM_StripExtension( out, out, outSize );
+	return out[0] != '\0';
+}
+
+static void gi_load_normal_maps( const giScene &scene, const byte *fileBase ) {
+	gi_normalMaps.clear();
+	if ( g_set.normalMaps <= 0.0f || !fileBase )
+		return;
+	const dheader_t *header = (const dheader_t *)fileBase;
+	const lump_t &l = header->lumps[LUMP_SHADERS];
+	const dshader_t *in = (const dshader_t *)( fileBase + l.fileofs );
+	const int count = l.filelen / (int)sizeof( dshader_t );
+	gi_normalMaps.resize( Q_max( 0, count ) );
+	int found = 0;
+	for ( int i = 0; i < count; i++ ) {
+		if ( i < (int)scene.shaders.size() && ( scene.shaders[i].surfaceFlags & ( SURF_SKY | SURF_NODRAW ) ) )
+			continue;
+		// the explicit one, or the colour texture's _n / _nh twin
+		char names[3][MAX_QPATH];
+		int numNames = 0;
+		if ( gi_shader_normal_map( in[i].shader, names[0], MAX_QPATH ) )
+			numNames = 1;
+		else {
+			char tex[MAX_QPATH];
+			gi_shader_texture( in[i].shader, tex, sizeof( tex ) );
+			COM_StripExtension( tex, tex, sizeof( tex ) );
+			Com_sprintf( names[0], MAX_QPATH, "%s_n", tex );
+			Com_sprintf( names[1], MAX_QPATH, "%s_nh", tex );
+			numNames = 2;
+		}
+		for ( int n = 0; n < numNames; n++ ) {
+			byte *pic = NULL;
+			int w = 0, h = 0;
+			dg_load_image( names[n], &pic, &w, &h );
+			if ( !pic || w <= 0 || h <= 0 ) {
+				if ( pic )
+					dg_free_image( pic );
+				continue;
+			}
+			giNormalMap &nm = gi_normalMaps[i];
+			nm.w = w;
+			nm.h = h;
+			nm.xy.resize( (size_t)w * h * 2 );
+			for ( size_t k = 0; k < (size_t)w * h; k++ ) {
+				nm.xy[k * 2 + 0] = (int8_t)Com_Clampi( -127, 127, (int)pic[k * 4 + 0] - 128 );
+				nm.xy[k * 2 + 1] = (int8_t)Com_Clampi( -127, 127, (int)pic[k * 4 + 1] - 128 );
+			}
+			dg_free_image( pic );
+			found++;
+			break;
+		}
+	}
+	dg_print( "DevoGI: %d surfaces have normal maps, their bumps go into the baked light\n", found );
+}
+
+// the normal map's direction at texture coordinates (s, t), in its own space (z out of the surface)
+static inline gvec3 gi_normal_map_sample( const giNormalMap &nm, float s, float t ) {
+	float fx = ( s - floorf( s ) ) * nm.w, fy = ( t - floorf( t ) ) * nm.h;
+	const int x = Com_Clampi( 0, nm.w - 1, (int)fx ), y = Com_Clampi( 0, nm.h - 1, (int)fy );
+	const int8_t *p = &nm.xy[( (size_t)y * nm.w + x ) * 2];
+	const float nx = p[0] / 254.0f * g_set.normalMaps, ny = p[1] / 254.0f * g_set.normalMaps;	// -0.5..0.5, like the renderer
+	const float nz = sqrtf( Q_max( 0.0f, 0.25f - nx * nx - ny * ny ) );
+	return gvec3( nx, ny, nz );
+}
+
 // Draws one triangle into its lightmap page, creating a texel for each pixel it covers.
 static void gi_rasterize_tri( giBake &bake, const giTri &t, int style, int page ) {
 	const giScene &scene = bake.scene;
@@ -1502,6 +1631,35 @@ static void gi_rasterize_tri( giBake &bake, const giTri &t, int style, int page 
 
 	// a little slack so the border texels (half outside the triangle) get covered too
 	const float slack = 0.75f / sqrtf( fabsf( area ) );
+
+	// the surface's normal map (see gi_load_normal_maps): the texture's s and t directions
+	// in the world, and how far the texture coordinates move per lightmap pixel
+	const int shaderIndex = scene.surfs[t.surf].shader;
+	const giNormalMap *nmap = ( shaderIndex >= 0 && shaderIndex < (int)gi_normalMaps.size()
+		&& gi_normalMaps[shaderIndex].w > 0 ) ? &gi_normalMaps[shaderIndex] : NULL;
+	gvec3 dPds, dPdt;
+	float stPerX[2] = { 0, 0 }, stPerY[2] = { 0, 0 };
+	int nmSamples = 1;
+	if ( nmap ) {
+		const float ds1 = v[1]->st[0] - v[0]->st[0], dt1 = v[1]->st[1] - v[0]->st[1];
+		const float ds2 = v[2]->st[0] - v[0]->st[0], dt2 = v[2]->st[1] - v[0]->st[1];
+		const float det = ds1 * dt2 - ds2 * dt1;
+		if ( fabsf( det ) < 1e-10f ) {
+			nmap = NULL;	// no texture mapping to follow
+		} else {
+			dPds = ( t.e1 * dt2 - t.e2 * dt1 ) * ( 1.0f / det );
+			dPdt = ( t.e2 * ds1 - t.e1 * ds2 ) * ( 1.0f / det );
+			for ( int k = 0; k < 2; k++ ) {
+				const float a = v[1]->st[k] - v[0]->st[k], b = v[2]->st[k] - v[0]->st[k];
+				stPerX[k] = ( a * ( py[2] - py[0] ) - b * ( py[1] - py[0] ) ) / area;
+				stPerY[k] = ( b * ( px[1] - px[0] ) - a * ( px[2] - px[0] ) ) / area;
+			}
+			// enough samples across the texel's patch of texture, up to 4 x 4
+			const float span = Q_max( fabsf( stPerX[0] ) + fabsf( stPerY[0] ), 0.0f ) * nmap->w
+				+ Q_max( fabsf( stPerX[1] ) + fabsf( stPerY[1] ), 0.0f ) * nmap->h;
+			nmSamples = Com_Clampi( 1, 4, (int)ceilf( span * 0.5f ) );
+		}
+	}
 
 	for ( int y = y0; y <= y1; y++ ) {
 		for ( int x = x0; x <= x1; x++ ) {
@@ -1535,6 +1693,30 @@ static void gi_rasterize_tri( giBake &bake, const giTri &t, int style, int page 
 			tx.normal = gnorm( v[0]->normal * w0 + v[1]->normal * w1 + v[2]->normal * w2 );
 			if ( gdot( tx.normal, t.n ) < 0.2f )
 				tx.normal = t.n;	// broken smoothing normals: use the flat face normal
+			if ( nmap ) {
+				// the normal map, averaged over the patch of texture this texel covers
+				const float s0 = v[0]->st[0] * w0 + v[1]->st[0] * w1 + v[2]->st[0] * w2;
+				const float t0 = v[0]->st[1] * w0 + v[1]->st[1] * w1 + v[2]->st[1] * w2;
+				gvec3 sum;
+				for ( int sy = 0; sy < nmSamples; sy++ ) {
+					for ( int sx = 0; sx < nmSamples; sx++ ) {
+						const float ox = ( sx + 0.5f ) / nmSamples - 0.5f, oy = ( sy + 0.5f ) / nmSamples - 0.5f;
+						sum += gi_normal_map_sample( *nmap, s0 + stPerX[0] * ox + stPerY[0] * oy, t0 + stPerX[1] * ox + stPerY[1] * oy );
+					}
+				}
+				// the texture's directions around this texel's normal (the renderer's tangent frame)
+				const gvec3 N = tx.normal;
+				gvec3 T = dPds - N * gdot( dPds, N );
+				if ( gdot( T, T ) > 1e-12f ) {
+					T = gnorm( T );
+					gvec3 B = gcross( N, T );
+					if ( gdot( B, dPdt ) < 0 )
+						B = B * -1.0f;
+					const gvec3 bent = gnorm( T * sum.x + B * sum.y + N * sum.z );
+					if ( gdot( bent, t.n ) > 0.2f )
+						tx.normal = bent;
+				}
+			}
 			tx.faceNormal = t.n;
 			tx.size = texelSize;
 			tx.sizeMax = texelSizeMax;
@@ -4006,6 +4188,10 @@ static uint64_t gi_settings_hash_ex( int scale, uint64_t shadersHash ) {
 		const size_t len = strlen( buf );
 		Com_sprintf( buf + len, sizeof( buf ) - len, " lb%g", g_set.lampBoost );
 	}
+	if ( g_set.normalMaps > 0.0f ) {	// likewise: files baked without normal maps keep their hash
+		const size_t len = strlen( buf );
+		Com_sprintf( buf + len, sizeof( buf ) - len, " nm%g", g_set.normalMaps );
+	}
 	return gi_fnv( 1469598103934665603ULL, buf, strlen( buf ) );
 }
 
@@ -4835,7 +5021,10 @@ bool DG_Bake( const char *mapName, const byte *fileBase, const dgSettings &setti
 	}
 	gi_build_bsp_owner( bake );		// at the BSP's own 128 resolution
 	gi_lmSize = pageSize;
-	gi_build_texels( bake );		// at bake resolution
+	gi_load_normal_maps( bake.scene, fileBase );
+	gi_build_texels( bake );		// at bake resolution, normal maps included
+	gi_normalMaps.clear();
+	gi_normalMaps.shrink_to_fit();
 
 	// typical texel size: the base for every smoothing radius
 	{

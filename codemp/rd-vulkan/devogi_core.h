@@ -54,6 +54,7 @@ struct dgSettings {
 	int		entityLights = 1;		// use light entities left in the BSP
 	int		threads		= 0;		// worker threads (0 = all CPU cores)
 	int		gpu			= 1;		// trace the bake's rays on the GPU when there is one (same result, faster)
+	float	normalMaps	= 1.0f;		// how strongly normal maps bend the baked light (0 = not at all)
 };
 
 // What the core needs from whoever runs it (the renderer or the compiler).

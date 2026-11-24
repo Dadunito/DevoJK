@@ -12,6 +12,53 @@
 		return DiffuseColor * (1.0 / M_PI);
 	}
 
+	/*
+	DevoJK parallax occlusion mapping. The height map is the alpha of a normalHeightMap
+	(_nh) texture - after the image's swizzle the normal texture's red channel - with
+	white the top and black the deepest point; a plain normal map (_n, or no alpha) is
+	all white: flat, no shift. The view ray is walked down into the surface in steps
+	until it is below the height field, then the last two steps are blended. 'depth' is
+	how deep black is, in texture coordinates (r_baseParallax, or the stage's own).
+	*/
+	vec2 DevoParallax( in vec2 uv, in vec3 vertexNormal, in vec4 vertexTangent, in vec3 viewDir, in float depth )
+	{
+		if ( dot( vertexNormal, vertexNormal ) < 1e-12 || dot( vertexTangent.xyz, vertexTangent.xyz ) < 1e-12 )
+			return uv;
+		vec3 n = normalize( vertexNormal );
+		vec3 t = vertexTangent.xyz - n * dot( n, vertexTangent.xyz );
+		if ( dot( t, t ) < 1e-12 )
+			return uv;
+		t = normalize( t );
+		vec3 b = vertexTangent.w * cross( n, t );
+		vec3 v = normalize( viewDir );
+		vec3 vt = vec3( dot( v, t ), dot( v, b ), dot( v, n ) );
+		if ( vt.z < 0.08 )
+			return uv;		// grazing views: leave it flat rather than smear it
+
+		// more steps at shallow angles, where the ray travels further across the texture
+		float steps = mix( 24.0, 8.0, clamp( vt.z, 0.0, 1.0 ) );
+		float layer = 1.0 / steps;
+		vec2 stepUV = -vt.xy / vt.z * depth * layer;
+		vec2 dx = dFdx( uv ), dy = dFdy( uv );
+
+		vec2 cur = uv;
+		float rayDepth = 0.0;
+		float surfDepth = 1.0 - textureGrad( normal_texture, cur, dx, dy ).r;
+		for ( int i = 0; i < 32 && rayDepth < surfDepth; i++ ) {
+			if ( float( i ) >= steps )
+				break;
+			cur += stepUV;
+			rayDepth += layer;
+			surfDepth = 1.0 - textureGrad( normal_texture, cur, dx, dy ).r;
+		}
+		// between the last step above the surface and the first below it
+		vec2 prev = cur - stepUV;
+		float after = surfDepth - rayDepth;
+		float before = ( 1.0 - textureGrad( normal_texture, prev, dx, dy ).r ) - ( rayDepth - layer );
+		float w = after / ( after - before + 1e-5 );
+		return mix( cur, prev, clamp( w, 0.0, 1.0 ) );
+	}
+
 	vec3 CalcNormal( in vec3 vertexNormal, in vec4 vertexTangent, in vec2 frag_tex_coord )
 	{
 		if ( normal_texture_set > -1 ) {

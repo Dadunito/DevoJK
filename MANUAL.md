@@ -106,6 +106,7 @@ For the console or an autoexec.
 | `r_devoGI_scale` | 12 | Lightmap detail, 1 to 16 |
 | `r_devoGI_rays` | 128 | Rays per bounce-light sample |
 | `r_devoGI_lampBoost` | 1.5 | Light sources this much brighter than the original map, reaching further too |
+| `r_devoGI_normalMaps` | 1 | How strongly normal maps (`.mtr` normalMap, or a texture's `_n` / `_nh` twin) shape the baked light, 0 = flat |
 | `r_devoGI_bounces` | 16 | Light bounces, low spec |
 | `r_devoGI_liveBounces` | 24 | Light bounces, high spec |
 | `r_devoGI_aa` | 2 | Shadow smoothing, 0.5 to 4 |
