@@ -283,7 +283,8 @@
 			in bool devoAllowed,
 			in vec4 devoMask,
 			in vec4 devoMask2,
-			in bool devoMaskMode )
+			in bool devoMaskMode,
+			in bool devoLow )
 		{
 			vec3 outColor = vec3(0.0);
 			vec3 position = viewOrigin - viewDir;
@@ -299,6 +300,37 @@
 				vkUniformLightEntry_t light = u_lights.light[i];
 				// origin.w = type + 10 * ( mask channel + 1 ) + 100 * ( shadow slot + 1 )
 				bool devoLamp = mod( light.origin.w, 10.0 ) > 0.5;
+
+				/*
+				DevoGI low spec: all the light is baked, and a light source is only here
+				because a character close to it has a real-time shadow view. Where the
+				character blocks it, its baked light comes back out of the lightmap - as
+				much as the light's baked mask says reaches this spot, so never through a
+				wall. Nothing is added: no live light, no highlights.
+				*/
+				if ( devoLow && devoLamp ) {	// (the game's own lights - sabers, shots - stay as they are)
+					if ( !devoMaskMode )
+						continue;
+					float slotL = floor( light.origin.w / 100.0 ) - 1.0;
+					float channelL = floor( mod( light.origin.w, 100.0 ) / 10.0 ) - 1.0;
+					if ( slotL < 0.0 || slotL >= u_lights.devo_lamp_shadow_params.x || channelL < 0.0 )
+						continue;
+					vec3  Ll = light.origin.xyz - position;
+					float d2 = dot( Ll, Ll );
+					float r2 = light.radius * light.radius;
+					if ( d2 > r2 )
+						continue;
+					float att = CalcDevoLampAttenuation( light, Ll / sqrt( d2 ), d2, r2 );
+					Ll /= sqrt( d2 );
+					vec4 layer = channelL < 3.5 ? devoMask : devoMask2;
+					float c = mod( channelL, 4.0 );
+					float vis = c < 0.5 ? layer.r : ( c < 1.5 ? layer.g : ( c < 2.5 ? layer.b : layer.a ) );
+					float strength = u_lights.devo_lamp_shadow[int( slotL ) * 2 + 1].w;
+					float blocked = ( 1.0 - DevoLampShadow( int( slotL ), position, vertexNormal, light.origin.xyz ) ) * strength;
+					float NLl = clamp( dot( vertexNormal, Ll ), 0.0, 1.0 );
+					outColor -= light.color * ( att * NLl * vis * blocked ) * diffuse;
+					continue;
+				}
 				if ( devoLamp && !devoAllowed ) {
 					continue;	// this surface already has the lamps baked in
 				}
@@ -389,9 +421,20 @@
 				outColor += light.color * reflectance * attenuation * NL * moverVis;
 			}
 
+			// DevoGI low spec: where a character blocks the sun, the sun's baked light comes
+			// back out - as much as the bake says this spot sees the sun (devoSunVis), so a
+			// shadow never shows under a roof. The sun's shadow map holds the characters only.
+			if ( devoLow && dot( vertexNormal, u_lights.devo_sun_dir.xyz ) > 0.0 )
+			{
+				vec3  L  = u_lights.devo_sun_dir.xyz;
+				float blockedVis = CalcDevoSunShadow( position, vertexNormal, L, 1.0, false );
+				float NL = clamp( dot( vertexNormal, L ), 0.0, 1.0 );
+				outColor -= u_lights.devo_sun_color.rgb * diffuse * ( NL * devoSunVis * ( 1.0 - blockedVis ) );
+			}
+
 			// DevoGI: the sun, live, with its baked shadow (devoSunVis) until the
 			// renderer draws its own sun shadows
-			if ( devoAllowed && u_lights.devo_sun_dir.w > 0.5 && dot( vertexNormal, u_lights.devo_sun_dir.xyz ) > -0.2 )
+			if ( devoAllowed && u_lights.devo_sun_dir.w > 0.5 && u_lights.devo_sun_dir.w < 1.5 && dot( vertexNormal, u_lights.devo_sun_dir.xyz ) > -0.2 )
 			{
 				vec3  L  = u_lights.devo_sun_dir.xyz;
 				devoSunVis = CalcDevoSunShadow( position, vertexNormal, L, devoSunVis, devoMaskMode );

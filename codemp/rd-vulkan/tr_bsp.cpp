@@ -469,13 +469,16 @@ static	void R_LoadLightmaps( world_t &worldData, lump_t *l, lump_t *surfs ) {
 			// DevoGI live lighting: the lamps' shadow masks, laid out exactly like the
 			// lightmap atlas - twice: channels 0-3 on top, channels 4-7 below (filled
 			// page by page below)
-			if ( R_DevoGI_LampMask( 0, lightmapSize, 0 ) )
+			// (low spec: the masks are half the lightmaps' size, so is their atlas - each
+			// page keeps the same relative place, which is all the shader looks at)
+			const int maskScale = R_DevoGI_LampMaskScale( lightmapSize );
+			if ( R_DevoGI_LampMask( 0, lightmapSize / maskScale, 0 ) )
 			{
 				tr.lightmaps[i]->devoMask = R_CreateImage(
 					va("_devomaskatlas%d", i),
 					NULL,
-					tr.lightmapAtlasSize[0],
-					tr.lightmapAtlasSize[1] * 2,
+					tr.lightmapAtlasSize[0] / maskScale,
+					tr.lightmapAtlasSize[1] / maskScale * 2,
 					DEVO_MASK_FLAGS,
 					0, 0 );
 			}
@@ -691,24 +694,26 @@ static	void R_LoadLightmaps( world_t &worldData, lump_t *l, lump_t *surfs ) {
 				// DevoGI live lighting: this page's lamp shadow masks (the same size and place
 				// as the lightmap), two RGBA layers of four channels: layer 0 goes on top,
 				// layer 1 right below it (in the atlas: one atlas height lower)
-				const byte *devoMask0 = R_DevoGI_LampMask( i, lightmapWidth, 0 );
-				const byte *devoMask1 = R_DevoGI_LampMask( i, lightmapWidth, 1 );
+				const int maskScale = R_DevoGI_LampMaskScale( lightmapWidth );
+				const int maskW = lightmapWidth / maskScale, maskH = lightmapHeight / maskScale;
+				const byte *devoMask0 = R_DevoGI_LampMask( i, maskW, 0 );
+				const byte *devoMask1 = R_DevoGI_LampMask( i, maskW, 1 );
 				if ( devoMask0 && devoMask1 ) {
-					const int layerBytes = lightmapWidth * lightmapHeight * 4;
+					const int layerBytes = maskW * maskH * 4;
 					if ( tr.worldInternalLightmapping ) {
 						image_t *mask = tr.lightmaps[lightmapnum]->devoMask;
 						if ( mask && layerBytes <= imageSize ) {
 							Com_Memcpy( image, devoMask0, layerBytes );
-							vk_upload_image_data( mask, xoff, yoff, lightmapWidth, lightmapHeight, 1, image, layerBytes, qtrue );
+							vk_upload_image_data( mask, xoff / maskScale, yoff / maskScale, maskW, maskH, 1, image, layerBytes, qtrue );
 							Com_Memcpy( image, devoMask1, layerBytes );
-							vk_upload_image_data( mask, xoff, yoff + tr.lightmapAtlasSize[1], lightmapWidth, lightmapHeight, 1, image, layerBytes, qtrue );
+							vk_upload_image_data( mask, xoff / maskScale, yoff / maskScale + tr.lightmapAtlasSize[1] / maskScale, maskW, maskH, 1, image, layerBytes, qtrue );
 						}
 					} else {
 						byte *both = (byte *)Z_Malloc( layerBytes * 2, TAG_TEMP_WORKSPACE, qfalse );
 						Com_Memcpy( both, devoMask0, layerBytes );
 						Com_Memcpy( both + layerBytes, devoMask1, layerBytes );
 						tr.lightmaps[i]->devoMask = R_CreateImage( va( "*devomask%d", i ), both,
-							lightmapWidth, lightmapHeight * 2, DEVO_MASK_FLAGS, 0, 0 );
+							maskW, maskH * 2, DEVO_MASK_FLAGS, 0, 0 );
 						Z_Free( both );
 					}
 				}

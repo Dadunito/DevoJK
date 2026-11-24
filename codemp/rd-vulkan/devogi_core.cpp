@@ -4609,7 +4609,9 @@ the baked one.
 static void gi_build_lamp_masks( const giBake &bake, dgLiveLighting &live ) {
 	const int bs = live.bouncePageSize;
 	const int nf = (int)live.fixtures.size();
-	if ( bs <= 0 || nf <= 0 || !live.lampsBaked )
+	// (low spec bakes them too: there the masks tell which spots a character can
+	// shadow from each light source, see the renderer's low spec shadows)
+	if ( bs <= 0 || nf <= 0 || !live.relit )
 		return;
 	const int f = Q_max( 1, DEVOGI_LM_SIZE / bs );
 	const size_t npix = (size_t)bake.numPages * bs * bs;

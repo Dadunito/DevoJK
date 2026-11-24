@@ -2897,6 +2897,9 @@ qboolean	R_DevoGI_SunShadowView( const viewParms_t *mainView, viewParms_t *out, 
 void		R_DevoGI_SunShadowDrawn( const viewParms_t *view );
 int			R_DevoGI_LampShadowViews( viewParms_t *out, int maxViews );
 qboolean	R_DevoGI_IsPickup( const refEntity_t *e );
+qboolean	R_DevoGI_IsCharacter( const refEntity_t *e );
+qboolean	R_DevoGI_LowShadows( void );
+int			R_DevoGI_LampMaskScale( int lightmapSize );
 void		RB_DrawDevoShadowViews( void );
 
 // Vulkan

@@ -18,7 +18,7 @@ The most important setting, at the top of the DevoGI page.
 |---|---|---|
 | Cvar | `r_devoGI_live 0` | `r_devoGI_live 1` |
 | Sun and light sources | baked | drawn live |
-| Shadows from players | none | from the sun, and from lights close to you |
+| Shadows from players | from the sun, and from lights close to you (soft, real-time) | from the sun, and from lights close to you |
 | Bounce light | baked | baked, plus soft sky light |
 | Baked file | `maps/<map>.devogi` | `maps/<map>.live.devogi` |
 | Cost | as fast as the original game | a few frames per second |
@@ -121,6 +121,7 @@ For the console or an autoexec.
 | `r_devoGI_progress` | 1 | Progress bar while baking |
 | `r_devoGI_rebuild` | 0 | Set to 1 to bake the next map again |
 | `r_devoGI_sunShadow` | 1 | Live sun shadows (high spec) |
+| `r_devoGI_lowShadows` | 1 | Low spec: players and NPCs cast soft real-time shadows from the sun and nearby light sources; everything else stays baked. Light sources need a bake made with this version |
 | `r_devoGI_sunStrength` | 1 | Brightness of the live sun (high spec), no rebake needed |
 | `r_bloom_intensity` | 0.03 | With bloom on: how strongly bright spots glow (0.005 subtle, 0.08 very strong) |
 | `r_devoGI_sunShadowSize` | 2048 | Sun shadow detail |

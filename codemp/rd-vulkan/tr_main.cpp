@@ -1549,6 +1549,8 @@ static void R_AddEntitySurface( const trRefdef_t *refdef, trRefEntity_t *ent, in
 			return;
 		if ( tr.viewParms.devoItemsOnly && !R_DevoGI_IsPickup( &ent->e ) )
 			return;
+		if ( R_DevoGI_LowShadows() && !R_DevoGI_IsCharacter( &ent->e ) )
+			return;		// low spec: only the characters' shadows are real-time
 	}
 
 	// simple generated models, like sprites and beams, are not culled
@@ -1663,7 +1665,9 @@ static void R_GenerateDrawSurfs( viewParms_t *viewParms, trRefdef_t *refdef )
 {
 	// DevoGI near-lamp shadow views draw only what moves (the entities): the level's
 	// own shadows from the lamps are baked
-	if ( !DEVO_LAMP_VIEW( *viewParms ) ) {
+	// (low spec: the sun's views too - there only the characters cast real-time shadows,
+	// the level's own are baked)
+	if ( !DEVO_LAMP_VIEW( *viewParms ) && !( DEVO_SUN_VIEW( *viewParms ) && R_DevoGI_LowShadows() ) ) {
 		R_AddWorldSurfaces( viewParms, refdef );
 
 		R_AddPolygonSurfaces( refdef );

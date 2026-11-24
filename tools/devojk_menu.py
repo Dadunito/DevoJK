@@ -109,6 +109,7 @@ DEVOGI = [
     ("r_devoGI_gpu", "Bake on the graphics card", "list", ONOFF, "Much faster bakes, same result."),
     ("r_devoGI_progress", "Bake progress screen", "list", ONOFF, "Shows a progress bar while a map bakes."),
     ("r_devoGI_sunShadow", "Live sun shadows", "list", ONOFF, "High spec: real-time sun shadows from players and everything that moves."),
+    ("r_devoGI_lowShadows", "Character shadows (low spec) *", "list", ONOFF, "Low spec: players and NPCs cast soft real-time shadows from the sun and nearby light sources. Everything else stays baked."),
     ("r_devoGI_sunStrength", "Live sun strength", "slider", (1.0, 0.3, 1.5), "High spec: brightness of the live sun. No rebake needed."),
     ("r_devoGI_sunShadowSize", "Sun shadow detail *", "list", [("1024", 1024), ("2048", 2048), ("4096", 4096)], "Sharper sun shadows, slower."),
     ("r_devoGI_sunShadowRange", "Sharp sun shadow reach", "slider", (768, 256, 2048), "How far around you the sharp sun shadows reach."),

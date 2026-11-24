@@ -380,7 +380,11 @@ void main() {
 		
 		// DevoGI real-time lighting (r_devoGI_live): lightmaps hold bounce light only, and
 		// the map's lamps and sun are added live below
-		bool  devoLive = u_lights.devo_sun_dir.w > 0.5;
+		// (devo_sun_dir.w 2: low spec - all light baked, only the characters' real-time
+		// shadows take baked light back out, see CalcDynamicLightContribution)
+		bool  devoLow = u_lights.devo_sun_dir.w > 1.5;
+		bool  devoLive = u_lights.devo_sun_dir.w > 0.5 && !devoLow;
+		bool  devoLowSurface = false;
 		float devoSunVis = 1.0;
 		bool  devoAllowed = false;
 
@@ -389,6 +393,7 @@ void main() {
 			vec3 lightmapColor = lightmapSample.rgb;
 			devoSunVis = lightmapSample.a;		// the sun's baked shadow
 			devoAllowed = true;
+			devoLowSurface = devoLow;
 			lightColor = lightmapColor * frag_color0.rgb;
 			diffuse = color0;
 			ambientColor = vec3 (0.0);
@@ -532,7 +537,7 @@ void main() {
 			vec4 devoMask = vec4( 1.0 ), devoMask2 = vec4( 1.0 );
 			bool devoMaskMode = false;
 			#if defined(USE_LIGHTMAP) && defined(USE_TX1)
-				if ( devoLive && u_lights.devo_shadow_offset.w > 0.5 ) {
+				if ( ( devoLive || devoLow ) && u_lights.devo_shadow_offset.w > 0.5 ) {
 					float half_h = max( float( textureSize( devo_mask_texture, 0 ).y ) * 0.5, 1.0 );
 					float v = clamp( frag_tex_coord1.y, 0.5 / half_h, 1.0 - 0.5 / half_h ) * 0.5;
 					devoMask = texture( devo_mask_texture, vec2( frag_tex_coord1.x, v ) );
@@ -541,7 +546,7 @@ void main() {
 				}
 			#endif
 			out_color.rgb += CalcDynamicLightContribution(roughness, N, E, u_camera.viewOrigin.xyz, viewDir, NE, diffuse.rgb, specular.rgb, var_Normal.xyz,
-				devoSunVis, devoLive && devoAllowed, devoMask, devoMask2, devoMaskMode);
+				devoSunVis, devoLive && devoAllowed, devoMask, devoMask2, devoMaskMode, devoLowSurface);
 			// a mover's shadow subtracts baked lamp light, so stop at black
 			out_color.rgb = max( out_color.rgb, vec3( 0.0 ) );
 		#endif

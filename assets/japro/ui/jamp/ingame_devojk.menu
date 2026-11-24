@@ -1339,7 +1339,7 @@
 			type				ITEM_TYPE_SLIDER
 			group				page_devogi
 			text				"Exposure * (rebake)"
-			rect				326 104 290 12
+			rect				24 338 290 12
 			textalign			ITEM_ALIGN_RIGHT
 			textalignx			167
 			textaligny			-3
@@ -1357,7 +1357,7 @@
 			type				ITEM_TYPE_MULTI
 			group				page_devogi
 			text				"Bake on the graphics card"
-			rect				326 117 290 12
+			rect				326 104 290 12
 			textalign			ITEM_ALIGN_RIGHT
 			textalignx			167
 			textaligny			-3
@@ -1376,7 +1376,7 @@
 			type				ITEM_TYPE_MULTI
 			group				page_devogi
 			text				"Bake progress screen"
-			rect				326 130 290 12
+			rect				326 117 290 12
 			textalign			ITEM_ALIGN_RIGHT
 			textalignx			167
 			textaligny			-3
@@ -1395,7 +1395,7 @@
 			type				ITEM_TYPE_MULTI
 			group				page_devogi
 			text				"Live sun shadows"
-			rect				326 143 290 12
+			rect				326 130 290 12
 			textalign			ITEM_ALIGN_RIGHT
 			textalignx			167
 			textaligny			-3
@@ -1405,6 +1405,25 @@
 			descText			"High spec: real-time sun shadows from players and everything that moves."
 			visible				0
 			cvar				"r_devoGI_sunShadow"
+			cvarFloatList { "Off" 0 "On" 1 }
+			action { play "sound/interface/button1.wav" }
+		}
+		itemDef
+		{
+			name				dvj_r_devoGI_lowShadows
+			type				ITEM_TYPE_MULTI
+			group				page_devogi
+			text				"Character shadows (low spec) *"
+			rect				326 143 290 12
+			textalign			ITEM_ALIGN_RIGHT
+			textalignx			167
+			textaligny			-3
+			font				2
+			textscale			0.55
+			forecolor			1 .682 0 1
+			descText			"Low spec: players and NPCs cast soft real-time shadows from the sun and nearby light sources. Everything else stays baked."
+			visible				0
+			cvar				"r_devoGI_lowShadows"
 			cvarFloatList { "Off" 0 "On" 1 }
 			action { play "sound/interface/button1.wav" }
 		}

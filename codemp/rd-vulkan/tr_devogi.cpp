@@ -72,6 +72,7 @@ static cvar_t *r_devoGI_liveBounces;
 static cvar_t *r_devoGI_liveSky;
 static cvar_t *r_devoGI_sunShadow;
 static cvar_t *r_devoGI_sunStrength;
+static cvar_t *r_devoGI_lowShadows;
 static cvar_t *r_devoGI_sunShadowSize;
 static cvar_t *r_devoGI_sunShadowRange;
 static cvar_t *r_devoGI_sunShadowRangeFar;
@@ -108,6 +109,7 @@ void R_DevoGI_Register( void )
 	r_devoGI_prebakeSet		= ri.Cvar_Get( "r_devoGI_prebakeSet",	"0",	CVAR_ARCHIVE, "DevoGI: which versions to bake when a map loads\n 0: only the one the current performance mode needs\n 1: high spec too\n 2: low spec too\n 3: both, so switching mode never waits" );
 	r_devoGI_sunShadow		= ri.Cvar_Get( "r_devoGI_sunShadow",	"1",	CVAR_ARCHIVE, "DevoGI live lighting: real-time sun shadows from everything, players and moving objects included (0 = only the baked sun shadows)" );
 	r_devoGI_sunStrength	= ri.Cvar_Get( "r_devoGI_sunStrength",	"1",	CVAR_ARCHIVE, "DevoGI live lighting (high spec): strength of the live sun, 1 = as baked (no rebake needed)" );
+	r_devoGI_lowShadows		= ri.Cvar_Get( "r_devoGI_lowShadows",	"1",	CVAR_ARCHIVE | CVAR_LATCH, "DevoGI low spec: characters cast soft real-time shadows from the sun and from light sources close by; everything else stays baked (0 = off)" );
 	r_devoGI_sunShadowSize	= ri.Cvar_Get( "r_devoGI_sunShadowSize",	"2048",	CVAR_ARCHIVE | CVAR_LATCH, "DevoGI live lighting: sun shadow map resolution (1024, 2048 or 4096 - sharper but slower)" );
 	r_devoGI_sunShadowRange	= ri.Cvar_Get( "r_devoGI_sunShadowRange",	"768",	CVAR_ARCHIVE, "DevoGI live lighting: reach of the sharp sun shadow map around the player, in game units (256-2048; the coarser one takes over further away)" );
 	r_devoGI_sunShadowRangeFar = ri.Cvar_Get( "r_devoGI_sunShadowRangeFar", "4096", CVAR_ARCHIVE, "DevoGI live lighting: reach of the second, coarser sun shadow map, in game units (up to 8192; beyond it the baked shadows take over)" );
@@ -401,6 +403,18 @@ static dgLiveLighting		gi_live;
 static std::vector<byte>	gi_liveAlpha;		// sun visibility per bounce-lightmap pixel
 static int					gi_livePageSize;
 
+/*
+Low spec shadows (r_devoGI_live 0, r_devoGI_lowShadows 1): all light stays baked, and
+only the characters get real-time shadows. The sun's shadow map and the near-light
+shadow views draw the characters alone; where one blocks the light, the shader takes
+that light's baked share back out of the lightmap - the sun's as far as the bake says
+the spot sees the sun (the lightmap's alpha), a light source's as far as its baked
+mask says. So the shadow sits exactly in the baked light, never under a roof or
+through a wall.
+*/
+static bool					gi_lowShadows;
+static int					gi_maskPageSize;	// the masks' page size (low spec: half the lightmaps')
+
 // the sun's real-time shadow maps, two cascades (see R_DevoGI_SunShadowView)
 static float				gi_shadowMvp[2][16];	// world -> each cascade, as last drawn
 static float				gi_shadowTexelWorld[2];	// size of one shadow-map pixel, in game units
@@ -470,6 +484,7 @@ byte *R_DevoGI_Process( const char *mapName, const byte *fileBase, const dheader
 	gi_lightmapMoves.clear();
 	gi_smoothMapNormals = false;
 	gi_liveActive = false;
+	gi_lowShadows = false;
 	gi_live = dgLiveLighting();
 	gi_liveAlpha.clear();
 	gi_shadowValid[0] = gi_shadowValid[1] = false;
@@ -628,6 +643,36 @@ byte *R_DevoGI_Process( const char *mapName, const byte *fileBase, const dheader
 
 	// ---- 3b. the full bake: hand the lightmaps to R_LoadLightmaps ----
 	// (the light probes stay: models are lit from them, see R_DevoGI_EntityLighting)
+	// Low spec shadows (see gi_lowShadows): the characters' shadows need to know how much
+	// of the sun each lightmap pixel sees - the bounce maps carry it in their alpha, at
+	// half the lightmaps' size: scaled up into the lightmaps' alpha.
+	if ( r_devoGI_lowShadows->integer && gpuLights && result.live.relit && bs > 0
+		&& result.live.bounce.size() == (size_t)numPages * bs * bs * 4 ) {
+		const int ps = result.pageSize;
+		gi_liveAlpha.resize( (size_t)numPages * ps * ps );
+		for ( int p = 0; p < numPages; p++ ) {
+			const byte *src = &result.live.bounce[(size_t)p * bs * bs * 4];
+			byte *dst = &gi_liveAlpha[(size_t)p * ps * ps];
+			for ( int y = 0; y < ps; y++ ) {
+				const float fy = Com_Clamp( 0.0f, (float)( bs - 1 ), ( y + 0.5f ) * bs / ps - 0.5f );
+				const int y0 = (int)fy, y1 = Q_min( bs - 1, y0 + 1 );
+				const float ty = fy - y0;
+				for ( int x = 0; x < ps; x++ ) {
+					const float fx = Com_Clamp( 0.0f, (float)( bs - 1 ), ( x + 0.5f ) * bs / ps - 0.5f );
+					const int x0 = (int)fx, x1 = Q_min( bs - 1, x0 + 1 );
+					const float tx = fx - x0;
+					const float a = src[( y0 * bs + x0 ) * 4 + 3] * ( 1 - tx ) + src[( y0 * bs + x1 ) * 4 + 3] * tx;
+					const float b = src[( y1 * bs + x0 ) * 4 + 3] * ( 1 - tx ) + src[( y1 * bs + x1 ) * 4 + 3] * tx;
+					dst[y * ps + x] = (byte)( a * ( 1 - ty ) + b * ty + 0.5f );
+				}
+			}
+		}
+		gi_livePageSize = ps;
+		gi_maskPageSize = bs;
+		gi_lowShadows = true;
+		ri.Printf( PRINT_ALL, "DevoGI: low spec: everything baked, characters cast real-time shadows%s\n",
+			result.live.lampMask.empty() ? " from the sun (this bake has no light source masks yet: rebake for those indoors)" : " from the sun and the light sources" );
+	}
 	result.live.bounce.clear();
 	result.live.bounce.shrink_to_fit();
 	gi_live = std::move( result.live );
@@ -652,7 +697,7 @@ the light probes for models).
 // the sun's baked visibility for one lightmap pixel, 0..1 (1 when live lighting is off)
 float R_DevoGI_LightmapAlpha( int page, int pixel )
 {
-	if ( !gi_liveActive || gi_liveAlpha.empty() )
+	if ( !( gi_liveActive || gi_lowShadows ) || gi_liveAlpha.empty() )
 		return 1.0f;
 	const size_t i = (size_t)page * gi_livePageSize * gi_livePageSize + pixel;
 	return i < gi_liveAlpha.size() ? gi_liveAlpha[i] / 255.0f : 1.0f;
@@ -661,6 +706,27 @@ float R_DevoGI_LightmapAlpha( int page, int pixel )
 qboolean R_DevoGI_LiveActive( void )
 {
 	return gi_liveActive ? qtrue : qfalse;
+}
+
+// low spec shadows on (see gi_lowShadows): only the characters go into the shadow views
+qboolean R_DevoGI_LowShadows( void )
+{
+	return gi_lowShadows ? qtrue : qfalse;
+}
+
+// how many lightmap pixels one lamp mask pixel covers per side (low spec: 2)
+int R_DevoGI_LampMaskScale( int lightmapSize )
+{
+	return ( gi_lowShadows && gi_maskPageSize > 0 && lightmapSize > gi_maskPageSize ) ? lightmapSize / gi_maskPageSize : 1;
+}
+
+/*
+A character: a player or an NPC (an animated Ghoul2 model that isn't a pickup lying
+around). In low spec only these cast real-time shadows.
+*/
+qboolean R_DevoGI_IsCharacter( const refEntity_t *e )
+{
+	return ( e->reType == RT_MODEL && e->ghoul2 && !R_DevoGI_IsPickup( e ) ) ? qtrue : qfalse;
 }
 
 // a half float (from the probes) -> float
@@ -805,7 +871,7 @@ shadow edges stay perfectly still while the player walks around.
 */
 qboolean R_DevoGI_SunShadowView( const viewParms_t *mainView, viewParms_t *out, int cascade )
 {
-	if ( !gi_liveActive || !gi_live.hasSun || !r_devoGI_sunShadow->integer || !vk_devoShadow.active
+	if ( !( gi_liveActive || gi_lowShadows ) || !gi_live.hasSun || !r_devoGI_sunShadow->integer || !vk_devoShadow.active
 		|| ( tr.refdef.rdflags & RDF_NOWORLDMODEL ) || cascade < 0 || cascade > 1 )
 		return qfalse;
 
@@ -925,7 +991,7 @@ int R_DevoGI_LampShadowViews( viewParms_t *out, int maxViews )
 	gi_numLampShadows = 0;
 	Com_Memset( gi_lampShadowValid, 0, sizeof( gi_lampShadowValid ) );
 	const int wanted = Com_Clampi( 0, DEVO_LAMP_SHADOW_MAX, r_devoGI_lampShadows->integer );
-	if ( !gi_liveActive || !vk_devoShadow.active || !tr.world || wanted <= 0
+	if ( !( gi_liveActive || gi_lowShadows ) || !vk_devoShadow.active || !tr.world || wanted <= 0
 		|| ( tr.refdef.rdflags & RDF_NOWORLDMODEL ) )
 		return 0;
 
@@ -937,6 +1003,8 @@ int R_DevoGI_LampShadowViews( viewParms_t *out, int maxViews )
 		const refEntity_t &e = tr.refdef.entities[i].e;
 		if ( e.reType != RT_MODEL || ( e.renderfx & ( RF_FIRST_PERSON | RF_DEPTHHACK | RF_NOSHADOW ) ) )
 			continue;
+		if ( gi_lowShadows && !R_DevoGI_IsCharacter( &e ) )
+			continue;		// low spec: only the characters' shadows are real-time
 		mover m;
 		m.pickup = R_DevoGI_IsPickup( &e ) != qfalse;
 		const model_t *model = R_GetModelByHandle( e.hModel );
@@ -1023,9 +1091,12 @@ int R_DevoGI_LampShadowViews( viewParms_t *out, int maxViews )
 	};
 	// every lamp may be one of the near ones - also those without a mask channel, which
 	// are otherwise kept baked only: up close they are drawn live too (see the shader)
+	// (low spec: only light sources with a baked mask - the shadow takes their baked
+	// light back out, and only the mask knows where that light is)
 	for ( const dgFixture &fx : gi_live.fixtures )
-		consider( fx.origin, fx.reach, Q_max( fx.rgb[0], Q_max( fx.rgb[1], fx.rgb[2] ) ), fx.maskChannel >= 0 );
-	for ( int i = 0; i < tr.refdef.num_dlights; i++ ) {
+		if ( !gi_lowShadows || fx.maskChannel >= 0 )
+			consider( fx.origin, fx.reach, Q_max( fx.rgb[0], Q_max( fx.rgb[1], fx.rgb[2] ) ), fx.maskChannel >= 0 );
+	for ( int i = 0; !gi_lowShadows && i < tr.refdef.num_dlights; i++ ) {
 		const dlight_t &dl = tr.refdef.dlights[i];
 		consider( dl.origin, dl.radius, Q_max( dl.color[0], Q_max( dl.color[1], dl.color[2] ) ) * dl.radius * dl.radius, false );
 	}
@@ -1239,7 +1310,9 @@ int R_DevoGI_LampShadowViews( viewParms_t *out, int maxViews )
 // top, layer 1 below (see R_LoadLightmaps).
 const byte *R_DevoGI_LampMask( int page, int size, int layer )
 {
-	if ( !gi_liveActive || !gi_live.lampsBaked || size != gi_livePageSize || page < 0 || size <= 0
+	const bool liveMasks = gi_liveActive && gi_live.lampsBaked && size == gi_livePageSize;
+	const bool lowMasks = gi_lowShadows && size == gi_maskPageSize;
+	if ( !( liveMasks || lowMasks ) || gi_live.lampMask.empty() || page < 0 || size <= 0
 		|| layer < 0 || layer >= dgLiveLighting::maskLayers )
 		return NULL;
 	const size_t pageBytes = (size_t)size * size * 4;
@@ -1259,7 +1332,7 @@ void R_DevoGI_FillLights( const trRefdef_t *refdef, vkUniformLight_t *u )
 {
 	u->devo_sun_dir[3] = 0.0f;
 	u->devo_shadow_params[0] = 0.0f;
-	if ( !gi_liveActive || ( refdef->rdflags & RDF_NOWORLDMODEL ) || !tr.world )
+	if ( !( gi_liveActive || gi_lowShadows ) || ( refdef->rdflags & RDF_NOWORLDMODEL ) || !tr.world )
 		return;
 	// the sun's own view only needs depth: no lighting there, and above all the shaders
 	// must not read the shadow map while it is being drawn
@@ -1267,7 +1340,17 @@ void R_DevoGI_FillLights( const trRefdef_t *refdef, vkUniformLight_t *u )
 		return;
 	const float shift = R_DevoGI_Shift() / 255.0f;	// lightmap units -> GPU colour
 
-	if ( gi_live.hasSun ) {
+	if ( gi_lowShadows ) {
+		// low spec: devo_sun_dir.w 2 tells the shader; the sun's colour is exactly what the
+		// bake put into the lightmaps, so a character's shadow takes out just that
+		if ( gi_live.hasSun ) {
+			VectorCopy( gi_live.sunDir, u->devo_sun_dir );
+			VectorScale( gi_live.sunRgb, shift, u->devo_sun_color );
+		} else {
+			VectorClear( u->devo_sun_color );
+		}
+		u->devo_sun_dir[3] = 2.0f;
+	} else if ( gi_live.hasSun ) {
 		VectorCopy( gi_live.sunDir, u->devo_sun_dir );
 		u->devo_sun_dir[3] = 1.0f;
 		VectorScale( gi_live.sunRgb, shift * Com_Clamp( 0.0f, 2.0f, r_devoGI_sunStrength->value ), u->devo_sun_color );
@@ -1280,7 +1363,8 @@ void R_DevoGI_FillLights( const trRefdef_t *refdef, vkUniformLight_t *u )
 	u->devo_sun_color[3] = shift;
 	// lamp tiers: the lamps' light and soft shadows are baked into the live layer, so on
 	// lightmapped surfaces a live lamp only adds its highlights, inside its baked mask
-	u->devo_shadow_offset[3] = gi_live.lampsBaked ? 1.0f : 0.0f;
+	// (low spec: the masks only say where a character's shadow may take light out)
+	u->devo_shadow_offset[3] = ( gi_live.lampsBaked || ( gi_lowShadows && !gi_live.lampMask.empty() ) ) ? 1.0f : 0.0f;
 	// how much the final gamma pass scales the picture up (overbright), so the shader knows
 	// where on-screen white is and can roll the brightest live light off before it clips
 	u->devo_shadow_offset[2] = (float)( 1 << tr.overbrightBits );
@@ -1348,6 +1432,27 @@ void R_DevoGI_FillLights( const trRefdef_t *refdef, vkUniformLight_t *u )
 	const int room = maxLights - (int)u->num_lights;
 	if ( room <= 0 )
 		return;
+
+	// low spec: no live light at all - only the light sources with a character's shadow
+	// view go in, for the shader to take their baked light out where a character blocks it
+	if ( gi_lowShadows ) {
+		for ( int k = 0; k < lampSlots && (int)u->num_lights < maxLights; k++ ) {
+			const dgFixture *fx = NULL;
+			for ( const dgFixture &f : gi_live.fixtures )
+				if ( DistanceSquared( f.origin, gi_lampShadow[k].origin ) < 0.01f ) { fx = &f; break; }
+			if ( !fx || fx->maskChannel < 0 || fx->maskChannel >= dgLiveLighting::maskLayers * 4 )
+				continue;
+			vkUniformLightEntry_t &e = u->light[u->num_lights++];
+			VectorCopy( fx->origin, e.origin );
+			const bool area = fx->halfU > 0 || fx->halfV > 0;
+			e.origin[3] = ( area ? 1.0f : 2.0f ) + 10.0f * ( fx->maskChannel + 1 ) + 100.0f * ( k + 1 );
+			VectorScale( fx->rgb, shift, e.color );
+			e.radius = fx->reach;
+			VectorCopy( fx->normal, e.normal );
+			e.normal[3] = 16.0f + 4.0f * fx->halfU * fx->halfV / (float)M_PI;
+		}
+		return;
+	}
 
 	static std::vector<std::pair<float, int>> cand;
 	cand.clear();
