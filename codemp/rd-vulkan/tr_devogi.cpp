@@ -518,6 +518,7 @@ byte *R_DevoGI_Process( const char *mapName, const byte *fileBase, const dheader
 		return NULL;	// maps with external lightmap images are not supported yet
 
 	DG_SetHost( &gi_host );
+	DG_SetMaxScale( maxScale );		// an EQ bake brings its own resolution
 	const dgSettings settings = R_DevoGI_Settings();
 	const int scale = DG_ChooseScale( settings, maxScale );
 

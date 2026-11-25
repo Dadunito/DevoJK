@@ -211,6 +211,11 @@ void		DG_SmoothMapNormals( uint8_t *bsp );
 int			DG_ChooseScale( const dgSettings &settings, int maxScale );
 uint64_t	DG_BspHash( const uint8_t *bsp );
 uint64_t	DG_SettingsHash( const dgSettings &settings, int scale );
+// the key of an EQ bake (extreme quality, for shipping): the game takes such a file
+// whatever its own quality settings, at the file's resolution if the GPU can hold it
+uint64_t	DG_ExtremeSettingsHash( const dgSettings &settings );
+// the largest lightmap scale this GPU can hold (128 * scale pixels a page), for EQ bakes
+void		DG_SetMaxScale( int maxScale );
 bool		DG_Bake( const char *mapName, const uint8_t *bsp, const dgSettings &settings, int scale, dgResult &result );
 
 /*

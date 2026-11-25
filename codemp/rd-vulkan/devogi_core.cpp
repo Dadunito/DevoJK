@@ -6393,8 +6393,34 @@ void DG_SetAcceptAnySettings( bool on )
 	gi_acceptAnySettings = on;
 }
 
+/*
+EQ bakes (extreme quality, the compiler's -extreme): made to ship with a map or to
+download, so the game uses them whatever the player's quality settings. Their key
+names only what must match: the bake version and high or low spec. Their
+resolution is their own (DG_ReadCache), as long as
+the GPU can hold it (DG_SetMaxScale).
+*/
+static uint64_t gi_extreme_hash( void ) {
+	char buf[96];
+	Com_sprintf( buf, sizeof( buf ), "DevoGI extreme v%d live%d", DEVOGI_VERSION,
+		g_set.liveOnly ? DEVOGI_LIVE_REVISION : 0 );
+	return gi_fnv( 1469598103934665603ULL, buf, strlen( buf ) );
+}
+
+uint64_t DG_ExtremeSettingsHash( const dgSettings &settings )
+{
+	g_set = settings;
+	return gi_extreme_hash();
+}
+
+static int gi_maxScale = 16;
+void DG_SetMaxScale( int maxScale )
+{
+	gi_maxScale = Com_Clampi( 1, 16, maxScale );
+}
+
 static bool gi_settings_match( uint64_t inFile, uint64_t wanted ) {
-	if ( inFile == wanted || gi_acceptAnySettings )
+	if ( inFile == wanted || gi_acceptAnySettings || inFile == gi_extreme_hash() )
 		return true;
 	const auto it = gi_legacySettingsHash.find( wanted );
 	return it != gi_legacySettingsHash.end() && it->second == inFile;
@@ -6705,7 +6731,11 @@ bool DG_ReadCache( const byte *data, size_t length, const byte *bsp,
 	const int numDrawVerts = header->lumps[LUMP_DRAWVERTS].filelen / (int)sizeof( mapVert_t );
 	const int numSurfs = header->lumps[LUMP_SURFACES].filelen / (int)sizeof( dsurface_t );
 	const int bspPages = header->lumps[LUMP_LIGHTMAPS].filelen / ( DEVOGI_BSP_LM_SIZE * DEVOGI_BSP_LM_SIZE * 3 );
-	const int pageSize = DEVOGI_BSP_LM_SIZE * scale;
+	int pageSize = DEVOGI_BSP_LM_SIZE * scale;
+	// an EQ bake has its own resolution: any the GPU can hold
+	if ( h.settingsHash == gi_extreme_hash() && h.pageSize > 0 && h.pageSize % DEVOGI_BSP_LM_SIZE == 0
+		&& h.pageSize / DEVOGI_BSP_LM_SIZE <= gi_maxScale )
+		pageSize = h.pageSize;
 	const size_t pageBytes = (size_t)pageSize * pageSize * 3;
 	// the BSP's own pages, plus any new ones for surfaces that got their own spot
 	const size_t outBytes = h.lightmapBytes > 0 ? (size_t)h.lightmapBytes : 0;
