@@ -1063,6 +1063,11 @@ static void vk_generate_light_directions( world_t &worldData )
 		tris = (srfTriangles_t *)sf->data;
 		if ( tris->surfaceType == SF_TRIANGLES) {
 			GenerateTriLightDirs( tris, worldData ); 
+			// DevoGI: a model with a lightmap of its own (DG_ConvertModels) says so in the
+			// light direction's spare w, so high spec draws every lamp live on it
+			const float model = R_DevoGI_IsModelSurface( (int)i ) ? 1.0f : 0.0f;
+			for ( int v = 0; v < tris->numVerts; v++ )
+				tris->verts[v].lightdir[3] = model;
 			continue;
 		}
 		

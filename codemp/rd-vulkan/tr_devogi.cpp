@@ -788,6 +788,11 @@ byte *R_DevoGI_ConvertMap( const char *mapName, const byte *fileBase )
 	return copy;
 }
 
+qboolean R_DevoGI_IsModelSurface( int surfNum )
+{
+	return DG_IsConvertedModelSurface( surfNum ) ? qtrue : qfalse;
+}
+
 qboolean R_DevoGI_LiveActive( void )
 {
 	return gi_liveActive ? qtrue : qfalse;

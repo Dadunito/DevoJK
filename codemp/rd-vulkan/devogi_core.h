@@ -215,6 +215,9 @@ void		DG_SmoothMapNormals( uint8_t *bsp );
 bool		DG_ConvertModels( const uint8_t *bsp, size_t length, std::vector<uint8_t> &out );
 // for a map that is used as it is (no DG_ConvertModels): its key says so
 void		DG_ForgetModelConversion( void );
+// is this BSP surface one DG_ConvertModels gave a lightmap? (high spec draws every lamp
+// live on those: their lightmap holds bounce light only)
+bool		DG_IsConvertedModelSurface( int surfNum );
 
 int			DG_ChooseScale( const dgSettings &settings, int maxScale );
 uint64_t	DG_BspHash( const uint8_t *bsp );

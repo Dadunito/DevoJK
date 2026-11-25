@@ -284,7 +284,8 @@
 			in vec4 devoMask,
 			in vec4 devoMask2,
 			in bool devoMaskMode,
-			in bool devoLow )
+			in bool devoLow,
+			in bool devoModel )
 		{
 			vec3 outColor = vec3(0.0);
 			vec3 position = viewOrigin - viewDir;
@@ -394,6 +395,20 @@
 					float channel = floor( mod( light.origin.w, 100.0 ) / 10.0 ) - 1.0;
 					float vis;
 					bool colored = mod( light.origin.w, 10.0 ) > 3.5;
+					// a map model with a lightmap (a ship, a crate): its lightmap is bounce light
+					// only, every lamp is drawn here in full, as on the models lit per vertex -
+					// inside the lamp's baked shadow where it has a mask channel
+					if ( devoModel ) {
+						vis = 1.0;
+						if ( channel >= 0.0 ) {
+							vec4 layerM = channel < 3.5 ? devoMask : devoMask2;
+							float cm = mod( channel, 4.0 );
+							vis = cm < 0.5 ? layerM.r : ( cm < 1.5 ? layerM.g : ( cm < 2.5 ? layerM.b : layerM.a ) );
+						}
+						if ( vis > 0.0 )
+							outColor += light.color * ( diffuse + CalcSpecular(specular, NH, NL, NE, LH, VH, roughness) ) * ( attenuation * NL * vis * moverVis );
+						continue;
+					}
 					if ( channel < 0.0 ) {
 						if ( colored )
 							vis = 1.0;		// coloured: drawn live everywhere, even without a mask

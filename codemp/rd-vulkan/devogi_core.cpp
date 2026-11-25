@@ -330,6 +330,9 @@ static_assert( sizeof( dsurface_t ) == 148, "dsurface_t must match the BSP file"
 #include <thread>
 #include <vector>
 
+// the surfaces DG_ConvertModels gave lightmaps of their own (by BSP surface number)
+static std::vector<char> gi_convertedSurfs;
+
 // Bump this whenever the bake changes in a way that should invalidate old bake files.
 #define DEVOGI_VERSION		25
 
@@ -574,6 +577,7 @@ struct giSurf {
 	int		lightmapStyle[MAXLIGHTMAPS];	// light style in each slot (0 = always on, 255 = unused)
 	bool	occluder;						// does it block light?
 	bool	model = false;					// a model's triangles (a triangle soup), not a brush face or a patch
+	bool	converted = false;				// a model surface DG_ConvertModels gave a lightmap
 	bool	sky;
 };
 
@@ -774,6 +778,7 @@ static void gi_build_geometry( giScene &scene, const byte *fileBase, const dhead
 
 		const int type = LittleLong( s.surfaceType );
 		gs.model = type == MST_TRIANGLE_SOUP;
+		gs.converted = i < (int)gi_convertedSurfs.size() && gi_convertedSurfs[i];
 		const int firstVert = LittleLong( s.firstVert );
 		const int nv = LittleLong( s.numVerts );
 		if ( firstVert < 0 || nv <= 0 || firstVert + nv > numVerts )
@@ -4206,6 +4211,11 @@ static uint64_t gi_settings_hash_ex( int scale, uint64_t shadersHash ) {
 	if ( g_set.modelLightmaps && gi_modelsConverted ) {	// and maps whose models kept light per vertex
 		const size_t len = strlen( buf );
 		Com_sprintf( buf + len, sizeof( buf ) - len, " ml1 mlk%g", g_set.modelLight );
+		// high spec: their lightmaps hold bounce light only, the lamps are drawn live on them
+		if ( g_set.liveOnly ) {
+			const size_t len2 = strlen( buf );
+			Com_sprintf( buf + len2, sizeof( buf ) - len2, " mlb1" );
+		}
 	}
 	return gi_fnv( 1469598103934665603ULL, buf, strlen( buf ) );
 }
@@ -5423,11 +5433,15 @@ bool DG_Bake( const char *mapName, const byte *fileBase, const dgSettings &setti
 
 		// the lamps' direct light (all direct light but the sun's) goes into the live layer
 		// too: lamps far away are drawn from it, with their soft baked shadows. Coloured
-		// lamps stay out: high spec draws them live in full (their bounce light stays baked)
+		// lamps stay out: high spec draws them live in full (their bounce light stays baked).
+		// Models with lightmaps (DG_ConvertModels) stay out as well: their lightmap is their
+		// bounce map, and every lamp is drawn on them live, as on the models lit per vertex
 		bake.liveDirect.assign( bake.texels.size(), gvec3() );
 		for ( size_t i = 0; i < bake.texels.size() && i < sunDirect.size(); i++ ) {
 			const giTexel &tx = bake.texels[i];
 			if ( tx.styleValue != 0 )
+				continue;
+			if ( tx.surf >= 0 && tx.surf < (int)bake.scene.surfs.size() && bake.scene.surfs[tx.surf].converted )
 				continue;
 			const float *px = &fullDirect[( ( (size_t)tx.page * DEVOGI_LM_SIZE + tx.y ) * DEVOGI_LM_SIZE + tx.x ) * 3];
 			const gvec3 c = i < coloredDirect.size() ? coloredDirect[i] : gvec3();
@@ -6964,11 +6978,18 @@ int cm_shelf_pack( std::vector<std::pair<int, int>> &sizes, std::vector<std::pai
 void DG_ForgetModelConversion( void )
 {
 	gi_modelsConverted = false;
+	gi_convertedSurfs.clear();
+}
+
+bool DG_IsConvertedModelSurface( int surfNum )
+{
+	return surfNum >= 0 && surfNum < (int)gi_convertedSurfs.size() && gi_convertedSurfs[surfNum];
 }
 
 bool DG_ConvertModels( const uint8_t *bsp, size_t length, std::vector<uint8_t> &out )
 {
 	gi_modelsConverted = false;
+	gi_convertedSurfs.clear();
 	if ( !bsp || length < sizeof( dheader_t ) )
 		return false;
 	const dheader_t *header = (const dheader_t *)bsp;
@@ -7326,6 +7347,12 @@ bool DG_ConvertModels( const uint8_t *bsp, size_t length, std::vector<uint8_t> &
 	}
 	memcpy( out.data(), &outHeader, sizeof( outHeader ) );
 	gi_modelsConverted = true;
+	for ( const cmSurface &cs : conv )
+		if ( cs.surf >= 0 ) {
+			if ( cs.surf >= (int)gi_convertedSurfs.size() )
+				gi_convertedSurfs.resize( cs.surf + 1, 0 );
+			gi_convertedSurfs[cs.surf] = 1;
+		}
 	dg_print( "DevoGI: %d model surfaces get lightmaps of their own (%d new lightmap page%s)\n",
 		(int)conv.size(), newPages, newPages == 1 ? "" : "s" );
 	return true;
