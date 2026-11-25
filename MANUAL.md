@@ -109,6 +109,7 @@ For the console or an autoexec.
 | `r_devoGI_rays` | 128 | Rays per bounce-light sample |
 | `r_devoGI_lampBoost` | 1.5 | Light sources this much brighter than the original map, reaching further too |
 | `r_devoGI_modelLightmaps` | 1 | Models (crates, ships, machines) get lightmaps of their own like the walls, as the compiler's FORCE_META does, instead of light per vertex. Models whose shader has no lightmap stage stay lit per vertex |
+| `r_devoGI_modelLight` | 1.6 | How much light models with lightmaps take, the same for all of them (they sit in the contact shadow of what they touch) |
 | `r_devoGI_normalMaps` | 1 | How strongly normal maps (`.mtr` normalMap, or a texture's `_n` / `_nh` twin) shape the baked light, 0 = flat |
 | `r_devoGI_bounces` | 16 | Light bounces, low spec |
 | `r_devoGI_liveBounces` | 24 | Light bounces, high spec |

@@ -522,6 +522,7 @@ typedef struct {
 #ifdef USE_VK_PBR
 	uint32_t				vk_pbr_flags;
 #endif
+	int						no_bloom;	// DevoJK: writes alpha 0, which the bloom leaves out (saber blades)
 } Vk_Pipeline_Def;
 
 typedef struct VK_Pipeline {

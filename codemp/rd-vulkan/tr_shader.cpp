@@ -4669,6 +4669,8 @@ shader_t *FinishShader( void )
 		Com_Memset(&def, 0, sizeof( def ) );
 		def.face_culling = shader.cullType;
 		def.polygon_offset = shader.polygonOffset;
+		// DevoJK: saber blades, their glow and trails stay out of the bloom (vk_pipelines.cpp)
+		def.no_bloom = !Q_stricmpn( shader.name, "gfx/effects/sabers/", 19 ) ? 1 : 0;
 
 
 

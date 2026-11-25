@@ -80,6 +80,7 @@ static cvar_t *r_devoGI_lampShadows;
 static cvar_t *r_devoGI_lampBoost;
 static cvar_t *r_devoGI_normalMaps;
 static cvar_t *r_devoGI_modelLightmaps;
+static cvar_t *r_devoGI_modelLight;
 static cvar_t *r_devoGI_prebake;
 static cvar_t *r_devoGI_prebakeSet;
 static cvar_t *r_devoGI_lampShadowSize;
@@ -117,6 +118,7 @@ void R_DevoGI_Register( void )
 	r_devoGI_lampBoost		= ri.Cvar_Get( "r_devoGI_lampBoost",	"1.5",	CVAR_ARCHIVE | CVAR_LATCH, "DevoGI: how much brighter than the original map the light sources are (1 = the same, 1.5 = half again, up to 4); their reach grows with it. Needs a rebake" );
 	r_devoGI_normalMaps		= ri.Cvar_Get( "r_devoGI_normalMaps",	"1",	CVAR_ARCHIVE | CVAR_LATCH, "DevoGI: how strongly the surfaces' normal maps (.mtr normalMap, or a texture's _n / _nh twin) shape the baked light (0 = not at all, 1 = like the live light). Needs a rebake" );
 	r_devoGI_modelLightmaps	= ri.Cvar_Get( "r_devoGI_modelLightmaps",	"1",	CVAR_ARCHIVE | CVAR_LATCH, "DevoGI: models (crates, ships, machines) get lightmaps of their own like the walls - soft baked shadows, normal maps, characters' shadows on them - instead of light per vertex (what q3map2's FORCE_META does). Needs a rebake" );
+	r_devoGI_modelLight		= ri.Cvar_Get( "r_devoGI_modelLight",	"1.6",	CVAR_ARCHIVE | CVAR_LATCH, "DevoGI: how much light models with lightmaps take, the same for all of them (1 = as traced; they sit in the contact shadow of what they touch and come out darker than lit per vertex). Needs a rebake" );
 	r_devoGI_lampShadows	= ri.Cvar_Get( "r_devoGI_lampShadows",	"4",	CVAR_ARCHIVE, "DevoGI live lighting: how many light sources right by the player (the map's lights, sabers, blaster bolts) throw the shadows of moving things - players, weapons, doors (0 = none, up to 4)" );
 	r_devoGI_lampShadowSize	= ri.Cvar_Get( "r_devoGI_lampShadowSize",	"512",	CVAR_ARCHIVE | CVAR_LATCH, "DevoGI live lighting: resolution of each near-light shadow view (256, 512 or 1024)" );
 	r_devoGI_lampShadowRange = ri.Cvar_Get( "r_devoGI_lampShadowRange", "1024", CVAR_ARCHIVE, "DevoGI live lighting: lights closer to the camera than this (game units) may throw moving things' shadows" );
@@ -158,6 +160,7 @@ static dgSettings R_DevoGI_Settings( void )
 	s.lampBoost		= r_devoGI_lampBoost->value;
 	s.normalMaps	= r_devoGI_normalMaps->value;
 	s.modelLightmaps = r_devoGI_modelLightmaps->integer ? 1 : 0;
+	s.modelLight	= r_devoGI_modelLight->value;
 	s.liveOnly		= r_devoGI_live->integer ? 1 : 0;	// live lighting needs only the live layer
 	return s;
 }

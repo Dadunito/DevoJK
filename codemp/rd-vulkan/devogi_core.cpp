@@ -573,6 +573,7 @@ struct giSurf {
 	int		lightmapNum[MAXLIGHTMAPS];		// lightmap page per style slot (or a LIGHTMAP_* code)
 	int		lightmapStyle[MAXLIGHTMAPS];	// light style in each slot (0 = always on, 255 = unused)
 	bool	occluder;						// does it block light?
+	bool	model = false;					// a model's triangles (a triangle soup), not a brush face or a patch
 	bool	sky;
 };
 
@@ -772,6 +773,7 @@ static void gi_build_geometry( giScene &scene, const byte *fileBase, const dhead
 			&& i >= worldFirst && i < worldFirst + worldCount;	// movers don't block light
 
 		const int type = LittleLong( s.surfaceType );
+		gs.model = type == MST_TRIANGLE_SOUP;
 		const int firstVert = LittleLong( s.firstVert );
 		const int nv = LittleLong( s.numVerts );
 		if ( firstVert < 0 || nv <= 0 || firstVert + nv > numVerts )
@@ -2481,7 +2483,10 @@ static void gi_fix_texel_positions( giBake &bake ) {
 	std::atomic<int> moved( 0 ), padded( 0 );
 	gi_parallel_for( (int)bake.texels.size(), [&]( int i ) {
 		giTexel &tx = bake.texels[i];
-		const int r = gi_fix_point( bake.scene, tx.pos, tx.faceNormal, tx.size, tx.surf );
+		// a model's texels look out as far as its vertices once did (models are often
+		// pushed into walls, the floor or each other): else they mostly see that contact
+		const float reachSize = bake.scene.surfs[tx.surf].model ? Q_max( tx.size, 8.0f ) : tx.size;
+		const int r = gi_fix_point( bake.scene, tx.pos, tx.faceNormal, reachSize, tx.surf );
 		// a texel that starts inside a wall lies where its surface runs on under that wall
 		// (or, at a polygon's border, pokes into the next one): whichever way it was pushed
 		// out, it may have come out on the far side, in another room or under a ramp
@@ -4200,7 +4205,7 @@ static uint64_t gi_settings_hash_ex( int scale, uint64_t shadersHash ) {
 	}
 	if ( g_set.modelLightmaps && gi_modelsConverted ) {	// and maps whose models kept light per vertex
 		const size_t len = strlen( buf );
-		Com_sprintf( buf + len, sizeof( buf ) - len, " ml1" );
+		Com_sprintf( buf + len, sizeof( buf ) - len, " ml1 mlk%g", g_set.modelLight );
 	}
 	return gi_fnv( 1469598103934665603ULL, buf, strlen( buf ) );
 }
@@ -5547,6 +5552,39 @@ bool DG_Bake( const char *mapName, const byte *fileBase, const dgSettings &setti
 			gi_vertexColors.resize( (size_t)numDrawVerts * 4 );
 			for ( int v = 0; v < numDrawVerts; v++ )
 				memcpy( &gi_vertexColors[(size_t)v * 4], dv[v].color[0], 4 );
+
+			/*
+			Models with lightmaps (DG_ConvertModels, or FORCE_META in the compiler): their
+			texels sit right on the surface, in the contact shadow of everything a model is
+			pushed into, and come out darker than the same model lit per vertex did (its
+			vertices measured from a step out into the open). Every model's baked light is
+			raised by the same amount (r_devoGI_modelLight), so all of them keep their
+			shading relative to each other; the characters' shadows on them are drawn live.
+			*/
+			{
+				const float k = Com_Clamp( 0.25f, 4.0f, g_set.modelLight );
+				int raised = 0;
+				if ( fabsf( k - 1.0f ) > 1e-4f ) {
+					for ( size_t i = 0; i < bake.texels.size(); i++ ) {
+						const giTexel &tx = bake.texels[i];
+						if ( tx.surf < 0 || tx.surf >= (int)bake.scene.surfs.size() || !bake.scene.surfs[tx.surf].model )
+							continue;
+						float *px = &bake.light[( ( (size_t)tx.page * DEVOGI_LM_SIZE + tx.y ) * DEVOGI_LM_SIZE + tx.x ) * 3];
+						px[0] *= k; px[1] *= k; px[2] *= k;
+						// high spec: the live layer and the lamps' baked light alike
+						if ( i * 4 + 2 < bake.indirect.size() ) {
+							bake.indirect[i * 4 + 0] *= k;
+							bake.indirect[i * 4 + 1] *= k;
+							bake.indirect[i * 4 + 2] *= k;
+						}
+						if ( i < bake.liveDirect.size() )
+							bake.liveDirect[i] = bake.liveDirect[i] * k;
+						raised++;
+					}
+				}
+				if ( raised )
+					dg_print( "DevoGI: the light on models with lightmaps x%.2f (%d texels)\n", k, raised );
+			}
 
 			// where each surface's light is now: surfaces that shared a lightmap spot moved
 			std::vector<int> moveOf( numSurfs, -1 );

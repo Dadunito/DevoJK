@@ -56,6 +56,7 @@ struct dgSettings {
 	int		gpu			= 1;		// trace the bake's rays on the GPU when there is one (same result, faster)
 	float	normalMaps	= 1.0f;		// how strongly normal maps bend the baked light (0 = not at all)
 	int		modelLightmaps = 1;		// models get lightmaps of their own (DG_ConvertModels), else per vertex
+	float	modelLight	= 1.6f;		// the light on models with lightmaps, times this (the same for all of them)
 };
 
 // What the core needs from whoever runs it (the renderer or the compiler).

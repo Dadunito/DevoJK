@@ -1424,6 +1424,13 @@ VkPipeline vk_create_pipeline( const Vk_Pipeline_Def *def, renderPass_t renderPa
         attachment_blend_state.colorBlendOp = VK_BLEND_OP_ADD;
         attachment_blend_state.alphaBlendOp = VK_BLEND_OP_ADD;
 
+        // DevoJK: saber blades mark their pixels with alpha 0, and the bloom leaves those
+        // out (see bloom.frag): the blade stays crisp instead of smearing into a big glow
+        if ( def->no_bloom ) {
+            attachment_blend_state.srcAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
+            attachment_blend_state.dstAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
+        }
+
         if ( def->allow_discard && vkSamples != VK_SAMPLE_COUNT_1_BIT && depth_stencil_state.depthWriteEnable == VK_FALSE ) {
             // try to reduce pixel fillrate for transparent surfaces, this yields 1..10% fps increase when multisampling in enabled
             if ( attachment_blend_state.srcColorBlendFactor == VK_BLEND_FACTOR_SRC_ALPHA && attachment_blend_state.dstColorBlendFactor == VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA ) {
