@@ -43,7 +43,7 @@
 		itemDef
 		{
 			name				title
-			text				"DEVOJK SETTINGS"
+			text				"DJK SETTINGS"
 			rect				24 46 300 20
 			font				3
 			textscale			1

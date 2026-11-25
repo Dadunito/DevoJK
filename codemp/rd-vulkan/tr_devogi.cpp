@@ -6,7 +6,7 @@ Baked global illumination and relighting for Jedi Academy maps
 Hello! The bake itself lives in devogi_core.cpp, which knows nothing about
 the game: the very same file is also built into the DevoQ3Map2 compiler, so
 mappers and players can bake a map ahead of time ("-devogi") and get a
-.devogi file that the game accepts as if it had baked it itself.
+bake file that the game accepts as if it had baked it itself.
 
 This file is the glue between that core and the renderer:
 
@@ -15,7 +15,7 @@ This file is the glue between that core and the renderer:
   - the "host": printing to the console, loading images with the
     renderer's own loader, finding shader text the way the renderer does,
     and drawing the progress screen while a map bakes,
-  - the cache file maps/<name>.devogi: read it if it matches, otherwise
+  - the bake file maps/<name>_HI_GI.DAT / _LO_GI.DAT: read it if it matches, otherwise
     bake and write it,
   - copying the new vertex colours into the map data,
   - the live light preview (r_devoLights 1) and the "devolights" command.
@@ -89,7 +89,7 @@ static cvar_t *r_devoGI_itemShadowRange;
 
 void R_DevoGI_Register( void )
 {
-	r_devoGI				= ri.Cvar_Get( "r_devoGI",				"1",	CVAR_ARCHIVE | CVAR_LATCH, "Baked global illumination: maps get new lighting on their first load, cached in maps/<name>.devogi\n 0: off\n 1: on" );
+	r_devoGI				= ri.Cvar_Get( "r_devoGI",				"1",	CVAR_ARCHIVE | CVAR_LATCH, "Baked global illumination: maps get new lighting on their first load, saved in maps/<name>_HI_GI.DAT / _LO_GI.DAT\n 0: off\n 1: on" );
 	r_devoGI_scale			= ri.Cvar_Get( "r_devoGI_scale",		"12",	CVAR_ARCHIVE | CVAR_LATCH, "DevoGI lightmap resolution multiplier (1 to 16, the same for every surface). Higher gives sharper shadows and corners but bakes slower and uses more memory" );
 	r_devoGI_rays			= ri.Cvar_Get( "r_devoGI_rays",			"128",	CVAR_ARCHIVE | CVAR_LATCH, "DevoGI rays per bounce-light sample (8-1024). More is smoother but bakes slower" );
 	r_devoGI_bounces		= ri.Cvar_Get( "r_devoGI_bounces",		"16",	CVAR_ARCHIVE | CVAR_LATCH, "DevoGI light bounces (1-16)" );
@@ -385,12 +385,29 @@ Returns a Z_Malloc'd lightmap lump in the BSP's page layout but with pages
 of *outPageSize (128 * scale) pixels, or NULL to keep the original
 lightmaps. maxScale is the largest page growth the GPU can hold.
 
-Cache file maps/<name>.devogi (in the home path, or shipped next to the map):
+Bake files maps/<name>_HI_GI.DAT (high spec) and maps/<name>_LO_GI.DAT (low spec),
+in the home path or shipped next to the map:
 the BSP hash covers every lump, the settings hash covers the bake version,
 every setting and the text of the map's shaders. If either differs, or the
 file is missing, the map is baked again and the file rewritten.
 ===========================================================================
 */
+
+/*
+The bake file of a map: <map>_HI_GI.DAT for high spec (r_devoGI_live 1), <map>_LO_GI.DAT
+for low spec. forReading also finds a bake saved under the old names (<map>.live.devogi,
+<map>.devogi) when there is no file with the new name; new bakes are always saved under
+the new names.
+*/
+static void R_DevoGI_BakeName( const char *base, bool live, char *out, int size, bool forReading ) {
+	Com_sprintf( out, size, live ? "%s_HI_GI.DAT" : "%s_LO_GI.DAT", base );
+	if ( forReading && ri.FS_ReadFile( out, NULL ) <= 0 ) {
+		char old[MAX_QPATH];
+		Com_sprintf( old, sizeof( old ), live ? "%s.live.devogi" : "%s.devogi", base );
+		if ( ri.FS_ReadFile( old, NULL ) > 0 )
+			Q_strncpyz( out, old, size );
+	}
+}
 
 // new vertex colours, from the bake or the cache, until R_DevoGI_PatchVertexColors
 static std::vector<byte> gi_vertexColors;
@@ -515,7 +532,7 @@ byte *R_DevoGI_Process( const char *mapName, const byte *fileBase, const dheader
 	COM_StripExtension( mapName, base, sizeof( base ) );
 	// the full bake and the live bake are different files, so switching r_devoGI_live
 	// back and forth never has to bake again
-	Com_sprintf( cacheName, sizeof( cacheName ), r_devoGI_live->integer ? "%s.live.devogi" : "%s.devogi", base );
+	R_DevoGI_BakeName( base, r_devoGI_live->integer != 0, cacheName, sizeof( cacheName ), true );
 	const uint64_t bspHash = DG_BspHash( fileBase );
 	const uint64_t settingsHash = DG_SettingsHash( settings, scale );
 
@@ -531,7 +548,7 @@ byte *R_DevoGI_Process( const char *mapName, const byte *fileBase, const dheader
 		const int otherScale = DG_ChooseScale( other, maxScale );
 		const uint64_t otherHash = DG_SettingsHash( other, otherScale );
 		char otherName[MAX_QPATH];
-		Com_sprintf( otherName, sizeof( otherName ), live ? "%s.devogi" : "%s.live.devogi", base );
+		R_DevoGI_BakeName( base, !live, otherName, sizeof( otherName ), true );
 		// read only the file's header to see whether it is still good
 		bool upToDate = false;
 		fileHandle_t f;
@@ -545,6 +562,7 @@ byte *R_DevoGI_Process( const char *mapName, const byte *fileBase, const dheader
 			ri.Printf( PRINT_ALL, "DevoGI: prebaking %s for the other performance mode\n", otherName );
 			dgResult otherResult;
 			if ( DG_Bake( mapName, fileBase, other, otherScale, otherResult ) ) {
+				R_DevoGI_BakeName( base, !live, otherName, sizeof( otherName ), false );
 				const std::vector<byte> file = DG_WriteCache( DG_BspHash( fileBase ), otherHash, otherResult );
 				ri.FS_WriteFile( otherName, file.data(), (int)file.size() );
 				ri.Printf( PRINT_ALL, "DevoGI: saved %s\n", otherName );
@@ -608,6 +626,7 @@ byte *R_DevoGI_Process( const char *mapName, const byte *fileBase, const dheader
 		if ( !DG_Bake( mapName, fileBase, settings, scale, result ) )
 			return NULL;
 		const std::vector<byte> file = DG_WriteCache( bspHash, settingsHash, result );
+		R_DevoGI_BakeName( base, r_devoGI_live->integer != 0, cacheName, sizeof( cacheName ), false );
 		ri.FS_WriteFile( cacheName, file.data(), (int)file.size() );
 		ri.Printf( PRINT_ALL, "DevoGI: saved %s\n", cacheName );
 	}
@@ -747,7 +766,7 @@ byte *R_DevoGI_ConvertMap( const char *mapName, const byte *fileBase )
 	*/
 	char base[MAX_QPATH], cacheName[MAX_QPATH];
 	COM_StripExtension( mapName, base, sizeof( base ) );
-	Com_sprintf( cacheName, sizeof( cacheName ), r_devoGI_live->integer ? "%s.live.devogi" : "%s.devogi", base );
+	R_DevoGI_BakeName( base, r_devoGI_live->integer != 0, cacheName, sizeof( cacheName ), true );
 	fileHandle_t f;
 	if ( ri.FS_FOpenFileRead( cacheName, &f, qfalse ) > 0 && f ) {
 		std::vector<byte> head( DG_CacheHeaderSize() );

@@ -359,7 +359,7 @@ static	void R_LoadLightmaps( world_t &worldData, lump_t *l, lump_t *surfs ) {
 	}
 
 	// DevoJK / DevoGI: before the lightmaps go to the GPU, swap in the new lighting.
-	// R_DevoGI_Process bakes it on a map's first load (or reads maps/<name>.devogi) and
+	// R_DevoGI_Process bakes it on a map's first load (or reads maps/<name>_HI_GI.DAT / _LO_GI.DAT) and
 	// hands back the same pages, only bigger (128 * r_devoGI_scale pixels each). The
 	// renderer normally packs all pages into one big "atlas" texture; if that would be
 	// larger than the GPU allows, every page simply becomes its own texture instead.

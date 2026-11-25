@@ -4,8 +4,8 @@ DevoJK settings menu generator.
 
 The DevoJK menu has two pages - Vulkan and DevoGI - and lives in two files:
 
-    assets/japro/ui/jamp/devojk.menu          (main menu: Setup -> DevoJK)
-    assets/japro/ui/jamp/ingame_devojk.menu   (in game:   Setup -> DevoJK)
+    assets/japro/ui/jamp/devojk.menu          (main menu: Setup -> DJK Settings)
+    assets/japro/ui/jamp/ingame_devojk.menu   (in game:   Setup -> DJK Settings)
 
 Writing those by hand means copying the same 25-line block a hundred times, so
 they are generated from the two tables below instead. To add a setting, add a
@@ -240,7 +240,7 @@ def menu(name, back_menu, ingame):
     out.append("\t\titemDef\n\t\t{\n\t\t\tname\t\t\t\tbackdrop\n\t\t\tstyle\t\t\t\tWINDOW_STYLE_FILLED\n"
                "\t\t\trect\t\t\t\t12 40 616 420\n\t\t\tbackcolor\t\t\t0 0 .12 .92\n\t\t\tborder\t\t\t\t1\n"
                "\t\t\tbordercolor\t\t\t.2 .3 .8 1\n\t\t\tvisible\t\t\t\t1\n\t\t\tdecoration\n\t\t}\n\n")
-    out.append("\t\titemDef\n\t\t{\n\t\t\tname\t\t\t\ttitle\n\t\t\ttext\t\t\t\t\"DEVOJK SETTINGS\"\n"
+    out.append("\t\titemDef\n\t\t{\n\t\t\tname\t\t\t\ttitle\n\t\t\ttext\t\t\t\t\"DJK SETTINGS\"\n"
                "\t\t\trect\t\t\t\t24 46 300 20\n\t\t\tfont\t\t\t\t3\n\t\t\ttextscale\t\t\t1\n"
                "\t\t\tforecolor\t\t\t1 1 1 1\n\t\t\tvisible\t\t\t\t1\n\t\t\tdecoration\n\t\t}\n\n")
     out.append(button("tab_vulkan", "VULKAN", 326, 46, 140,

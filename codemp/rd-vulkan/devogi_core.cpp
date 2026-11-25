@@ -39,7 +39,7 @@ On the first load of a map we:
      lightmaps, a grid of light probes for models, and the lamps merged
      into fixtures with their calibrated strength (see "Splitting the
      light for real-time use").
-  9. Hand back the result; the host saves it as maps/<name>.devogi, so later
+  9. Hand back the result; the host saves it as maps/<name>_HI_GI.DAT or _LO_GI.DAT, so later
      loads skip all of this. The cache is rebuilt automatically when the
      BSP, its shaders or any bake setting changes.
 
@@ -330,7 +330,7 @@ static_assert( sizeof( dsurface_t ) == 148, "dsurface_t must match the BSP file"
 #include <thread>
 #include <vector>
 
-// Bump this whenever the bake changes in a way that should invalidate old .devogi files.
+// Bump this whenever the bake changes in a way that should invalidate old bake files.
 #define DEVOGI_VERSION		25
 
 #define DEVOGI_BSP_LM_SIZE	128			// lightmap page size stored in every Q3/JA BSP
@@ -4142,7 +4142,7 @@ static inline void gi_shoulder( float c[3] ) {
 
 /*
 ===========================================================================
-Cache file (maps/<name>.devogi in the home path)
+Bake file (maps/<name>_HI_GI.DAT / _LO_GI.DAT in the home path)
 
   header:   magic "DVGI", version, BSP hash, settings hash, sizes
   then:     the new lightmap pages (rgb bytes)
@@ -5303,7 +5303,7 @@ bool DG_Bake( const char *mapName, const byte *fileBase, const dgSettings &setti
 
 	/*
 	The bounce light, in one of two ways - each bake is made for one kind of lighting
-	(the cache file names them apart: <map>.devogi and <map>.live.devogi):
+	(the cache file names them apart: <map>_LO_GI.DAT and <map>_HI_GI.DAT):
 	  - Full bake (r_devoGI_live 0): direct light from the lamps and the sun, bounced
 	    'bounces' times. Everything is baked; the GPU only reads the lightmaps.
 	  - Live bake (r_devoGI_live 1, g_set.liveOnly): the renderer draws the sun and the

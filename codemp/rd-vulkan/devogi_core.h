@@ -6,7 +6,7 @@ This is the public interface of devogi_core.cpp. The same two files are
 compiled into the game's renderer (which bakes a map on its first load) and
 into the DevoQ3Map2 compiler (which can bake a map ahead of time with
 "-devogi"). Because both run exactly the same code with the same settings,
-a .devogi file made by the compiler is accepted by the game as-is.
+a bake file (<map>_HI_GI.DAT / _LO_GI.DAT) made by the compiler is accepted by the game as-is.
 
 The core knows nothing about the game engine or the compiler. Everything it
 needs from the outside world goes through a small "host" (dgHost below):
@@ -14,7 +14,7 @@ printing, a clock, loading images, finding shader text and showing progress.
 
 If you change devogi_core.cpp or this header, copy both files to the other
 project too (DevoJK: codemp/rd-vulkan/, DevoQ3Map2: src/), and bump
-DEVOGI_VERSION in the .cpp when old .devogi files should be rebuilt.
+DEVOGI_VERSION in the .cpp when old bake files should be rebuilt.
 
 Part of DevoJK by Devoted, licensed under GPLv2.
 ===========================================================================
@@ -230,7 +230,7 @@ game does. Returns a buffer that is reused by the next call on the same thread.
 const char	*DG_ParseToken( const char **text, bool allowLineBreaks );
 
 /*
-The .devogi cache file: a small header, the lightmap pages, the vertex colours,
+The bake file (<map>_HI_GI.DAT / _LO_GI.DAT): a small header, the lightmap pages, the vertex colours,
 then tagged sections with the live-lighting split (bounce lightmaps, probes, lamps).
 DG_ReadCache only accepts a file made for exactly this BSP, settings and size.
 */
@@ -238,7 +238,7 @@ std::vector<uint8_t>	DG_WriteCache( uint64_t bspHash, uint64_t settingsHash, con
 bool					DG_ReadCache( const uint8_t *data, size_t length, const uint8_t *bsp,
 							uint64_t bspHash, uint64_t settingsHash, int scale, dgResult &result );
 
-// A quick look at just the start of a .devogi file: was it made by this version, for
+// A quick look at just the start of a bake file: was it made by this version, for
 // this map and these settings? Lets a host check a file without reading all of it.
 size_t					DG_CacheHeaderSize( void );
 
@@ -256,7 +256,7 @@ some of them (a zzz_something.pk3), the bake still loads - the settings did not 
 but DG_MaterialsChanged tells, after DG_ExtractLights for the same map, so the host can
 offer to bake again. Files made before this existed have no such section: never changed.
 DG_CacheSectionsOffset: where the tagged sections start, from the file's header
-(0 if it is not a .devogi header), for hosts that read only parts of a file.
+(0 if it is not a bake file header), for hosts that read only parts of a file.
 */
 bool					DG_MaterialsChanged( const uint8_t *mats, size_t length );
 // While on, DG_ReadCache and DG_CacheHeaderMatches ignore the settings in the file's key

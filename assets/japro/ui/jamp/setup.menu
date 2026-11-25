@@ -824,7 +824,7 @@
 		{
 			name				devojkmenubutton
 			group				setup_submenu
-			text				"DevoJK"
+			text				"DJK Settings"
 			type				ITEM_TYPE_BUTTON
 			style				WINDOW_STYLE_EMPTY
 			rect				80 329 170 24

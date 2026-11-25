@@ -1,10 +1,10 @@
 # DevoJK manual
 
-A short guide to what DevoJK adds and how to set it up. Everything here can be changed in the game under **Setup → DevoJK**, which has two pages: **Vulkan** (the renderer) and **DevoGI** (lighting, baking and sabers).
+A short guide to what DevoJK adds and how to set it up. Everything here can be changed in the game under **Setup → DJK Settings**, which has two pages: **Vulkan** (the renderer) and **DevoGI** (lighting, baking and sabers).
 
 ## What is DevoGI?
 
-DevoGI gives every map new lighting. It works out how light bounces around the map (global illumination), with soft shadows, darker corners and colour picked up from the walls. All of it is worked out once per map, "baked", and saved next to the map as a `.devogi` file. After that, the map loads at normal speed with its new lighting.
+DevoGI gives every map new lighting. It works out how light bounces around the map (global illumination), with soft shadows, darker corners and colour picked up from the walls. All of it is worked out once per map, "baked", and saved next to the map as a `_GI.DAT` file. After that, the map loads at normal speed with its new lighting.
 
 ### Rend2 maps are left alone
 
@@ -20,7 +20,7 @@ The most important setting, at the top of the DevoGI page.
 | Sun and light sources | baked | drawn live |
 | Shadows from players | from the sun, and from lights close to you (soft, real-time) | from the sun, and from lights close to you |
 | Bounce light | baked | baked, plus soft sky light |
-| Baked file | `maps/<map>.devogi` | `maps/<map>.live.devogi` |
+| Baked file | `maps/<map>_LO_GI.DAT` | `maps/<map>_HI_GI.DAT` |
 | Cost | as fast as the original game | a few frames per second |
 
 High spec also needs **Normal maps**, **Specular maps** and the **GPU dynamic light method**, all on by default.
@@ -137,7 +137,7 @@ For the console or an autoexec.
 
 ## For mappers
 
-DevoQ3Map2 ships the same baker: `mapcompiler -devogi [-live] [options] maps/mp/yourmap.bsp` writes the `.devogi` file. Ship it inside your pk3 next to the bsp, and players get the new lighting with no bake at all. Run `mapcompiler -help devogi` for every option.
+DevoQ3Map2 ships the same baker: `mapcompiler -devogi [-live] [options] maps/mp/yourmap.bsp` writes the bake file (`<map>_HI_GI.DAT` with `-live`, `<map>_LO_GI.DAT` without). Ship it inside your pk3 next to the bsp, and players get the new lighting with no bake at all. Run `mapcompiler -help devogi` for every option.
 
 The sun comes from the sky shader's `q3map_sun` (or `q3map_sunExt`, `sun`, `q3gl2_sun`). A sky without one still gets a sun when its sky box has one painted in: the baker looks for a small, burnt-out white spot above the horizon and lights the map from there. Give the sky shader a `q3map_sun` line to set the sun yourself.
 
