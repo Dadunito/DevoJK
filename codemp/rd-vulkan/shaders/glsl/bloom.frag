@@ -17,10 +17,7 @@ layout(constant_id = 6) const int base_modulate = 0;
 //const vec3 sRGB = { 0.2126, 0.7152, 0.0722 };
 
 void main() {
-	vec4 sampled = texture(texture0, frag_tex_coord);
-	// DevoJK: saber blades mark their pixels with alpha 0 (see vk_pipelines.cpp): they
-	// stay out of the bloom (an edge pixel the blade covers only partly blooms a little)
-	vec3 base = sampled.rgb * clamp( sampled.a * 8.0, 0.0, 1.0 );
+	vec3 base = texture(texture0, frag_tex_coord).rgb;
 
 	if ( extract_mode == 1 ) // (r+g+b)/3 >= threshold
 	{

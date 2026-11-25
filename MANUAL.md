@@ -108,8 +108,6 @@ For the console or an autoexec.
 | `r_devoGI_scale` | 12 | Lightmap detail, 1 to 16 |
 | `r_devoGI_rays` | 128 | Rays per bounce-light sample |
 | `r_devoGI_lampBoost` | 1.5 | Light sources this much brighter than the original map, reaching further too |
-| `r_devoGI_modelLightmaps` | 1 | Models (crates, ships, machines) get lightmaps of their own like the walls, as the compiler's FORCE_META does, instead of light per vertex. Models whose shader has no lightmap stage stay lit per vertex |
-| `r_devoGI_modelLight` | 1.6 | How much light models with lightmaps take, the same for all of them (they sit in the contact shadow of what they touch) |
 | `r_devoGI_normalMaps` | 1 | How strongly normal maps (`.mtr` normalMap, or a texture's `_n` / `_nh` twin) shape the baked light, 0 = flat |
 | `r_devoGI_bounces` | 16 | Light bounces, low spec |
 | `r_devoGI_liveBounces` | 24 | Light bounces, high spec |
@@ -140,5 +138,3 @@ For the console or an autoexec.
 DevoQ3Map2 ships the same baker: `mapcompiler -devogi [-live] [options] maps/mp/yourmap.bsp` writes the bake file (`<map>_HI_GI.DAT` with `-live`, `<map>_LO_GI.DAT` without). Ship it inside your pk3 next to the bsp, and players get the new lighting with no bake at all. Run `mapcompiler -help devogi` for every option.
 
 The sun comes from the sky shader's `q3map_sun` (or `q3map_sunExt`, `sun`, `q3gl2_sun`). A sky without one still gets a sun when its sky box has one painted in: the baker looks for a small, burnt-out white spot above the horizon and lights the map from there. Give the sky shader a `q3map_sun` line to set the sun yourself.
-
-Models (`misc_model`) are lit per vertex by default, which is coarse: no soft shadows across them, and players' shadows don't fall on them in low spec. Tick **FORCE_META** (spawnflag 4) on a model in Radiant, or put `q3map_forceMeta` in its shader, and the compiler gives the model real lightmaps like the walls. DevoGI then bakes it exactly like the rest of the level. `_lightmapscale` (or `_ls`) on the entity sets its lightmap detail.

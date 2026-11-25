@@ -2900,9 +2900,6 @@ qboolean	R_DevoGI_IsPickup( const refEntity_t *e );
 qboolean	R_DevoGI_IsCharacter( const refEntity_t *e );
 qboolean	R_DevoGI_LowShadows( void );
 qboolean	R_DevoGI_OwnShadows( void );
-byte		*R_DevoGI_ConvertMap( const char *mapName, const byte *fileBase );
-// a model surface that got a lightmap of its own (r_devoGI_modelLightmaps)
-qboolean	R_DevoGI_IsModelSurface( int surfNum );
 int			R_DevoGI_LampMaskScale( int lightmapSize );
 void		RB_DrawDevoShadowViews( void );
 

@@ -272,7 +272,6 @@ struct dshader_t {
 #define MAXLIGHTMAPS		4
 #define LS_LSNONE			0xff
 #define LIGHTMAP_BY_VERTEX	-3
-#define SHADER_MAX_VERTEXES_DG	1000		// the renderer's limit per surface (qfiles.h)
 
 struct mapVert_t {
 	float	xyz[3];
@@ -329,9 +328,6 @@ static_assert( sizeof( dsurface_t ) == 148, "dsurface_t must match the BSP file"
 #include <string>
 #include <thread>
 #include <vector>
-
-// the surfaces DG_ConvertModels gave lightmaps of their own (by BSP surface number)
-static std::vector<char> gi_convertedSurfs;
 
 // Bump this whenever the bake changes in a way that should invalidate old bake files.
 #define DEVOGI_VERSION		25
@@ -576,8 +572,6 @@ struct giSurf {
 	int		lightmapNum[MAXLIGHTMAPS];		// lightmap page per style slot (or a LIGHTMAP_* code)
 	int		lightmapStyle[MAXLIGHTMAPS];	// light style in each slot (0 = always on, 255 = unused)
 	bool	occluder;						// does it block light?
-	bool	model = false;					// a model's triangles (a triangle soup), not a brush face or a patch
-	bool	converted = false;				// a model surface DG_ConvertModels gave a lightmap
 	bool	sky;
 };
 
@@ -777,8 +771,6 @@ static void gi_build_geometry( giScene &scene, const byte *fileBase, const dhead
 			&& i >= worldFirst && i < worldFirst + worldCount;	// movers don't block light
 
 		const int type = LittleLong( s.surfaceType );
-		gs.model = type == MST_TRIANGLE_SOUP;
-		gs.converted = i < (int)gi_convertedSurfs.size() && gi_convertedSurfs[i];
 		const int firstVert = LittleLong( s.firstVert );
 		const int nv = LittleLong( s.numVerts );
 		if ( firstVert < 0 || nv <= 0 || firstVert + nv > numVerts )
@@ -2488,10 +2480,7 @@ static void gi_fix_texel_positions( giBake &bake ) {
 	std::atomic<int> moved( 0 ), padded( 0 );
 	gi_parallel_for( (int)bake.texels.size(), [&]( int i ) {
 		giTexel &tx = bake.texels[i];
-		// a model's texels look out as far as its vertices once did (models are often
-		// pushed into walls, the floor or each other): else they mostly see that contact
-		const float reachSize = bake.scene.surfs[tx.surf].model ? Q_max( tx.size, 8.0f ) : tx.size;
-		const int r = gi_fix_point( bake.scene, tx.pos, tx.faceNormal, reachSize, tx.surf );
+		const int r = gi_fix_point( bake.scene, tx.pos, tx.faceNormal, tx.size, tx.surf );
 		// a texel that starts inside a wall lies where its surface runs on under that wall
 		// (or, at a polygon's border, pokes into the next one): whichever way it was pushed
 		// out, it may have come out on the far side, in another room or under a ramp
@@ -4189,9 +4178,6 @@ static uint64_t gi_bsp_hash( const byte *fileBase, const dheader_t *header ) {
 // 5: no shade test after all (it inverted the ambient occlusion); the layer 10% dimmer.
 #define DEVOGI_LIVE_REVISION	5
 
-// the map in hand had models given lightmaps of their own (DG_ConvertModels): part of the key
-static bool gi_modelsConverted;
-
 static uint64_t gi_settings_hash_ex( int scale, uint64_t shadersHash ) {
 	char buf[512];
 	Com_sprintf( buf, sizeof( buf ), "aa%g sh%g v%d ex%g r%d b%d i%g s%g ls%g lo%d sb%g e%d ao%g aod%g aor%g sat%g x%d rl%d gl%g lh%llx", g_set.aa, g_set.sheen, DEVOGI_VERSION, g_set.exposure,
@@ -4207,15 +4193,6 @@ static uint64_t gi_settings_hash_ex( int scale, uint64_t shadersHash ) {
 	if ( g_set.normalMaps > 0.0f ) {	// likewise: files baked without normal maps keep their hash
 		const size_t len = strlen( buf );
 		Com_sprintf( buf + len, sizeof( buf ) - len, " nm%g", g_set.normalMaps );
-	}
-	if ( g_set.modelLightmaps && gi_modelsConverted ) {	// and maps whose models kept light per vertex
-		const size_t len = strlen( buf );
-		Com_sprintf( buf + len, sizeof( buf ) - len, " ml1 mlk%g", g_set.modelLight );
-		// high spec: their lightmaps hold bounce light only, the lamps are drawn live on them
-		if ( g_set.liveOnly ) {
-			const size_t len2 = strlen( buf );
-			Com_sprintf( buf + len2, sizeof( buf ) - len2, " mlb1" );
-		}
 	}
 	return gi_fnv( 1469598103934665603ULL, buf, strlen( buf ) );
 }
@@ -5433,15 +5410,11 @@ bool DG_Bake( const char *mapName, const byte *fileBase, const dgSettings &setti
 
 		// the lamps' direct light (all direct light but the sun's) goes into the live layer
 		// too: lamps far away are drawn from it, with their soft baked shadows. Coloured
-		// lamps stay out: high spec draws them live in full (their bounce light stays baked).
-		// Models with lightmaps (DG_ConvertModels) stay out as well: their lightmap is their
-		// bounce map, and every lamp is drawn on them live, as on the models lit per vertex
+		// lamps stay out: high spec draws them live in full (their bounce light stays baked)
 		bake.liveDirect.assign( bake.texels.size(), gvec3() );
 		for ( size_t i = 0; i < bake.texels.size() && i < sunDirect.size(); i++ ) {
 			const giTexel &tx = bake.texels[i];
 			if ( tx.styleValue != 0 )
-				continue;
-			if ( tx.surf >= 0 && tx.surf < (int)bake.scene.surfs.size() && bake.scene.surfs[tx.surf].converted )
 				continue;
 			const float *px = &fullDirect[( ( (size_t)tx.page * DEVOGI_LM_SIZE + tx.y ) * DEVOGI_LM_SIZE + tx.x ) * 3];
 			const gvec3 c = i < coloredDirect.size() ? coloredDirect[i] : gvec3();
@@ -5566,39 +5539,6 @@ bool DG_Bake( const char *mapName, const byte *fileBase, const dgSettings &setti
 			gi_vertexColors.resize( (size_t)numDrawVerts * 4 );
 			for ( int v = 0; v < numDrawVerts; v++ )
 				memcpy( &gi_vertexColors[(size_t)v * 4], dv[v].color[0], 4 );
-
-			/*
-			Models with lightmaps (DG_ConvertModels, or FORCE_META in the compiler): their
-			texels sit right on the surface, in the contact shadow of everything a model is
-			pushed into, and come out darker than the same model lit per vertex did (its
-			vertices measured from a step out into the open). Every model's baked light is
-			raised by the same amount (r_devoGI_modelLight), so all of them keep their
-			shading relative to each other; the characters' shadows on them are drawn live.
-			*/
-			{
-				const float k = Com_Clamp( 0.25f, 4.0f, g_set.modelLight );
-				int raised = 0;
-				if ( fabsf( k - 1.0f ) > 1e-4f ) {
-					for ( size_t i = 0; i < bake.texels.size(); i++ ) {
-						const giTexel &tx = bake.texels[i];
-						if ( tx.surf < 0 || tx.surf >= (int)bake.scene.surfs.size() || !bake.scene.surfs[tx.surf].model )
-							continue;
-						float *px = &bake.light[( ( (size_t)tx.page * DEVOGI_LM_SIZE + tx.y ) * DEVOGI_LM_SIZE + tx.x ) * 3];
-						px[0] *= k; px[1] *= k; px[2] *= k;
-						// high spec: the live layer and the lamps' baked light alike
-						if ( i * 4 + 2 < bake.indirect.size() ) {
-							bake.indirect[i * 4 + 0] *= k;
-							bake.indirect[i * 4 + 1] *= k;
-							bake.indirect[i * 4 + 2] *= k;
-						}
-						if ( i < bake.liveDirect.size() )
-							bake.liveDirect[i] = bake.liveDirect[i] * k;
-						raised++;
-					}
-				}
-				if ( raised )
-					dg_print( "DevoGI: the light on models with lightmaps x%.2f (%d texels)\n", k, raised );
-			}
 
 			// where each surface's light is now: surfaces that shared a lightmap spot moved
 			std::vector<int> moveOf( numSurfs, -1 );
@@ -6866,496 +6806,6 @@ void DG_ApplyLightmapMoves( byte *bsp, const std::vector<dgLightmapMove> &moves 
 			verts[v].lightmap[0][1] = LittleFloat( LittleFloat( verts[v].lightmap[0][1] ) * scale + m.dy / (float)DEVOGI_BSP_LM_SIZE );
 		}
 	}
-}
-
-/*
-===========================================================================
-Lightmaps for models (DG_ConvertModels)
-
-What q3map2's FORCE_META (misc_model spawnflag 4, or q3map_forceMeta) does when a map
-is compiled, done here when it loads: a model's triangles stop being lit per vertex
-and get lightmaps like the walls, so they take soft baked shadows, normal-map detail,
-the sun's visibility and the characters' shadows. The original maps were compiled
-without it, so their crates, ships and machines were lit per vertex only.
-
-The models' own texture coordinates can't serve: texture space is shared (a crate's
-six sides use one picture, a ship mirrors its halves), and parts sharing it would
-share the light too. So, like q3map2, every model surface is cut into flat-ish
-patches - neighbouring triangles facing the same main direction - each projected
-onto its main plane and given its own spot on new lightmap pages, with vertices of
-its own along the patch borders. A patch whose projection folds over itself is cut
-into single triangles.
-
-Only surfaces whose shader takes a lightmap are converted (no shader script - the
-game adds the lightmap stage itself - or a script with a $lightmap stage); glass,
-glowing parts and the like stay as they were. The new lightmap spots are filled with
-the model's own vertex lighting, so the map looks as before should it ever be drawn
-without a DevoGI bake.
-
-The game and the compiler run exactly this on the same file, so a bake made by one
-fits the other. The original file is never changed: this builds a copy.
-===========================================================================
-*/
-
-namespace {
-
-struct cmChart {
-	std::vector<int>	tris;			// triangle numbers within the surface
-	int					axis;			// main direction: 0..2, +3 when negative
-	float				umin, vmin;		// projected bounds (world units)
-	int					w, h;			// size in lightmap pixels, padding excluded
-	int					x, y;			// place within the surface's block
-};
-
-struct cmSurface {
-	int					surf;
-	std::vector<cmChart> charts;
-	float				sample;			// world units per lightmap pixel
-	int					w, h;			// the block holding all its charts
-	int					page, x, y;		// where the block went
-	int					numVerts;		// vertices after the split
-};
-
-const int CM_PAGE = DEVOGI_BSP_LM_SIZE;		// the BSP's own page size (128)
-const int CM_PAD = 1;						// empty pixels around each chart
-
-// does this shader take a lightmap? (no script: the game adds one itself)
-bool cm_shader_takes_lightmap( const char *shaderName ) {
-	const char *p = R_DevoGI_FindShaderText( shaderName );
-	if ( !p )
-		return true;
-	int depth = 0;
-	while ( 1 ) {
-		const char *token = COM_ParseExt( &p, qtrue );
-		if ( !token[0] )
-			break;
-		if ( token[0] == '{' ) { depth++; continue; }
-		if ( token[0] == '}' ) { if ( --depth <= 0 ) break; continue; }
-		if ( !Q_stricmp( token, "$lightmap" ) )
-			return true;
-	}
-	return false;
-}
-
-inline void cm_project( const float *xyz, int axis, float &u, float &v ) {
-	switch ( axis % 3 ) {
-		case 0: u = xyz[1]; v = xyz[2]; break;
-		case 1: u = xyz[0]; v = xyz[2]; break;
-		default: u = xyz[0]; v = xyz[1]; break;
-	}
-	if ( axis >= 3 )
-		u = -u;		// seen from the other side: keep it unmirrored
-}
-
-// packs rectangles (w, h) into rows inside a width; returns the height used, or -1
-int cm_shelf_pack( std::vector<std::pair<int, int>> &sizes, std::vector<std::pair<int, int>> &places, int width ) {
-	std::vector<int> order( sizes.size() );
-	for ( size_t i = 0; i < order.size(); i++ )
-		order[i] = (int)i;
-	std::stable_sort( order.begin(), order.end(), [&]( int a, int b ) {
-		return sizes[a].second != sizes[b].second ? sizes[a].second > sizes[b].second : sizes[a].first > sizes[b].first;
-	} );
-	places.assign( sizes.size(), std::make_pair( 0, 0 ) );
-	int x = 0, y = 0, rowH = 0;
-	for ( int i : order ) {
-		const int w = sizes[i].first, h = sizes[i].second;
-		if ( w > width )
-			return -1;
-		if ( x + w > width ) {
-			y += rowH;
-			x = 0;
-			rowH = 0;
-		}
-		places[i] = std::make_pair( x, y );
-		x += w;
-		rowH = Q_max( rowH, h );
-	}
-	return y + rowH;
-}
-
-}	// namespace
-
-void DG_ForgetModelConversion( void )
-{
-	gi_modelsConverted = false;
-	gi_convertedSurfs.clear();
-}
-
-bool DG_IsConvertedModelSurface( int surfNum )
-{
-	return surfNum >= 0 && surfNum < (int)gi_convertedSurfs.size() && gi_convertedSurfs[surfNum];
-}
-
-bool DG_ConvertModels( const uint8_t *bsp, size_t length, std::vector<uint8_t> &out )
-{
-	gi_modelsConverted = false;
-	gi_convertedSurfs.clear();
-	if ( !bsp || length < sizeof( dheader_t ) )
-		return false;
-	const dheader_t *header = (const dheader_t *)bsp;
-	for ( int i = 0; i < HEADER_LUMPS; i++ )
-		if ( header->lumps[i].fileofs < 0 || header->lumps[i].filelen < 0
-			|| (size_t)header->lumps[i].fileofs + header->lumps[i].filelen > length )
-			return false;
-
-	const lump_t &lsh = header->lumps[LUMP_SHADERS];
-	const dshader_t *shaders = (const dshader_t *)( bsp + lsh.fileofs );
-	const int numShaders = lsh.filelen / (int)sizeof( dshader_t );
-	const lump_t &ls = header->lumps[LUMP_SURFACES];
-	const dsurface_t *surfs = (const dsurface_t *)( bsp + ls.fileofs );
-	const int numSurfs = ls.filelen / (int)sizeof( dsurface_t );
-	const lump_t &lv = header->lumps[LUMP_DRAWVERTS];
-	const mapVert_t *verts = (const mapVert_t *)( bsp + lv.fileofs );
-	const int numVerts = lv.filelen / (int)sizeof( mapVert_t );
-	const lump_t &li = header->lumps[LUMP_DRAWINDEXES];
-	const int *indexes = (const int *)( bsp + li.fileofs );
-	const int numIndexes = li.filelen / 4;
-	const int bspPages = header->lumps[LUMP_LIGHTMAPS].filelen / ( CM_PAGE * CM_PAGE * 3 );
-
-	std::vector<char> shaderOk( Q_max( 1, numShaders ), -1 );
-	std::vector<cmSurface> conv;
-
-	for ( int s = 0; s < numSurfs; s++ ) {
-		const dsurface_t &ds = surfs[s];
-		const int type = LittleLong( ds.surfaceType ), shaderNum = LittleLong( ds.shaderNum );
-		const int fv = LittleLong( ds.firstVert ), nv = LittleLong( ds.numVerts );
-		const int fi = LittleLong( ds.firstIndex ), ni = LittleLong( ds.numIndexes );
-		if ( type != MST_TRIANGLE_SOUP || LittleLong( ds.lightmapNum[0] ) != LIGHTMAP_BY_VERTEX || ni < 3
-			|| shaderNum < 0 || shaderNum >= numShaders || fv < 0 || nv <= 0 || fv + nv > numVerts
-			|| fi < 0 || fi + ni > numIndexes )
-			continue;
-		const unsigned flags = (unsigned)LittleLong( shaders[shaderNum].surfaceFlags );
-		if ( flags & ( SURF_SKY | SURF_NODRAW ) )
-			continue;
-		if ( shaderOk[shaderNum] < 0 )
-			shaderOk[shaderNum] = cm_shader_takes_lightmap( shaders[shaderNum].shader ) ? 1 : 0;
-		if ( !shaderOk[shaderNum] )
-			continue;
-
-		// the triangles, their facing and main direction
-		const int nt = ni / 3;
-		std::vector<int> axisOf( nt );
-		bool bad = false;
-		for ( int t = 0; t < nt; t++ ) {
-			int k[3];
-			for ( int c = 0; c < 3; c++ ) {
-				k[c] = LittleLong( indexes[fi + t * 3 + c] );
-				if ( k[c] < 0 || k[c] >= nv )
-					bad = true;
-			}
-			if ( bad )
-				break;
-			const float *p0 = verts[fv + k[0]].xyz, *p1 = verts[fv + k[1]].xyz, *p2 = verts[fv + k[2]].xyz;
-			const gvec3 a( p0[0], p0[1], p0[2] ), b( p1[0], p1[1], p1[2] ), c( p2[0], p2[1], p2[2] );
-			gvec3 n = gcross( b - a, c - a );
-			if ( gdot( n, n ) < 1e-12f ) {		// a sliver: go by its vertex normals
-				const float *n0 = verts[fv + k[0]].normal, *n1 = verts[fv + k[1]].normal, *n2 = verts[fv + k[2]].normal;
-				n = gvec3( n0[0] + n1[0] + n2[0], n0[1] + n1[1] + n2[1], n0[2] + n1[2] + n2[2] );
-			}
-			const float an[3] = { fabsf( n.x ), fabsf( n.y ), fabsf( n.z ) };
-			const int main = ( an[0] >= an[1] && an[0] >= an[2] ) ? 0 : ( an[1] >= an[2] ? 1 : 2 );
-			const float comp = main == 0 ? n.x : ( main == 1 ? n.y : n.z );
-			axisOf[t] = main + ( comp < 0 ? 3 : 0 );
-		}
-		if ( bad )
-			continue;
-
-		// neighbours: triangles sharing an edge (by vertex number)
-		std::unordered_map<uint64_t, std::vector<int>> edges;
-		auto edgeKey = []( int a, int b ) { return ( (uint64_t)(uint32_t)Q_min( a, b ) << 32 ) | (uint32_t)Q_max( a, b ); };
-		for ( int t = 0; t < nt; t++ )
-			for ( int c = 0; c < 3; c++ )
-				edges[edgeKey( LittleLong( indexes[fi + t * 3 + c] ), LittleLong( indexes[fi + t * 3 + ( c + 1 ) % 3] ) )].push_back( t );
-
-		cmSurface cs;
-		cs.surf = s;
-		cs.sample = 16.0f;		// q3map2's default lightmap sample size
-		std::vector<char> done( nt, 0 );
-		for ( int t0 = 0; t0 < nt; t0++ ) {
-			if ( done[t0] )
-				continue;
-			cmChart ch;
-			ch.axis = axisOf[t0];
-			std::vector<int> stack( 1, t0 );
-			done[t0] = 1;
-			while ( !stack.empty() ) {
-				const int t = stack.back();
-				stack.pop_back();
-				ch.tris.push_back( t );
-				for ( int c = 0; c < 3; c++ ) {
-					const auto &list = edges[edgeKey( LittleLong( indexes[fi + t * 3 + c] ), LittleLong( indexes[fi + t * 3 + ( c + 1 ) % 3] ) )];
-					for ( int o : list )
-						if ( !done[o] && axisOf[o] == ch.axis ) {
-							done[o] = 1;
-							stack.push_back( o );
-						}
-				}
-			}
-			std::sort( ch.tris.begin(), ch.tris.end() );
-			cs.charts.push_back( ch );
-		}
-
-		// sizes; a chart whose projection folds over itself becomes single triangles
-		auto measure = [&]( cmChart &ch, float sample ) {
-			float umin = 1e30f, vmin = 1e30f, umax = -1e30f, vmax = -1e30f;
-			for ( int t : ch.tris )
-				for ( int c = 0; c < 3; c++ ) {
-					float u, v;
-					cm_project( verts[fv + LittleLong( indexes[fi + t * 3 + c] )].xyz, ch.axis, u, v );
-					umin = Q_min( umin, u ); vmin = Q_min( vmin, v );
-					umax = Q_max( umax, u ); vmax = Q_max( vmax, v );
-				}
-			ch.umin = umin;
-			ch.vmin = vmin;
-			ch.w = Q_max( 1, (int)ceilf( ( umax - umin ) / sample ) );
-			ch.h = Q_max( 1, (int)ceilf( ( vmax - vmin ) / sample ) );
-		};
-		auto folds = [&]( const cmChart &ch, float sample ) -> bool {
-			if ( ch.tris.size() < 2 )
-				return false;
-			const int gw = Q_min( 256, ch.w * 4 ), gh = Q_min( 256, ch.h * 4 );
-			const float su = gw / Q_max( 1e-3f, ch.w * sample ), sv = gh / Q_max( 1e-3f, ch.h * sample );
-			std::vector<uint8_t> hit( (size_t)gw * gh, 0 );
-			for ( int t : ch.tris ) {
-				float x[3], y[3];
-				for ( int c = 0; c < 3; c++ ) {
-					float u, v;
-					cm_project( verts[fv + LittleLong( indexes[fi + t * 3 + c] )].xyz, ch.axis, u, v );
-					x[c] = ( u - ch.umin ) * su;
-					y[c] = ( v - ch.vmin ) * sv;
-				}
-				const float area = ( x[1] - x[0] ) * ( y[2] - y[0] ) - ( x[2] - x[0] ) * ( y[1] - y[0] );
-				if ( fabsf( area ) < 1e-6f )
-					continue;
-				const int x0 = Q_max( 0, (int)floorf( Q_min( x[0], Q_min( x[1], x[2] ) ) ) );
-				const int x1 = Q_min( gw - 1, (int)ceilf( Q_max( x[0], Q_max( x[1], x[2] ) ) ) );
-				const int y0 = Q_max( 0, (int)floorf( Q_min( y[0], Q_min( y[1], y[2] ) ) ) );
-				const int y1 = Q_min( gh - 1, (int)ceilf( Q_max( y[0], Q_max( y[1], y[2] ) ) ) );
-				for ( int py = y0; py <= y1; py++ )
-					for ( int px = x0; px <= x1; px++ ) {
-						const float cx = px + 0.5f, cy = py + 0.5f;
-						const float w1 = ( ( cx - x[0] ) * ( y[2] - y[0] ) - ( x[2] - x[0] ) * ( cy - y[0] ) ) / area;
-						const float w2 = ( ( x[1] - x[0] ) * ( cy - y[0] ) - ( cx - x[0] ) * ( y[1] - y[0] ) ) / area;
-						if ( w1 > 0.001f && w2 > 0.001f && w1 + w2 < 0.999f ) {
-							if ( hit[(size_t)py * gw + px] )
-								return true;
-							hit[(size_t)py * gw + px] = 1;
-						}
-					}
-			}
-			return false;
-		};
-		{
-			std::vector<cmChart> split;
-			for ( cmChart &ch : cs.charts ) {
-				measure( ch, cs.sample );
-				if ( !folds( ch, cs.sample ) ) {
-					split.push_back( ch );
-					continue;
-				}
-				for ( int t : ch.tris ) {
-					cmChart one;
-					one.axis = ch.axis;
-					one.tris.push_back( t );
-					measure( one, cs.sample );
-					split.push_back( one );
-				}
-			}
-			cs.charts.swap( split );
-		}
-
-		// vertices after the split: each chart has its own
-		cs.numVerts = 0;
-		for ( const cmChart &ch : cs.charts ) {
-			std::vector<int> used;
-			for ( int t : ch.tris )
-				for ( int c = 0; c < 3; c++ )
-					used.push_back( LittleLong( indexes[fi + t * 3 + c] ) );
-			std::sort( used.begin(), used.end() );
-			cs.numVerts += (int)( std::unique( used.begin(), used.end() ) - used.begin() );
-		}
-		if ( cs.numVerts >= SHADER_MAX_VERTEXES_DG )
-			continue;		// too many for the renderer in one surface: stays lit per vertex
-
-		// the surface's block: its charts in rows; coarser light if it doesn't fit a page
-		for ( int attempt = 0; attempt < 8; attempt++ ) {
-			std::vector<std::pair<int, int>> sizes, places;
-			for ( cmChart &ch : cs.charts ) {
-				measure( ch, cs.sample );
-				sizes.push_back( std::make_pair( ch.w + CM_PAD * 2, ch.h + CM_PAD * 2 ) );
-			}
-			int width = 0;
-			for ( auto &sz : sizes )
-				width = Q_max( width, sz.first );
-			// a roughly square block: rows about as wide as the square root of the area
-			int area = 0;
-			for ( auto &sz : sizes )
-				area += sz.first * sz.second;
-			width = Q_min( CM_PAGE, Q_max( width, (int)ceilf( sqrtf( (float)area ) * 1.2f ) ) );
-			const int height = cm_shelf_pack( sizes, places, width );
-			if ( height >= 0 && height <= CM_PAGE ) {
-				for ( size_t c = 0; c < cs.charts.size(); c++ ) {
-					cs.charts[c].x = places[c].first + CM_PAD;
-					cs.charts[c].y = places[c].second + CM_PAD;
-				}
-				int usedW = 0;
-				for ( size_t c = 0; c < sizes.size(); c++ )
-					usedW = Q_max( usedW, places[c].first + sizes[c].first );
-				cs.w = usedW;
-				cs.h = height;
-				break;
-			}
-			cs.w = -1;
-			cs.sample *= 1.5f;
-		}
-		if ( cs.w <= 0 )
-			continue;
-		conv.push_back( cs );
-	}
-	if ( conv.empty() )
-		return false;
-
-	// the blocks on new pages
-	int newPages = 0;
-	{
-		std::vector<std::pair<int, int>> sizes, places;
-		for ( const cmSurface &cs : conv )
-			sizes.push_back( std::make_pair( cs.w, cs.h ) );
-		std::vector<int> order( conv.size() );
-		for ( size_t i = 0; i < order.size(); i++ )
-			order[i] = (int)i;
-		std::stable_sort( order.begin(), order.end(), [&]( int a, int b ) {
-			return sizes[a].second != sizes[b].second ? sizes[a].second > sizes[b].second : sizes[a].first > sizes[b].first;
-		} );
-		int page = 0, x = 0, y = 0, rowH = 0;
-		for ( int i : order ) {
-			const int w = sizes[i].first, h = sizes[i].second;
-			if ( x + w > CM_PAGE ) {
-				y += rowH;
-				x = 0;
-				rowH = 0;
-			}
-			if ( y + h > CM_PAGE ) {
-				page++;
-				x = y = rowH = 0;
-			}
-			conv[i].page = bspPages + page;
-			conv[i].x = x;
-			conv[i].y = y;
-			x += w;
-			rowH = Q_max( rowH, h );
-		}
-		newPages = page + 1;
-	}
-
-	// ---- the copy ----
-	std::vector<std::vector<uint8_t>> lumps( HEADER_LUMPS );
-	for ( int i = 0; i < HEADER_LUMPS; i++ )
-		lumps[i].assign( bsp + header->lumps[i].fileofs, bsp + header->lumps[i].fileofs + header->lumps[i].filelen );
-	dsurface_t *outSurfs = (dsurface_t *)lumps[LUMP_SURFACES].data();
-	int *outIndexes = (int *)lumps[LUMP_DRAWINDEXES].data();
-	std::vector<mapVert_t> outVerts( verts, verts + numVerts );
-	std::vector<uint8_t> &lm = lumps[LUMP_LIGHTMAPS];
-	const size_t pageBytes = (size_t)CM_PAGE * CM_PAGE * 3;
-	lm.resize( (size_t)( bspPages + newPages ) * pageBytes, 0 );
-
-	for ( const cmSurface &cs : conv ) {
-		dsurface_t &ds = outSurfs[cs.surf];
-		const int fv = LittleLong( ds.firstVert ), fi = LittleLong( ds.firstIndex );
-		const int newFirst = (int)outVerts.size();
-		uint8_t *pagePix = &lm[(size_t)cs.page * pageBytes];
-		for ( const cmChart &ch : cs.charts ) {
-			std::unordered_map<int, int> remap;		// old vertex -> new one, within this chart
-			for ( int t : ch.tris ) {
-				float px[3], py[3];
-				uint8_t col[3][3];
-				for ( int c = 0; c < 3; c++ ) {
-					const int old = LittleLong( indexes[fi + t * 3 + c] );
-					auto it = remap.find( old );
-					int nvIdx;
-					if ( it == remap.end() ) {
-						mapVert_t v = verts[fv + old];
-						float u, vv;
-						cm_project( v.xyz, ch.axis, u, vv );
-						const float lx = cs.x + ch.x + ( u - ch.umin ) / cs.sample;
-						const float ly = cs.y + ch.y + ( vv - ch.vmin ) / cs.sample;
-						v.lightmap[0][0] = LittleFloat( lx / CM_PAGE );
-						v.lightmap[0][1] = LittleFloat( ly / CM_PAGE );
-						for ( int k = 1; k < MAXLIGHTMAPS; k++ )
-							v.lightmap[k][0] = v.lightmap[k][1] = 0.0f;
-						nvIdx = (int)outVerts.size() - newFirst;
-						outVerts.push_back( v );
-						remap[old] = nvIdx;
-					} else {
-						nvIdx = it->second;
-					}
-					outIndexes[fi + t * 3 + c] = LittleLong( nvIdx );
-					const mapVert_t &nvx = outVerts[newFirst + nvIdx];
-					px[c] = LittleFloat( nvx.lightmap[0][0] ) * CM_PAGE;
-					py[c] = LittleFloat( nvx.lightmap[0][1] ) * CM_PAGE;
-					for ( int k = 0; k < 3; k++ )
-						col[c][k] = nvx.color[0][k];
-				}
-				// the model's own vertex lighting into its new spot (what shows without a bake)
-				const float area = ( px[1] - px[0] ) * ( py[2] - py[0] ) - ( px[2] - px[0] ) * ( py[1] - py[0] );
-				if ( fabsf( area ) < 1e-6f )
-					continue;
-				const int x0 = Q_max( 0, (int)floorf( Q_min( px[0], Q_min( px[1], px[2] ) ) ) - 1 );
-				const int x1 = Q_min( CM_PAGE - 1, (int)ceilf( Q_max( px[0], Q_max( px[1], px[2] ) ) ) );
-				const int y0 = Q_max( 0, (int)floorf( Q_min( py[0], Q_min( py[1], py[2] ) ) ) - 1 );
-				const int y1 = Q_min( CM_PAGE - 1, (int)ceilf( Q_max( py[0], Q_max( py[1], py[2] ) ) ) );
-				for ( int yy = y0; yy <= y1; yy++ )
-					for ( int xx = x0; xx <= x1; xx++ ) {
-						const float cx = xx + 0.5f, cy = yy + 0.5f;
-						float w1 = ( ( cx - px[0] ) * ( py[2] - py[0] ) - ( px[2] - px[0] ) * ( cy - py[0] ) ) / area;
-						float w2 = ( ( px[1] - px[0] ) * ( cy - py[0] ) - ( cx - px[0] ) * ( py[1] - py[0] ) ) / area;
-						float w0 = 1.0f - w1 - w2;
-						if ( w0 < -0.5f || w1 < -0.5f || w2 < -0.5f )
-							continue;		// (a little beyond the edge too: no dark rims)
-						w0 = Q_max( 0.0f, w0 ); w1 = Q_max( 0.0f, w1 ); w2 = Q_max( 0.0f, w2 );
-						const float ws = w0 + w1 + w2;
-						uint8_t *o = &pagePix[( (size_t)yy * CM_PAGE + xx ) * 3];
-						for ( int k = 0; k < 3; k++ )
-							o[k] = (uint8_t)Com_Clampi( 0, 255, (int)( ( col[0][k] * w0 + col[1][k] * w1 + col[2][k] * w2 ) / ws + 0.5f ) );
-					}
-			}
-		}
-		ds.firstVert = LittleLong( newFirst );
-		ds.numVerts = LittleLong( (int)outVerts.size() - newFirst );
-		ds.lightmapNum[0] = LittleLong( cs.page );
-		for ( int k = 1; k < MAXLIGHTMAPS; k++ )
-			ds.lightmapNum[k] = LittleLong( LIGHTMAP_BY_VERTEX );
-		ds.lightmapStyles[0] = 0;
-		for ( int k = 1; k < MAXLIGHTMAPS; k++ )
-			ds.lightmapStyles[k] = LS_LSNONE;
-		ds.lightmapX[0] = LittleLong( cs.x );
-		ds.lightmapY[0] = LittleLong( cs.y );
-		ds.lightmapWidth = LittleLong( cs.w );
-		ds.lightmapHeight = LittleLong( cs.h );
-	}
-	lumps[LUMP_DRAWVERTS].assign( (const uint8_t *)outVerts.data(), (const uint8_t *)outVerts.data() + outVerts.size() * sizeof( mapVert_t ) );
-
-	// the file: header, then the lumps one after another (4-byte aligned)
-	out.assign( sizeof( dheader_t ), 0 );
-	dheader_t outHeader = *header;
-	for ( int i = 0; i < HEADER_LUMPS; i++ ) {
-		while ( out.size() % 4 )
-			out.push_back( 0 );
-		outHeader.lumps[i].fileofs = (int)out.size();
-		outHeader.lumps[i].filelen = (int)lumps[i].size();
-		out.insert( out.end(), lumps[i].begin(), lumps[i].end() );
-	}
-	memcpy( out.data(), &outHeader, sizeof( outHeader ) );
-	gi_modelsConverted = true;
-	for ( const cmSurface &cs : conv )
-		if ( cs.surf >= 0 ) {
-			if ( cs.surf >= (int)gi_convertedSurfs.size() )
-				gi_convertedSurfs.resize( cs.surf + 1, 0 );
-			gi_convertedSurfs[cs.surf] = 1;
-		}
-	dg_print( "DevoGI: %d model surfaces get lightmaps of their own (%d new lightmap page%s)\n",
-		(int)conv.size(), newPages, newPages == 1 ? "" : "s" );
-	return true;
 }
 
 int DG_NumLights( void )

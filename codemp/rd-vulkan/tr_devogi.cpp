@@ -79,8 +79,6 @@ static cvar_t *r_devoGI_sunShadowRangeFar;
 static cvar_t *r_devoGI_lampShadows;
 static cvar_t *r_devoGI_lampBoost;
 static cvar_t *r_devoGI_normalMaps;
-static cvar_t *r_devoGI_modelLightmaps;
-static cvar_t *r_devoGI_modelLight;
 static cvar_t *r_devoGI_prebake;
 static cvar_t *r_devoGI_prebakeSet;
 static cvar_t *r_devoGI_lampShadowSize;
@@ -117,8 +115,6 @@ void R_DevoGI_Register( void )
 	r_devoGI_sunShadowRangeFar = ri.Cvar_Get( "r_devoGI_sunShadowRangeFar", "4096", CVAR_ARCHIVE, "DevoGI live lighting: reach of the second, coarser sun shadow map, in game units (up to 8192; beyond it the baked shadows take over)" );
 	r_devoGI_lampBoost		= ri.Cvar_Get( "r_devoGI_lampBoost",	"1.5",	CVAR_ARCHIVE | CVAR_LATCH, "DevoGI: how much brighter than the original map the light sources are (1 = the same, 1.5 = half again, up to 4); their reach grows with it. Needs a rebake" );
 	r_devoGI_normalMaps		= ri.Cvar_Get( "r_devoGI_normalMaps",	"1",	CVAR_ARCHIVE | CVAR_LATCH, "DevoGI: how strongly the surfaces' normal maps (.mtr normalMap, or a texture's _n / _nh twin) shape the baked light (0 = not at all, 1 = like the live light). Needs a rebake" );
-	r_devoGI_modelLightmaps	= ri.Cvar_Get( "r_devoGI_modelLightmaps",	"1",	CVAR_ARCHIVE | CVAR_LATCH, "DevoGI: models (crates, ships, machines) get lightmaps of their own like the walls - soft baked shadows, normal maps, characters' shadows on them - instead of light per vertex (what q3map2's FORCE_META does). Needs a rebake" );
-	r_devoGI_modelLight		= ri.Cvar_Get( "r_devoGI_modelLight",	"1.6",	CVAR_ARCHIVE | CVAR_LATCH, "DevoGI: how much light models with lightmaps take, the same for all of them (1 = as traced; they sit in the contact shadow of what they touch and come out darker than lit per vertex). Needs a rebake" );
 	r_devoGI_lampShadows	= ri.Cvar_Get( "r_devoGI_lampShadows",	"4",	CVAR_ARCHIVE, "DevoGI live lighting: how many light sources right by the player (the map's lights, sabers, blaster bolts) throw the shadows of moving things - players, weapons, doors (0 = none, up to 4)" );
 	r_devoGI_lampShadowSize	= ri.Cvar_Get( "r_devoGI_lampShadowSize",	"512",	CVAR_ARCHIVE | CVAR_LATCH, "DevoGI live lighting: resolution of each near-light shadow view (256, 512 or 1024)" );
 	r_devoGI_lampShadowRange = ri.Cvar_Get( "r_devoGI_lampShadowRange", "1024", CVAR_ARCHIVE, "DevoGI live lighting: lights closer to the camera than this (game units) may throw moving things' shadows" );
@@ -159,8 +155,6 @@ static dgSettings R_DevoGI_Settings( void )
 	s.liveSky		= r_devoGI_liveSky->value;
 	s.lampBoost		= r_devoGI_lampBoost->value;
 	s.normalMaps	= r_devoGI_normalMaps->value;
-	s.modelLightmaps = r_devoGI_modelLightmaps->integer ? 1 : 0;
-	s.modelLight	= r_devoGI_modelLight->value;
 	s.liveOnly		= r_devoGI_live->integer ? 1 : 0;	// live lighting needs only the live layer
 	return s;
 }
@@ -270,7 +264,6 @@ would hide), and answered with the keyboard: Y bakes again, N keeps the old bake
 No holds for the rest of the session (the map loads with its old bake).
 */
 static std::vector<std::string> gi_keepOldBake;
-static bool gi_rebakeApproved;		// the player said Y while the map was being prepared: bake even with r_devoGI_prebake 0
 
 #ifdef _WIN32
 // is the game's own window the one in front (so key presses are meant for it)?
@@ -617,9 +610,7 @@ byte *R_DevoGI_Process( const char *mapName, const byte *fileBase, const dheader
 
 	// ---- 2. no: bake it, and save the result for next time ----
 	if ( !haveResult ) {
-		const bool approved = gi_rebakeApproved;
-		gi_rebakeApproved = false;
-		if ( !r_devoGI_prebake->integer && !askedRebake && !approved ) {
+		if ( !r_devoGI_prebake->integer && !askedRebake ) {
 			ri.Printf( PRINT_ALL, "DevoGI: no baked lighting for %s and in-game baking is off (r_devoGI_prebake 0): original lighting\n", base );
 			return NULL;
 		}
@@ -732,65 +723,6 @@ float R_DevoGI_LightmapAlpha( int page, int pixel )
 		return 1.0f;
 	const size_t i = (size_t)page * gi_livePageSize * gi_livePageSize + pixel;
 	return i < gi_liveAlpha.size() ? gi_liveAlpha[i] / 255.0f : 1.0f;
-}
-
-/*
-Lightmaps for models (r_devoGI_modelLightmaps, see DG_ConvertModels): a copy of the
-map whose models got lightmaps of their own, made when it loads - before the shaders,
-the lights, the bake and the surfaces are read, so all of them see the same map.
-Returns the copy (Z_Malloc'd, the caller frees it when the map is loaded) or NULL to
-keep the map as it is.
-*/
-byte *R_DevoGI_ConvertMap( const char *mapName, const byte *fileBase )
-{
-	if ( !r_devoGI || !r_devoGI->integer || !r_devoGI_modelLightmaps->integer || !fileBase )
-		return NULL;
-	if ( R_DevoGI_IsRend2Map( mapName ) )
-		return NULL;
-	const dheader_t *header = (const dheader_t *)fileBase;
-	if ( header->lumps[LUMP_LIGHTMAPS].filelen < 128 * 128 * 3 )
-		return NULL;	// external lightmaps: DevoGI leaves the map alone
-	size_t length = sizeof( dheader_t );
-	for ( int i = 0; i < HEADER_LUMPS; i++ )
-		length = Q_max( length, (size_t)( LittleLong( header->lumps[i].fileofs ) + LittleLong( header->lumps[i].filelen ) ) );
-	DG_SetHost( &gi_host );
-	DG_ForgetModelConversion();
-	std::vector<byte> converted;
-	if ( !DG_ConvertModels( fileBase, length, converted ) )
-		return NULL;
-
-	/*
-	A bake of this map from before (its models lit per vertex) doesn't fit the converted
-	map: it would be thrown away and the map baked again on the spot. Ask first, on the
-	loading screen; No keeps the map as it is, with its old bake, for this session.
-	*/
-	char base[MAX_QPATH], cacheName[MAX_QPATH];
-	COM_StripExtension( mapName, base, sizeof( base ) );
-	R_DevoGI_BakeName( base, r_devoGI_live->integer != 0, cacheName, sizeof( cacheName ), true );
-	fileHandle_t f;
-	if ( ri.FS_FOpenFileRead( cacheName, &f, qfalse ) > 0 && f ) {
-		std::vector<byte> head( DG_CacheHeaderSize() );
-		const int got = ri.FS_Read( head.data(), (int)head.size(), f );
-		ri.FS_FCloseFile( f );
-		DG_SetAcceptAnySettings( true );
-		const bool oldBake = got == (int)head.size() && DG_CacheHeaderMatches( head.data(), head.size(), DG_BspHash( fileBase ), 0 );
-		DG_SetAcceptAnySettings( false );
-		if ( oldBake ) {
-			if ( !R_DevoGI_AskRebake( base, "Models can now get lightmaps of their own. Rebake?" ) ) {
-				DG_ForgetModelConversion();
-				return NULL;
-			}
-			gi_rebakeApproved = true;
-		}
-	}
-	byte *copy = (byte *)Z_Malloc( (int)converted.size(), TAG_BSP, qfalse );
-	memcpy( copy, converted.data(), converted.size() );
-	return copy;
-}
-
-qboolean R_DevoGI_IsModelSurface( int surfNum )
-{
-	return DG_IsConvertedModelSurface( surfNum ) ? qtrue : qfalse;
 }
 
 qboolean R_DevoGI_LiveActive( void )

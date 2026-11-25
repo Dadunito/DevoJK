@@ -96,8 +96,6 @@ DEVOGI = [
     ("r_devoGI_bounces", "Bounces * (rebake)", "list", [("2", 2), ("4", 4), ("8", 8), ("16", 16)], "How often light bounces in low spec mode."),
     ("r_devoGI_liveBounces", "High spec bounces * (rebake)", "list", [("8", 8), ("16", 16), ("24", 24), ("32", 32)], "How often light bounces in high spec mode."),
     ("r_devoGI_lampBoost", "Light source brightness * (rebake)", "slider", (1.5, 0.5, 4.0), "How much brighter than the original map lamps are. Their reach grows with it."),
-    ("r_devoGI_modelLightmaps", "Lightmaps for models * (rebake)", "list", ONOFF, "Crates, ships and machines get lightmaps like the walls instead of light per vertex."),
-    ("r_devoGI_modelLight", "Model light * (rebake)", "slider", (1.6, 1.0, 3.0), "How much light models with lightmaps take, the same for all of them."),
     ("r_devoGI_normalMaps", "Normal maps in baked light * (rebake)", "slider", (1.0, 0.0, 2.0), "How strongly normal maps shape the baked light. 0 = flat."),
     ("r_devoGI_aa", "Shadow smoothing * (rebake)", "slider", (2.0, 0.5, 4.0), "0.5 = crisp shadow edges, 2 = smooth, 4 = very soft."),
     ("r_devoGI_ao", "Ambient occlusion * (rebake)", "slider", (1.6, 0.0, 2.0), "How dark corners and crevices get."),

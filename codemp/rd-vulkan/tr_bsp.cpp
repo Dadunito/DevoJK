@@ -1063,11 +1063,6 @@ static void vk_generate_light_directions( world_t &worldData )
 		tris = (srfTriangles_t *)sf->data;
 		if ( tris->surfaceType == SF_TRIANGLES) {
 			GenerateTriLightDirs( tris, worldData ); 
-			// DevoGI: a model with a lightmap of its own (DG_ConvertModels) says so in the
-			// light direction's spare w, so high spec draws every lamp live on it
-			const float model = R_DevoGI_IsModelSurface( (int)i ) ? 1.0f : 0.0f;
-			for ( int v = 0; v < tris->numVerts; v++ )
-				tris->verts[v].lightdir[3] = model;
 			continue;
 		}
 		
@@ -3308,14 +3303,6 @@ void RE_LoadWorldMap_Actual( const char *name, world_t &worldData, int index )
 		((int *)header)[i] = LittleLong ( ((int *)header)[i]);
 	}
 
-	// DevoJK: lightmaps for models - the map is read from a copy whose models got
-	// lightmaps of their own (see R_DevoGI_ConvertMap); the original stays untouched
-	byte *devoConverted = index ? NULL : R_DevoGI_ConvertMap( name, fileBase );
-	if ( devoConverted ) {
-		header = (dheader_t *)devoConverted;
-		fileBase = devoConverted;
-	}
-
 	// load into heap
 	R_LoadShaders( &header->lumps[LUMP_SHADERS], worldData );
 	// DevoJK: find the map's own light sources (lamp shaders, glowing lamps, the sun, light
@@ -3407,8 +3394,6 @@ void RE_LoadWorldMap_Actual( const char *name, world_t &worldData, int index )
 	{
 		ri.FS_FreeFile( buffer );
 	}
-	if ( devoConverted )
-		Z_Free( devoConverted );
 }
 
 // new wrapper used for convenience to tell z_malloc()-fail recovery code whether it's safe to dump the cached-bsp or not.

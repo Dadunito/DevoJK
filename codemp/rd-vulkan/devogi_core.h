@@ -55,8 +55,6 @@ struct dgSettings {
 	int		threads		= 0;		// worker threads (0 = all CPU cores)
 	int		gpu			= 1;		// trace the bake's rays on the GPU when there is one (same result, faster)
 	float	normalMaps	= 1.0f;		// how strongly normal maps bend the baked light (0 = not at all)
-	int		modelLightmaps = 1;		// models get lightmaps of their own (DG_ConvertModels), else per vertex
-	float	modelLight	= 1.6f;		// the light on models with lightmaps, times this (the same for all of them)
 };
 
 // What the core needs from whoever runs it (the renderer or the compiler).
@@ -209,15 +207,6 @@ int			DG_NumPages( const dgResult &result );
 void		DG_ApplyLightmapMoves( uint8_t *bsp, const std::vector<dgLightmapMove> &moves );
 // gives faceted round walls smooth normals (as the bake shades them), in a BSP loaded in memory
 void		DG_SmoothMapNormals( uint8_t *bsp );
-// Lightmaps for models: a copy of the map (out) whose vertex-lit model surfaces got
-// lightmaps of their own, like q3map2's FORCE_META does when compiling. Needs the
-// shader scripts (dgHost::shaderText). False when the map has no model to convert.
-bool		DG_ConvertModels( const uint8_t *bsp, size_t length, std::vector<uint8_t> &out );
-// for a map that is used as it is (no DG_ConvertModels): its key says so
-void		DG_ForgetModelConversion( void );
-// is this BSP surface one DG_ConvertModels gave a lightmap? (high spec draws every lamp
-// live on those: their lightmap holds bounce light only)
-bool		DG_IsConvertedModelSurface( int surfNum );
 
 int			DG_ChooseScale( const dgSettings &settings, int maxScale );
 uint64_t	DG_BspHash( const uint8_t *bsp );

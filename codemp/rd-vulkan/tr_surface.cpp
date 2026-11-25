@@ -464,7 +464,7 @@ void RB_SurfaceTriangles( const srfTriangles_t *srf ) {
 			lightdir[0] = dv->lightdir[0];
 			lightdir[1] = dv->lightdir[1];
 			lightdir[2] = dv->lightdir[2];
-			lightdir[3] = dv->lightdir[3];	// 1: a model with a lightmap (see GenerateLightDirs)
+			lightdir[3] = 0.0;
 			lightdir += 4;
 		}
 
