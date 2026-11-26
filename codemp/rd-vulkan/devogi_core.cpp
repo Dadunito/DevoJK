@@ -330,7 +330,7 @@ static_assert( sizeof( dsurface_t ) == 148, "dsurface_t must match the BSP file"
 #include <vector>
 
 // Bump this whenever the bake changes in a way that should invalidate old bake files.
-#define DEVOGI_VERSION		28
+#define DEVOGI_VERSION		29
 
 #define DEVOGI_BSP_LM_SIZE	128			// lightmap page size stored in every Q3/JA BSP
 #define DEVOGI_LM_SIZE		gi_lmSize	// page size we are baking right now (128 * scale)
@@ -484,7 +484,10 @@ static inline void gi_sun_disc( float jx, float jy, float &dx, float &dy ) {
 	if ( a == 0.0f && b == 0.0f ) { dx = dy = 0.0f; return; }
 	if ( fabsf( a ) > fabsf( b ) ) { r = a; phi = 0.78539816f * ( b / a ); }
 	else { r = b; phi = 1.57079633f - 0.78539816f * ( a / b ); }
-	const float radius = 0.0087f;	// radians: half of 1 degree
+	// radians: half of 5 degrees. Wider than the real sun (half a degree): a shadow cast
+	// by a wall a few hundred units away gets a soft border a couple of dozen units wide
+	// instead of a razor-sharp line, while a character's shadow at its feet stays crisp
+	const float radius = 0.0436f;
 	dx = r * cosf( phi ) * radius;
 	dy = r * sinf( phi ) * radius;
 }
@@ -3568,10 +3571,10 @@ how strongly.
 static void gi_contact_ao( giBake &bake ) {
 	const size_t n = bake.texels.size();
 	bake.contact.assign( n, 1.0f );
-	const float strength = Com_Clamp( 0.0f, 2.0f, g_set.ao ) * 0.45f;	// ao 1.6 (the default): 0.72
+	const float strength = Com_Clamp( 0.0f, 2.0f, g_set.ao ) * 0.5f;	// ao 1.6 (the default): 0.8
 	if ( !n || strength <= 0.0f )
 		return;
-	const float reach = 40.0f;		// game units
+	const float reach = 56.0f;		// game units
 	const int R = 24;				// rays per lightmap pixel
 	const size_t perRound = 1u << 17;
 	std::vector<dgGpuRay> rays;
@@ -3618,7 +3621,11 @@ static void gi_contact_ao( giBake &bake ) {
 					continue;
 				occlusion += 1.0f - hit.t / reach;	// closer blocks more
 			}
-			bake.contact[first + k] = Q_max( 0.2f, 1.0f - strength * occlusion / R );
+			// indoors (no sun reaches the spot) corners darken up to 1.8 times as much: there
+			// the light comes from all around and the corners are where it can't get to
+			const float sun = first + k < bake.sunVis.size() ? Com_Clamp( 0.0f, 1.0f, bake.sunVis[first + k] ) : 1.0f;
+			const float s = strength * ( 1.0f + 0.8f * ( 1.0f - sun ) );
+			bake.contact[first + k] = Q_max( 0.12f, 1.0f - s * occlusion / R );
 		} );
 	}
 	// how much they darken, for the log
