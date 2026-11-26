@@ -581,7 +581,15 @@ void main() {
 			#endif
 			// high spec: the live lamps and the sun keep out of small corners and ledges
 			// as the baked light does (devoContact)
-			devoDyn = CalcDynamicLightContribution(roughness, N, E, u_camera.viewOrigin.xyz, viewDir, NE, diffuse.rgb, specular.rgb, var_Normal.xyz,
+			// map surfaces take the live light (sun, lamps) with their full colour, metal or
+			// not, like the baked light (see bakedAlbedo): a metal floor in the sun or by a
+			// red lamp shows that light, not just a narrow highlight of it
+			#if defined(USE_LIGHTMAP) || defined(USE_LIGHT_VERTEX)
+				vec3 devoLitColour = bakedAlbedo;
+			#else
+				vec3 devoLitColour = diffuse.rgb;
+			#endif
+			devoDyn = CalcDynamicLightContribution(roughness, N, E, u_camera.viewOrigin.xyz, viewDir, NE, devoLitColour, specular.rgb, var_Normal.xyz,
 				devoSunVis, devoLive && devoAllowed, devoMask, devoMask2, devoMaskMode, devoLowSurface) * devoContact;
 			out_color.rgb += devoDyn;
 			// a mover's shadow subtracts baked lamp light, so stop at black
@@ -627,12 +635,6 @@ void main() {
 				out_color.rgb = ( out_color.rgb * a + ibl ) / max( newA, 1e-3 );
 				diffuse.a = newA;
 			} else {
-				// a metal map surface already gets the baked light - the light around it -
-				// in its full colour (see bakedAlbedo): the cubemap is that same light again,
-				// sharper. A quarter of it stays, for the sheen
-				#if defined(USE_LIGHTMAP) || defined(USE_LIGHT_VERTEX)
-					ibl *= 1.0 - 0.75 * metalness;
-				#endif
 				out_color.rgb += ibl;
 			}
 		}

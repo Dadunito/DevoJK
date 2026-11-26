@@ -330,7 +330,7 @@ static_assert( sizeof( dsurface_t ) == 148, "dsurface_t must match the BSP file"
 #include <vector>
 
 // Bump this whenever the bake changes in a way that should invalidate old bake files.
-#define DEVOGI_VERSION		33
+#define DEVOGI_VERSION		34
 
 #define DEVOGI_BSP_LM_SIZE	128			// lightmap page size stored in every Q3/JA BSP
 #define DEVOGI_LM_SIZE		gi_lmSize	// page size we are baking right now (128 * scale)
@@ -5012,11 +5012,22 @@ static void gi_build_lamp_masks( const giBake &bake, dgLiveLighting &live ) {
 				const lamp_t &l = lamps[li];
 				owner.push_back( std::make_pair( q, live.fixtures[li].maskChannel ) );
 				for ( int s = 0; s < S; s++ ) {
-					gvec3 target = l.c;
-					if ( l.rect )
-						target += l.u * ( ( ( s % 4 ) + 0.5f ) / 4.0f * 2.0f - 1.0f ) * l.hu * 0.9f
-								+ l.v * ( ( ( s / 4 ) + 0.5f ) / 4.0f * 2.0f - 1.0f ) * l.hv * 0.9f;
 					const gvec3 &o = origins[( s + ( s / 4 ) ) % numOrigins];
+					// a lamp is taken to be at least 'soft' units across: a point lamp or a thin
+					// strip cast razor-sharp wall shadows, a hard line across the floor in its
+					// live highlight. A little size gives every wall shadow a soft border that
+					// widens with the distance from the wall's edge, as a real lamp's does
+					const float soft = 12.0f;
+					const float gx = ( ( s % 4 ) + 0.5f ) / 4.0f * 2.0f - 1.0f;
+					const float gy = ( ( s / 4 ) + 0.5f ) / 4.0f * 2.0f - 1.0f;
+					gvec3 target = l.c;
+					if ( l.rect ) {
+						target += l.u * ( gx * Q_max( l.hu * 0.9f, soft ) ) + l.v * ( gy * Q_max( l.hv * 0.9f, soft ) );
+					} else {
+						gvec3 a, b;
+						gi_basis( gnorm( l.c - o ), a, b );
+						target += a * ( gx * soft ) + b * ( gy * soft );
+					}
 					gvec3 d = target - o;
 					const float len = sqrtf( gdot( d, d ) );
 					dgGpuRay r;
@@ -5620,17 +5631,17 @@ bool DG_Bake( const char *mapName, const byte *fileBase, const dgSettings &setti
 		bake.indirect.swap( liveLayer );	// the live layer is what gi_build_bounce_maps stores
 
 		// the lamps' direct light (all direct light but the sun's) goes into the live layer
-		// too, the coloured lamps' included: every lamp is drawn from it, with its soft
-		// baked shadows, so no lamp's light pops in when it joins the live list. Live, the
-		// lamps add their highlights and the shadows of what moves
+		// too: lamps far away are drawn from it, with their soft baked shadows. Coloured
+		// lamps stay out: high spec draws them live in full (their bounce light stays baked)
 		bake.liveDirect.assign( bake.texels.size(), gvec3() );
 		for ( size_t i = 0; i < bake.texels.size() && i < sunDirect.size(); i++ ) {
 			const giTexel &tx = bake.texels[i];
 			if ( tx.styleValue != 0 )
 				continue;
 			const float *px = &fullDirect[( ( (size_t)tx.page * DEVOGI_LM_SIZE + tx.y ) * DEVOGI_LM_SIZE + tx.x ) * 3];
-			bake.liveDirect[i] = gvec3( Q_max( 0.0f, px[0] - sunDirect[i].x ), Q_max( 0.0f, px[1] - sunDirect[i].y ),
-				Q_max( 0.0f, px[2] - sunDirect[i].z ) );
+			const gvec3 c = i < coloredDirect.size() ? coloredDirect[i] : gvec3();
+			bake.liveDirect[i] = gvec3( Q_max( 0.0f, px[0] - sunDirect[i].x - c.x ), Q_max( 0.0f, px[1] - sunDirect[i].y - c.y ),
+				Q_max( 0.0f, px[2] - sunDirect[i].z - c.z ) );
 		}
 
 		// small corners and ledges: contact shadows on all of it

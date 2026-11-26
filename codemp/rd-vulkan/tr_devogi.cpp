@@ -1533,17 +1533,10 @@ void R_DevoGI_FillLights( const trRefdef_t *refdef, vkUniformLight_t *u )
 		vec3_t d;
 		VectorSubtract( fx.origin, refdef->vieworg, d );
 		const float d2 = DotProduct( d, d );
-		// a lamp matters when its light reaches something in view - not only when the
-		// camera itself stands within its reach (that made lamps pop on as the player
-		// walked up to them): its sphere of light must touch the view frustum
-		bool outside = false;
-		for ( int p = 0; p < 4 && !outside; p++ ) {
-			const cplane_t &pl = backEnd.viewParms.frustum[p];
-			if ( DotProduct( fx.origin, pl.normal ) - pl.dist < -fx.reach )
-				outside = true;
-		}
-		if ( outside )
-			continue;
+		// which lamps are live depends on where the camera is, not where it looks: a
+		// lamp chosen by the view frustum switched on as the player turned round a corner
+		// and its corridor came into view (a pop). Lamps behind the camera keep their
+		// place, and the strongest for their distance win
 		if ( !R_inPVS( refdef->vieworg, fx.origin, NULL ) )
 			continue;	// in a part of the map the camera can't see
 		const float power = Q_max( fx.rgb[0], Q_max( fx.rgb[1], fx.rgb[2] ) );
@@ -1574,7 +1567,7 @@ void R_DevoGI_FillLights( const trRefdef_t *refdef, vkUniformLight_t *u )
 		std::fill( gi_lightPicked.begin(), gi_lightPicked.end(), (char)0 );
 		for ( const auto &c : cand )
 			gi_lightPicked[c.second] = 1;
-		const float fadeTime = 0.6f;
+		const float fadeTime = 1.0f;	// seconds: gentle, a lamp never seems to switch on
 		for ( size_t i = 0; i < numFixtures; i++ )
 			gi_lightFade[i] = gi_lightPicked[i] ? Q_min( 1.0f, gi_lightFade[i] + dt / fadeTime )
 				: Q_max( 0.0f, gi_lightFade[i] - dt / fadeTime );
