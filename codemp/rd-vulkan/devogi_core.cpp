@@ -330,7 +330,7 @@ static_assert( sizeof( dsurface_t ) == 148, "dsurface_t must match the BSP file"
 #include <vector>
 
 // Bump this whenever the bake changes in a way that should invalidate old bake files.
-#define DEVOGI_VERSION		25
+#define DEVOGI_VERSION		26
 
 #define DEVOGI_BSP_LM_SIZE	128			// lightmap page size stored in every Q3/JA BSP
 #define DEVOGI_LM_SIZE		gi_lmSize	// page size we are baking right now (128 * scale)
@@ -538,6 +538,7 @@ static int						gi_entityGroup = 0;
 static int						gi_sunGroup = 1;
 static char						gi_lightsMap[MAX_QPATH];
 static std::vector<std::string>	gi_groupNames;
+static std::vector<float>		gi_emitScale;		// per shader: how much brighter than the sky it glows (q3map_surfacelight)
 static std::vector<std::string>	gi_emitTexture;		// per shader: the texture a big unlit surface glows with ("" = none)		// readable name per group, for the bake log
 static uint64_t					gi_lightsHash;		// changes whenever the light sources change
 
@@ -725,6 +726,49 @@ static void gi_smooth_normals( giScene &scene, const dsurface_t *in, int numSurf
 	(void)numSurfs;
 }
 
+/*
+Movers built around an "origin" (a func_train, a rotating door) are stored around
+0 0 0 in the BSP and moved to their origin by the game. q3map2 lights them where
+they stand (SetEntityOrigins), and so does the bake: per model number, the offset
+of its surfaces.
+*/
+static std::vector<gvec3> gi_model_origins( const byte *fileBase, const dheader_t *header, int numModels ) {
+	std::vector<gvec3> out( Q_max( 1, numModels ), gvec3() );
+	const lump_t &le = header->lumps[LUMP_ENTITIES];
+	if ( le.filelen <= 0 )
+		return out;
+	std::vector<char> text( (const char *)fileBase + le.fileofs, (const char *)fileBase + le.fileofs + le.filelen );
+	text.push_back( 0 );
+	const char *p = text.data();
+	while ( 1 ) {
+		const char *token = COM_ParseExt( &p, qtrue );
+		if ( !token[0] )
+			break;
+		if ( token[0] != '{' )
+			continue;
+		int model = -1;
+		float o[3] = { 0, 0, 0 };
+		bool hasOrigin = false;
+		while ( 1 ) {
+			char key[MAX_KEY];
+			token = COM_ParseExt( &p, qtrue );
+			if ( !token[0] || token[0] == '}' )
+				break;
+			Q_strncpyz( key, token, sizeof( key ) );
+			token = COM_ParseExt( &p, qtrue );
+			if ( !token[0] )
+				break;
+			if ( !Q_stricmp( key, "model" ) && token[0] == '*' )
+				model = atoi( token + 1 );
+			else if ( !Q_stricmp( key, "origin" ) )
+				hasOrigin = sscanf( token, "%f %f %f", &o[0], &o[1], &o[2] ) == 3;
+		}
+		if ( model > 0 && model < (int)out.size() && hasOrigin )
+			out[model] = gvec3( o[0], o[1], o[2] );
+	}
+	return out;
+}
+
 static void gi_build_geometry( giScene &scene, const byte *fileBase, const dheader_t *header ) {
 	const lump_t &ls = header->lumps[LUMP_SURFACES];
 	const lump_t &lv = header->lumps[LUMP_DRAWVERTS];
@@ -749,6 +793,22 @@ static void gi_build_geometry( giScene &scene, const byte *fileBase, const dhead
 			const dmodel_t *models = (const dmodel_t *)( fileBase + lm.fileofs );
 			worldFirst = LittleLong( models[0].firstSurface );
 			worldCount = LittleLong( models[0].numSurfaces );
+		}
+	}
+	// where each surface's model stands (movers with an origin, see gi_model_origins)
+	std::vector<gvec3> surfOffset( numSurfs, gvec3() );
+	{
+		const lump_t &lm = header->lumps[LUMP_MODELS];
+		const int numModels = lm.filelen / (int)sizeof( dmodel_t );
+		if ( numModels > 1 ) {
+			const dmodel_t *models = (const dmodel_t *)( fileBase + lm.fileofs );
+			const std::vector<gvec3> origins = gi_model_origins( fileBase, header, numModels );
+			for ( int m = 1; m < numModels; m++ ) {
+				const int first = LittleLong( models[m].firstSurface ), num = LittleLong( models[m].numSurfaces );
+				for ( int s = first; s < first + num; s++ )
+					if ( s >= 0 && s < numSurfs )
+						surfOffset[s] = origins[m];
+			}
 		}
 	}
 
@@ -786,6 +846,7 @@ static void gi_build_geometry( giScene &scene, const byte *fileBase, const dhead
 			for ( int v = 0; v < nv; v++ ) {
 				giVert gv;
 				gi_load_vert( gv, dv[firstVert + v] );
+				gv.xyz += surfOffset[i];
 				gv.bspVert = firstVert + v;
 				scene.verts.push_back( gv );
 			}
@@ -807,6 +868,7 @@ static void gi_build_geometry( giScene &scene, const byte *fileBase, const dhead
 			std::vector<giVert> ctrl( w * h );
 			for ( int v = 0; v < w * h; v++ ) {
 				gi_load_vert( ctrl[v], dv[firstVert + v] );
+				ctrl[v].xyz += surfOffset[i];
 				ctrl[v].bspVert = -1;
 			}
 
@@ -1466,6 +1528,7 @@ struct giBake {
 	std::vector<float>			light;		// direct + bounce light so far, per page pixel rgb
 	std::vector<float>			indirect;	// bounce light per texel: rgb + ambient occlusion
 	std::vector<float>			sunVis;		// how much of the sun each texel sees, 0..1 (for live light)
+	std::vector<float>			contact;	// live bake: each texel's contact shadow, 1 = open (gi_contact_ao)
 	std::vector<gvec3>			liveDirect;	// live bake: each texel's direct light from the lamps (no sun),
 											// baked into the live layer (see dgLiveLighting::lampsBaked)
 	int							numPages;
@@ -3495,6 +3558,73 @@ static void gi_trace_many( const giBake &bake, const dgGpuRay *rays, dgGpuHit *h
 }
 
 /*
+Contact shadows (high spec). The bounce light's own occlusion is measured on the
+coarse bounce samples and blurred over tens of units, so small corners, ledges and
+the foot of a step lose it. Here every lightmap pixel looks around itself over a
+short reach, and what is close by darkens it: the bounce light, the lamps baked into
+the live layer and the live sun (through its baked visibility). r_devoGI_ao sets
+how strongly.
+*/
+static void gi_contact_ao( giBake &bake ) {
+	const size_t n = bake.texels.size();
+	bake.contact.assign( n, 1.0f );
+	const float strength = Com_Clamp( 0.0f, 2.0f, g_set.ao ) * 0.45f;	// ao 1.6 (the default): 0.72
+	if ( !n || strength <= 0.0f )
+		return;
+	const float reach = 40.0f;		// game units
+	const int R = 24;				// rays per lightmap pixel
+	const size_t perRound = 1u << 17;
+	std::vector<dgGpuRay> rays;
+	std::vector<dgGpuHit> hits;
+	const giScene &scene = bake.scene;
+	for ( size_t first = 0; first < n; first += perRound ) {
+		const size_t count = Q_min( perRound, n - first );
+		rays.assign( count * R, dgGpuRay() );
+		hits.resize( count * R );
+		gi_parallel_for( (int)count, [&]( int k ) {
+			const giTexel &tx = bake.texels[first + k];
+			const gvec3 nrm = tx.faceNormal;
+			const gvec3 a = fabsf( nrm.x ) < 0.9f ? gvec3( 1, 0, 0 ) : gvec3( 0, 1, 0 );
+			const gvec3 t = gnorm( gcross( a, nrm ) ), b = gcross( nrm, t );
+			const gvec3 o = tx.pos + nrm * 1.0f;
+			uint32_t h = (uint32_t)( first + k ) * 2654435761u;
+			const float rot = ( h >> 8 ) * ( 1.0f / 16777216.0f );
+			for ( int r = 0; r < R; r++ ) {
+				dgGpuRay &ray = rays[(size_t)k * R + r];
+				if ( tx.buried ) {
+					ray.tmin = 0; ray.tmax = 0;		// nothing to trace: an empty ray
+					ray.dir[2] = 1;
+					continue;
+				}
+				h = h * 1664525u + 1013904223u;
+				const float u1 = ( r + ( h >> 8 ) * ( 1.0f / 16777216.0f ) ) / R;
+				const float u2 = r * 0.6180339f + rot;
+				const float rr = sqrtf( u1 ), phi = 6.2831853f * ( u2 - floorf( u2 ) );
+				const gvec3 d = gnorm( t * ( rr * cosf( phi ) ) + b * ( rr * sinf( phi ) ) + nrm * sqrtf( Q_max( 0.0f, 1.0f - u1 ) ) );
+				ray.origin[0] = o.x; ray.origin[1] = o.y; ray.origin[2] = o.z;
+				ray.tmin = DEVOGI_RAY_TMIN;
+				ray.dir[0] = d.x; ray.dir[1] = d.y; ray.dir[2] = d.z;
+				ray.tmax = reach;
+			}
+		} );
+		gi_trace_many( bake, rays.data(), hits.data(), rays.size(), false );
+		gi_parallel_for( (int)count, [&]( int k ) {
+			if ( bake.texels[first + k].buried )
+				return;
+			float occlusion = 0;
+			for ( int r = 0; r < R; r++ ) {
+				const dgGpuHit &hit = hits[(size_t)k * R + r];
+				if ( hit.tri < 0 || hit.t >= reach || scene.surfs[scene.tris[hit.tri].surf].sky )
+					continue;
+				occlusion += 1.0f - hit.t / reach;	// closer blocks more
+			}
+			bake.contact[first + k] = Q_max( 0.2f, 1.0f - strength * occlusion / R );
+		} );
+	}
+	dg_print( "DevoGI: contact shadows for %d lightmap pixels\n", (int)n );
+}
+
+/*
 ===========================================================================
 Direct light on the GPU
 
@@ -4266,6 +4396,12 @@ static void gi_build_bounce_maps( giBake &bake, dgLiveLighting &live, bool relig
 			px[1] += bake.liveDirect[i].y * exposure;
 			px[2] += bake.liveDirect[i].z * exposure;
 		}
+		// and the contact shadows of small corners and ledges (gi_contact_ao)
+		if ( i < bake.contact.size() ) {
+			px[0] *= bake.contact[i];
+			px[1] *= bake.contact[i];
+			px[2] *= bake.contact[i];
+		}
 	}
 	live.lampsBaked = relight && !bake.liveDirect.empty();
 	std::vector<char> filled;
@@ -4276,7 +4412,9 @@ static void gi_build_bounce_maps( giBake &bake, dgLiveLighting &live, bool relig
 	if ( !bake.sunVis.empty() ) {
 		for ( size_t i = 0; i < bake.texels.size(); i++ ) {
 			const giTexel &tx = bake.texels[i];
-			vis[( ( (size_t)tx.page * DEVOGI_LM_SIZE + tx.y ) * DEVOGI_LM_SIZE + tx.x ) * 3] = bake.sunVis[i];
+			// the live sun takes half of the contact shadow too
+			const float c = i < bake.contact.size() ? 0.5f + 0.5f * bake.contact[i] : 1.0f;
+			vis[( ( (size_t)tx.page * DEVOGI_LM_SIZE + tx.y ) * DEVOGI_LM_SIZE + tx.x ) * 3] = bake.sunVis[i] * c;
 		}
 		gi_dilate( bake, vis );
 	}
@@ -4970,7 +5108,8 @@ bool DG_Bake( const char *mapName, const byte *fileBase, const dgSettings &setti
 							const byte *px = &pic[( (size_t)yy * w + xx ) * 4];
 							r += px[0]; g += px[1]; b += px[2];
 						}
-					sh.emit[(size_t)y * sh.emitW + x] = gvec3( (float)( r / n ), (float)( g / n ), (float)( b / n ) ) * ( gi_sky.scale / 255.0f );
+					sh.emit[(size_t)y * sh.emitW + x] = gvec3( (float)( r / n ), (float)( g / n ), (float)( b / n ) )
+						* ( gi_sky.scale / 255.0f * ( i < (int)gi_emitScale.size() ? gi_emitScale[i] : 1.0f ) );
 				}
 			}
 			dg_free_image( pic );
@@ -5421,6 +5560,10 @@ bool DG_Bake( const char *mapName, const byte *fileBase, const dgSettings &setti
 			bake.liveDirect[i] = gvec3( Q_max( 0.0f, px[0] - sunDirect[i].x - c.x ), Q_max( 0.0f, px[1] - sunDirect[i].y - c.y ),
 				Q_max( 0.0f, px[2] - sunDirect[i].z - c.z ) );
 		}
+
+		// small corners and ledges: contact shadows on all of it
+		gi_progress_stage( "Contact shadows", 0.915f, 0.005f );
+		gi_contact_ao( bake );
 	}
 	sunDirect.clear();
 	sunDirect.shrink_to_fit();
@@ -6171,6 +6314,7 @@ void DG_ExtractLights( const char *mapName, const byte *fileBase, const dgSettin
 
 	// surface lights: cut every emitting surface into patches of the shader's subdivide size
 	gi_emitTexture.assign( Q_max( 1, numShaders ), std::string() );
+	gi_emitScale.assign( Q_max( 1, numShaders ), 1.0f );
 	if ( numEmitting ) {
 		gi_build_geometry( scene, fileBase, header );
 
@@ -6187,6 +6331,9 @@ void DG_ExtractLights( const char *mapName, const byte *fileBase, const dgSettin
 					continue;
 				if ( surfArea[si] > 256.0f * 256.0f ) {
 					gi_emitTexture[sh] = lightShaders[sh].texture;
+					// as bright as its q3map_surfacelight says: lava (1200) glows four
+					// times as much as the sky would
+					gi_emitScale[sh] = Com_Clamp( 1.0f, 8.0f, lightShaders[sh].value / 300.0f );
 					emits[sh] = 0;
 					numEmitting--;
 				}

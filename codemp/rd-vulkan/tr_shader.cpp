@@ -4356,9 +4356,18 @@ shader_t *FinishShader( void )
 			break;
 	}
 
+	/*
+	DevoJK: a lightmap stage on something without a lightmap. Texture packs (.mtr
+	materials made for rend2) add "map $lightmap" to model shaders and to map surfaces
+	that are lit per vertex: drawn as it is, the stage is plain white - fullbright.
+	A map surface lit per vertex takes its vertex light instead (as before), a model
+	(no lightmap at all) the light around it, like the original shaders did.
+	*/
+	const bool noLightmap = shader.lightmapIndex[0] == LIGHTMAP_BY_VERTEX || shader.lightmapIndex[0] == LIGHTMAP_NONE;
+	const colorGen_t ownLight = shader.lightmapIndex[0] == LIGHTMAP_NONE ? CGEN_LIGHTING_DIFFUSE : CGEN_EXACT_VERTEX;
 	if ( lmStage < MAX_SHADER_STAGES )
 	{
-		if ( shader.lightmapIndex[0] == LIGHTMAP_BY_VERTEX )
+		if ( noLightmap )
 		{
 			if ( lmStage == 0 )	//< MAX_SHADER_STAGES-1)
 			{//copy the rest down over the lightmap slot
@@ -4368,7 +4377,7 @@ shader_t *FinishShader( void )
 				stages[lmStage].stateBits = GLS_DEFAULT;
 			}
 			//change anything that was moved down (or the *white if LM is first) to use vertex color
-			stages[lmStage].bundle[0].rgbGen = CGEN_EXACT_VERTEX;
+			stages[lmStage].bundle[0].rgbGen = ownLight;
 			stages[lmStage].bundle[0].alphaGen = AGEN_SKIP;
 			lmStage = MAX_SHADER_STAGES;	//skip the style checking below
 		}
@@ -4417,6 +4426,17 @@ shader_t *FinishShader( void )
 
 		for( i = 0; i <= numStyles; i++ )
 			stages[lmStage+i].lightmapStyle[0] = shader.styles[i];
+	}
+
+	// DevoJK: a map surface lit per vertex has its light in its vertices. A stage that
+	// asks for "the light around a model" (rgbGen lightingDiffuse, as rend2 materials
+	// do) would get one flat colour for the whole map there: it takes the vertex light.
+	if ( shader.lightmapIndex[0] == LIGHTMAP_BY_VERTEX ) {
+		for ( i = 0; i < MAX_SHADER_STAGES; i++ ) {
+			if ( stages[i].active && ( stages[i].bundle[0].rgbGen == CGEN_LIGHTING_DIFFUSE
+				|| stages[i].bundle[0].rgbGen == CGEN_LIGHTING_DIFFUSE_ENTITY ) )
+				stages[i].bundle[0].rgbGen = CGEN_EXACT_VERTEX;
+		}
 	}
 
 	//
