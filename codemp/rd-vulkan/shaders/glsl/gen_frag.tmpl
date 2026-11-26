@@ -539,6 +539,7 @@ void main() {
 		out_color.rgb += ambientColor * diffuse.rgb;
 
 			
+		float devoContact = 1.0;	// DevoGI high spec: contact shadow of small corners and ledges (1 = open)
 		#ifdef VK_DLIGHT_GPU
 			// lamp tiers: on lightmapped surfaces the lamps' light is baked; live lamps add
 			// their highlights inside the baked lamp shadow masks (their own descriptor set).
@@ -553,10 +554,15 @@ void main() {
 					devoMask = texture( devo_mask_texture, vec2( frag_tex_coord1.x, v ) );
 					devoMask2 = texture( devo_mask_texture, vec2( frag_tex_coord1.x, v + 0.5 ) );
 					devoMaskMode = true;
+					// the masks' last channel holds the contact shadows (not a lamp's)
+					if ( devoLive )
+						devoContact = devoMask2.a;
 				}
 			#endif
+			// high spec: the live lamps and the sun keep out of small corners and ledges
+			// as the baked light does (devoContact)
 			out_color.rgb += CalcDynamicLightContribution(roughness, N, E, u_camera.viewOrigin.xyz, viewDir, NE, diffuse.rgb, specular.rgb, var_Normal.xyz,
-				devoSunVis, devoLive && devoAllowed, devoMask, devoMask2, devoMaskMode, devoLowSurface);
+				devoSunVis, devoLive && devoAllowed, devoMask, devoMask2, devoMaskMode, devoLowSurface) * devoContact;
 			// a mover's shadow subtracts baked lamp light, so stop at black
 			out_color.rgb = max( out_color.rgb, vec3( 0.0 ) );
 		#endif
@@ -581,8 +587,19 @@ void main() {
 				out_color.rgb *= ( white + ( 1.0 - white ) * ( 1.0 - exp( -( screen - white ) / ( 1.0 - white ) ) ) ) / screen;
 		}
 
-		if ( env_texture_set > -1 )
-			out_color.rgb += CalcIBLContribution( roughness, N, E, NE, specular.rgb * AO );
+		if ( env_texture_set > -1 ) {
+			vec3 ibl = CalcIBLContribution( roughness, N, E, NE, specular.rgb * AO );
+			// DevoGI high spec: a reflection is only as bright as the light that gets here.
+			// Taken as it is, the cubemap lay like a thin glossy film over everything, in
+			// the shade, in corners and in the characters' shadows too.
+			if ( devoLive && devoAllowed && u_lights.devo_sun_color.w > 0.0 ) {
+				vec3 surf = max( diffuse.rgb, vec3( 0.04 ) );
+				float incident = max( out_color.r / surf.r, max( out_color.g / surf.g, out_color.b / surf.b ) ) / u_lights.devo_sun_color.w;
+				float reach = clamp( incident / 170.0, 0.0, 1.0 );
+				ibl *= reach * reach * devoContact * 0.6;
+			}
+			out_color.rgb += ibl;
+		}
 
 		out_color.a = diffuse.a;
 	#else

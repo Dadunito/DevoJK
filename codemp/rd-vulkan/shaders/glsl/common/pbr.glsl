@@ -214,7 +214,13 @@
 			// little off the surface and can let a strip of sun in at a wall's foot. So the
 			// level keeps its baked shadow and the maps only add what moves. (Models get their
 			// baked value from the coarse probes, so they use the maps as they are.)
-			return bakedExact ? min( vis, bakedVis ) : vis;
+			if ( !bakedExact )
+				return vis;
+			// Where the bake has a shadow or its soft edge, it is the shadow: the maps hold
+			// the level's walls as well and would cut a hard line through the soft edge.
+			// Where the bake has full sun, the maps add what moves (players, doors).
+			float trustBake = clamp( ( 0.98 - bakedVis ) / 0.38, 0.0, 1.0 );
+			return mix( min( vis, bakedVis ), bakedVis, trustBake );
 		}
 
 		/*

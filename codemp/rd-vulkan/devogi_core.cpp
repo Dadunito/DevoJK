@@ -330,7 +330,7 @@ static_assert( sizeof( dsurface_t ) == 148, "dsurface_t must match the BSP file"
 #include <vector>
 
 // Bump this whenever the bake changes in a way that should invalidate old bake files.
-#define DEVOGI_VERSION		26
+#define DEVOGI_VERSION		27
 
 #define DEVOGI_BSP_LM_SIZE	128			// lightmap page size stored in every Q3/JA BSP
 #define DEVOGI_LM_SIZE		gi_lmSize	// page size we are baking right now (128 * scale)
@@ -3621,7 +3621,16 @@ static void gi_contact_ao( giBake &bake ) {
 			bake.contact[first + k] = Q_max( 0.2f, 1.0f - strength * occlusion / R );
 		} );
 	}
-	dg_print( "DevoGI: contact shadows for %d lightmap pixels\n", (int)n );
+	// how much they darken, for the log
+	int below[4] = {};
+	double sum = 0;
+	for ( size_t i = 0; i < n; i++ ) {
+		const float c = bake.contact[i];
+		sum += c;
+		below[0] += c < 0.9f; below[1] += c < 0.75f; below[2] += c < 0.6f; below[3] += c < 0.45f;
+	}
+	dg_print( "DevoGI: contact shadows for %d lightmap pixels: average %.2f, below 0.9: %.1f%%, 0.75: %.1f%%, 0.6: %.1f%%, 0.45: %.1f%%\n",
+		(int)n, sum / n, 100.0 * below[0] / n, 100.0 * below[1] / n, 100.0 * below[2] / n, 100.0 * below[3] / n );
 }
 
 /*
@@ -4378,6 +4387,9 @@ the full lightmaps - bounce light is soft, so that loses nothing visible.
 The alpha channel holds how much of the sun each spot sees (0..255): until the
 renderer has its own sun shadows, that baked mask is the sun's shadow.
 */
+// the contact shadows at the bounce maps' size (gi_build_bounce_maps), for the masks
+static std::vector<uint8_t> gi_contactBounce;
+
 static void gi_build_bounce_maps( giBake &bake, dgLiveLighting &live, bool relight, float exposure, float intensity ) {
 	std::vector<float> img( bake.owner.size() * 3, 0.0f );
 	for ( size_t i = 0; i < bake.texels.size(); i++ ) {
@@ -4412,11 +4424,21 @@ static void gi_build_bounce_maps( giBake &bake, dgLiveLighting &live, bool relig
 	if ( !bake.sunVis.empty() ) {
 		for ( size_t i = 0; i < bake.texels.size(); i++ ) {
 			const giTexel &tx = bake.texels[i];
-			// the live sun takes half of the contact shadow too
-			const float c = i < bake.contact.size() ? 0.5f + 0.5f * bake.contact[i] : 1.0f;
-			vis[( ( (size_t)tx.page * DEVOGI_LM_SIZE + tx.y ) * DEVOGI_LM_SIZE + tx.x ) * 3] = bake.sunVis[i] * c;
+			vis[( ( (size_t)tx.page * DEVOGI_LM_SIZE + tx.y ) * DEVOGI_LM_SIZE + tx.x ) * 3] = bake.sunVis[i];
 		}
 		gi_dilate( bake, vis );
+	}
+
+	// the contact shadows (gi_contact_ao), grown into empty pixels the same way: they go
+	// into the lamp masks' last channel, so the shader puts them on the live light too
+	std::vector<float> cont;
+	if ( !bake.contact.empty() ) {
+		cont.assign( bake.owner.size() * 3, 1.0f );
+		for ( size_t i = 0; i < bake.texels.size() && i < bake.contact.size(); i++ ) {
+			const giTexel &tx = bake.texels[i];
+			cont[( ( (size_t)tx.page * DEVOGI_LM_SIZE + tx.y ) * DEVOGI_LM_SIZE + tx.x ) * 3] = bake.contact[i];
+		}
+		gi_dilate( bake, cont );
 	}
 
 	// average each 2x2 block, counting only pixels that hold light (empty space would
@@ -4425,10 +4447,13 @@ static void gi_build_bounce_maps( giBake &bake, dgLiveLighting &live, bool relig
 	const int bs = DEVOGI_LM_SIZE / f;
 	live.bouncePageSize = bs;
 	live.bounce.assign( (size_t)bake.numPages * bs * bs * 4, 0 );
+	gi_contactBounce.clear();
+	if ( !cont.empty() )
+		gi_contactBounce.assign( (size_t)bake.numPages * bs * bs, 255 );
 	for ( int p = 0; p < bake.numPages; p++ ) {
 		for ( int y = 0; y < bs; y++ ) {
 			for ( int x = 0; x < bs; x++ ) {
-				float sum[4] = { 0, 0, 0, 0 };
+				float sum[4] = { 0, 0, 0, 0 }, contactSum = 0;
 				int n = 0;
 				for ( int dy = 0; dy < f; dy++ ) {
 					for ( int dx = 0; dx < f; dx++ ) {
@@ -4437,6 +4462,8 @@ static void gi_build_bounce_maps( giBake &bake, dgLiveLighting &live, bool relig
 							continue;
 						sum[0] += img[q * 3]; sum[1] += img[q * 3 + 1]; sum[2] += img[q * 3 + 2];
 						sum[3] += vis[q * 3];
+						if ( !cont.empty() )
+							contactSum += cont[q * 3];
 						n++;
 					}
 				}
@@ -4448,6 +4475,8 @@ static void gi_build_bounce_maps( giBake &bake, dgLiveLighting &live, bool relig
 				for ( int k = 0; k < 3; k++ )
 					o[k] = (uint8_t)Com_Clampi( 0, 255, (int)( c[k] + 0.5f ) );
 				o[3] = (uint8_t)Com_Clampi( 0, 255, (int)( sum[3] / n * 255.0f + 0.5f ) );
+				if ( !gi_contactBounce.empty() )
+					gi_contactBounce[( (size_t)p * bs + y ) * bs + x] = (uint8_t)Com_Clampi( 0, 255, (int)( contactSum / n * 255.0f + 0.5f ) );
 			}
 		}
 	}
@@ -4847,7 +4876,8 @@ static void gi_build_lamp_masks( const giBake &bake, dgLiveLighting &live ) {
 				shares[(size_t)t[b] * nf + t[a]] = 1;
 			}
 	}
-	const int channels = dgLiveLighting::maskLayers * 4;
+	// (the last channel is not a lamp's: it holds the contact shadows, see gi_build_live)
+	const int channels = dgLiveLighting::maskLayers * 4 - 1;
 	for ( int i = 0; i < nf; i++ )
 		live.fixtures[i].maskChannel = -1;
 	std::vector<char> done( nf, 0 );
@@ -4985,7 +5015,19 @@ static void gi_build_live( giBake &bake, dgLiveLighting &live, const giLightGrid
 	if ( relight ) {
 		gi_build_fixtures( live, exposure, groupScale );
 		gi_build_lamp_masks( bake, live );
+		// the masks' last channel: the contact shadows (1 = open) - the shader puts them
+		// on the light it draws live (lamps, the sun, reflections)
+		const size_t npix = live.bounce.size() / 4;
+		if ( !gi_contactBounce.empty() && live.lampMask.empty() )
+			live.lampMask.assign( npix * 4 * dgLiveLighting::maskLayers, 0 );
+		if ( live.lampMask.size() == npix * 4 * dgLiveLighting::maskLayers ) {
+			const size_t layer = (size_t)( dgLiveLighting::maskLayers - 1 ) * npix;
+			for ( size_t p = 0; p < npix; p++ )
+				live.lampMask[( layer + p ) * 4 + 3] = p < gi_contactBounce.size() ? gi_contactBounce[p] : 255;
+		}
 	}
+	gi_contactBounce.clear();
+	gi_contactBounce.shrink_to_fit();
 	gi_build_probes( bake, live, intensity, rays, relight ? lightGrid : NULL, groupScale, exposure );
 }
 
