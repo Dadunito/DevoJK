@@ -330,7 +330,7 @@ static_assert( sizeof( dsurface_t ) == 148, "dsurface_t must match the BSP file"
 #include <vector>
 
 // Bump this whenever the bake changes in a way that should invalidate old bake files.
-#define DEVOGI_VERSION		30
+#define DEVOGI_VERSION		31
 
 #define DEVOGI_BSP_LM_SIZE	128			// lightmap page size stored in every Q3/JA BSP
 #define DEVOGI_LM_SIZE		gi_lmSize	// page size we are baking right now (128 * scale)
@@ -3410,7 +3410,9 @@ static void gi_gather_shade( const giBake &bake, const giGatherJob &job, const d
 		const gvec3 d( rays[r].dir[0], rays[r].dir[1], rays[r].dir[2] );
 		const bool sky = scene.surfs[ht.surf].sky;
 		if ( !sky && hit.t < aoDist )
-			occlusion += 1.0f - hit.t / aoDist;	// near geometry blocks more
+			// near geometry blocks more, far geometry (the other side of a street, a
+			// building's far wall) hardly at all: squared, so big open spaces stay open
+			{ const float f = 1.0f - hit.t / aoDist; occlusion += f * f; }
 		if ( !sky && gdot( ht.n, d ) > 0 )
 			continue;	// hit the back of something: no light comes from there
 		sum += gi_hit_radiance( bake, hit, job.styleValue, d );
@@ -3571,7 +3573,7 @@ how strongly.
 static void gi_contact_ao( giBake &bake ) {
 	const size_t n = bake.texels.size();
 	bake.contact.assign( n, 1.0f );
-	const float strength = Com_Clamp( 0.0f, 2.0f, g_set.ao ) * 0.5f;	// ao 1.6 (the default): 0.8
+	const float strength = Com_Clamp( 0.0f, 2.0f, g_set.ao ) * 0.65f;	// ao 1.6 (the default): 1.04
 	if ( !n || strength <= 0.0f )
 		return;
 	const float reach = 56.0f;		// game units
@@ -3619,12 +3621,14 @@ static void gi_contact_ao( giBake &bake ) {
 				const dgGpuHit &hit = hits[(size_t)k * R + r];
 				if ( hit.tri < 0 || hit.t >= reach || scene.surfs[scene.tris[hit.tri].surf].sky )
 					continue;
-				occlusion += 1.0f - hit.t / reach;	// closer blocks more
+				// what is right there blocks a lot, what is further away much less (squared):
+				// dark right in the corner, fading quickly - not a dim haze over a whole wall
+				{ const float f = 1.0f - hit.t / reach; occlusion += f * f; }
 			}
-			// indoors (no sun reaches the spot) corners darken up to 1.8 times as much: there
+			// indoors (no sun reaches the spot) corners darken up to 1.6 times as much: there
 			// the light comes from all around and the corners are where it can't get to
 			const float sun = first + k < bake.sunVis.size() ? Com_Clamp( 0.0f, 1.0f, bake.sunVis[first + k] ) : 1.0f;
-			const float s = strength * ( 1.0f + 0.8f * ( 1.0f - sun ) );
+			const float s = strength * ( 1.0f + 0.6f * ( 1.0f - sun ) );
 			bake.contact[first + k] = Q_max( 0.12f, 1.0f - s * occlusion / R );
 		} );
 	}
@@ -4203,7 +4207,9 @@ bounce light. (It used to be ao squared, which left floors next to walls far too
 dark - they are almost always near something.)
 */
 static inline float gi_ao_factor( float ao ) {
-	const float strength = Com_Clamp( 0.0f, 2.0f, g_set.ao ) * 0.5f;	// ao 1.6 (the default) = 80%
+	// ao 1.6 (the default) = 48%: the coarse, wide occlusion only shapes big spaces a
+	// little - the close-up darkening of corners comes from the contact shadows
+	const float strength = Com_Clamp( 0.0f, 2.0f, g_set.ao ) * 0.3f;
 	return Q_max( 0.0f, 1.0f - strength * ( 1.0f - Com_Clamp( 0.0f, 1.0f, ao ) ) );
 }
 
