@@ -4331,6 +4331,38 @@ shader_t *FinishShader( void )
 	hasLightmapStage = qfalse;
 	fogCollapse = qtrue;
 
+	/*
+	DevoJK: a stage that by its own settings never draws a pixel - a fixed alpha
+	(alphaGen const) that always fails its own alpha test (alphaFunc) - is left out.
+	Texture packs use one to write nothing at all (rend2 glass: alpha 0 with GE128);
+	merged with the stage after it, its alpha test rejected the real glass too and
+	the glass vanished.
+	*/
+	for ( int s = 0; s < MAX_SHADER_STAGES; ) {
+		shaderStage_t *st = &stages[s];
+		if ( !st->active )
+			break;
+		bool never = false;
+		if ( st->bundle[0].alphaGen == AGEN_CONST ) {
+			const int a = st->bundle[0].constantColor[3];
+			const uint32_t test = st->stateBits & GLS_ATEST_BITS;
+			never = ( test == GLS_ATEST_GT_0 && a <= 0 )
+				|| ( test == GLS_ATEST_GE_80 && a < 128 )
+				|| ( test == GLS_ATEST_GE_C0 && a < 192 )
+				|| ( test == GLS_ATEST_LT_80 && a >= 128 );
+		}
+		// (a shader made only of such a stage keeps it: it stays exactly as it was)
+		int active = 0;
+		for ( int k = 0; k < MAX_SHADER_STAGES && stages[k].active; k++ )
+			active++;
+		if ( !never || active <= 1 ) {
+			s++;
+			continue;
+		}
+		memmove( &stages[s], &stages[s + 1], sizeof( shaderStage_t ) * ( MAX_SHADER_STAGES - s - 1 ) );
+		memset( &stages[MAX_SHADER_STAGES - 1], 0, sizeof( shaderStage_t ) );
+	}
+
 	//
 	// set sky stuff appropriate
 	//
