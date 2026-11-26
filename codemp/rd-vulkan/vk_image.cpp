@@ -1742,7 +1742,14 @@ qboolean vk_create_normal_texture( shaderStage_t *stage, const char *name, imgFl
 	stage->vk_pbr_flags |= PBR_HAS_NORMALMAP;
 
 	VectorSet4( stage->normalScale, r_baseNormalX->value, r_baseNormalY->value, 1.0f, r_baseParallax->value );
-	
+
+	// DevoJK: parallax only for a real height map (normalHeightMap, or an _nh texture).
+	// A plain normal map's alpha is often something else (gloss, a mask, leftovers):
+	// taken as height, it dragged every texture of the material around - smeared,
+	// see-through looking surfaces with broken normals and stray highlights
+	if ( stage->normalMapType != PHYS_NORMALHEIGHT )
+		stage->normalScale[3] = 0.0f;
+
 	return qtrue;
 }
 
