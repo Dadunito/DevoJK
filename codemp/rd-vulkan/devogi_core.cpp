@@ -330,7 +330,7 @@ static_assert( sizeof( dsurface_t ) == 148, "dsurface_t must match the BSP file"
 #include <vector>
 
 // Bump this whenever the bake changes in a way that should invalidate old bake files.
-#define DEVOGI_VERSION		27
+#define DEVOGI_VERSION		28
 
 #define DEVOGI_BSP_LM_SIZE	128			// lightmap page size stored in every Q3/JA BSP
 #define DEVOGI_LM_SIZE		gi_lmSize	// page size we are baking right now (128 * scale)
@@ -4876,8 +4876,8 @@ static void gi_build_lamp_masks( const giBake &bake, dgLiveLighting &live ) {
 				shares[(size_t)t[b] * nf + t[a]] = 1;
 			}
 	}
-	// (the last channel is not a lamp's: it holds the contact shadows, see gi_build_live)
-	const int channels = dgLiveLighting::maskLayers * 4 - 1;
+	// (channel 3 - the first layer's alpha - is not a lamp's: it holds the contact shadows, see gi_build_live)
+	const int channels = dgLiveLighting::maskLayers * 4;
 	for ( int i = 0; i < nf; i++ )
 		live.fixtures[i].maskChannel = -1;
 	std::vector<char> done( nf, 0 );
@@ -4920,6 +4920,8 @@ static void gi_build_lamp_masks( const giBake &bake, dgLiveLighting &live ) {
 			if ( shares[(size_t)pick * nf + j] && live.fixtures[j].maskChannel >= 0 )
 				used[live.fixtures[j].maskChannel] = true;
 		for ( int c = 0; c < channels; c++ ) {
+			if ( c == 3 )
+				continue;	// the contact shadows
 			if ( !used[c] ) {
 				live.fixtures[pick].maskChannel = c;
 				withChannel++;
@@ -5015,15 +5017,14 @@ static void gi_build_live( giBake &bake, dgLiveLighting &live, const giLightGrid
 	if ( relight ) {
 		gi_build_fixtures( live, exposure, groupScale );
 		gi_build_lamp_masks( bake, live );
-		// the masks' last channel: the contact shadows (1 = open) - the shader puts them
-		// on the light it draws live (lamps, the sun, reflections)
+		// the masks' channel 3 (the first layer's alpha): the contact shadows (1 = open) -
+		// the shader puts them on the light it draws live (lamps, the sun, reflections)
 		const size_t npix = live.bounce.size() / 4;
 		if ( !gi_contactBounce.empty() && live.lampMask.empty() )
 			live.lampMask.assign( npix * 4 * dgLiveLighting::maskLayers, 0 );
 		if ( live.lampMask.size() == npix * 4 * dgLiveLighting::maskLayers ) {
-			const size_t layer = (size_t)( dgLiveLighting::maskLayers - 1 ) * npix;
 			for ( size_t p = 0; p < npix; p++ )
-				live.lampMask[( layer + p ) * 4 + 3] = p < gi_contactBounce.size() ? gi_contactBounce[p] : 255;
+				live.lampMask[p * 4 + 3] = p < gi_contactBounce.size() ? gi_contactBounce[p] : 255;
 		}
 	}
 	gi_contactBounce.clear();
