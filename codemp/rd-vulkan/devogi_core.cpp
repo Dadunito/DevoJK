@@ -330,7 +330,7 @@ static_assert( sizeof( dsurface_t ) == 148, "dsurface_t must match the BSP file"
 #include <vector>
 
 // Bump this whenever the bake changes in a way that should invalidate old bake files.
-#define DEVOGI_VERSION		31
+#define DEVOGI_VERSION		32
 
 #define DEVOGI_BSP_LM_SIZE	128			// lightmap page size stored in every Q3/JA BSP
 #define DEVOGI_LM_SIZE		gi_lmSize	// page size we are baking right now (128 * scale)
@@ -4894,8 +4894,8 @@ static void gi_build_lamp_masks( const giBake &bake, dgLiveLighting &live ) {
 	for ( int i = 0; i < nf; i++ )
 		live.fixtures[i].maskChannel = -1;
 	std::vector<char> done( nf, 0 );
-	// coloured lamps choose first: high spec draws them live in full, and their mask is
-	// what keeps them from shining through walls
+	// coloured lamps choose first: their highlights and the shadows of what moves are the
+	// most visible live light, and their mask keeps that light from shining through walls
 	std::vector<char> colored( nf, 0 );
 	for ( int i = 0; i < nf; i++ )
 		colored[i] = DG_FixtureColored( live.fixtures[i] ) ? 1 : 0;
@@ -5597,17 +5597,17 @@ bool DG_Bake( const char *mapName, const byte *fileBase, const dgSettings &setti
 		bake.indirect.swap( liveLayer );	// the live layer is what gi_build_bounce_maps stores
 
 		// the lamps' direct light (all direct light but the sun's) goes into the live layer
-		// too: lamps far away are drawn from it, with their soft baked shadows. Coloured
-		// lamps stay out: high spec draws them live in full (their bounce light stays baked)
+		// too, the coloured lamps' included: every lamp is drawn from it, with its soft
+		// baked shadows, so no lamp's light pops in when it joins the live list. Live, the
+		// lamps add their highlights and the shadows of what moves
 		bake.liveDirect.assign( bake.texels.size(), gvec3() );
 		for ( size_t i = 0; i < bake.texels.size() && i < sunDirect.size(); i++ ) {
 			const giTexel &tx = bake.texels[i];
 			if ( tx.styleValue != 0 )
 				continue;
 			const float *px = &fullDirect[( ( (size_t)tx.page * DEVOGI_LM_SIZE + tx.y ) * DEVOGI_LM_SIZE + tx.x ) * 3];
-			const gvec3 c = i < coloredDirect.size() ? coloredDirect[i] : gvec3();
-			bake.liveDirect[i] = gvec3( Q_max( 0.0f, px[0] - sunDirect[i].x - c.x ), Q_max( 0.0f, px[1] - sunDirect[i].y - c.y ),
-				Q_max( 0.0f, px[2] - sunDirect[i].z - c.z ) );
+			bake.liveDirect[i] = gvec3( Q_max( 0.0f, px[0] - sunDirect[i].x ), Q_max( 0.0f, px[1] - sunDirect[i].y ),
+				Q_max( 0.0f, px[2] - sunDirect[i].z ) );
 		}
 
 		// small corners and ledges: contact shadows on all of it

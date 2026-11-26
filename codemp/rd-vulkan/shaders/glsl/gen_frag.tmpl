@@ -589,37 +589,8 @@ void main() {
 				out_color.rgb *= ( white + ( 1.0 - white ) * ( 1.0 - exp( -( screen - white ) / ( 1.0 - white ) ) ) ) / screen;
 		}
 
-		if ( env_texture_set > -1 ) {
-			vec3 ibl = CalcIBLContribution( roughness, N, E, NE, specular.rgb * AO );
-			// DevoGI high spec: the cubemap is a picture of the room, as bright as the room
-			// was where it was taken. Added as it is, it lay over everything like a glossy
-			// film that ignores how much light this spot gets (a character in a dim corner
-			// shone like in full light). So it is scaled by the light here compared with
-			// the cubemap's own average: in a spot as bright as the room it stays, in a
-			// dimmer spot it fades the same way. It also keeps out of small corners
-			// (devoContact) and out of the shadows of what moves.
-			if ( devoLive && devoAllowed ) {
-				const vec3 lumaW = vec3( 0.2126, 0.7152, 0.0722 );
-				// the light reaching this spot: the baked bounce light and what is drawn live
-				// (the live part divided by the surface colour, to get the light itself)
-				float here = dot( lumaW, ambientColor ) + dot( lumaW, devoDyn ) / max( dot( lumaW, diffuse.rgb ), 0.04 );
-				// the room's brightness in the cubemap: its smallest, all-averaged image
-				vec3 Nc = vec3( N.x, -N.y, N.z );
-				float room = dot( lumaW, textureLod( env_texture, Nc, 7.0 ).rgb );
-				// (a surface of about half grey, times the overbright scale, turns the light
-				// 'here' into the screen colours the cubemap holds)
-				float scaled = 0.5 * here * max( u_lights.devo_shadow_offset.z, 1.0 );
-				float occ = devoContact * 0.75 * clamp( scaled / max( room, 0.01 ), 0.0, 1.0 );
-				#ifdef VK_DLIGHT_GPU
-					if ( u_lights.devo_sun_dir.w > 0.5 && u_lights.devo_sun_dir.w < 1.5 && devoSunVis > 0.02 ) {
-						float sv = CalcDevoSunShadow( u_camera.viewOrigin.xyz - viewDir, var_Normal.xyz, u_lights.devo_sun_dir.xyz, devoSunVis, devoMaskMode );
-						occ *= mix( 0.35, 1.0, clamp( sv / devoSunVis, 0.0, 1.0 ) );
-					}
-				#endif
-				ibl *= occ;
-			}
-			out_color.rgb += ibl;
-		}
+		if ( env_texture_set > -1 )
+			out_color.rgb += CalcIBLContribution( roughness, N, E, NE, specular.rgb * AO );
 
 		out_color.a = diffuse.a;
 	#else
