@@ -330,7 +330,7 @@ static_assert( sizeof( dsurface_t ) == 148, "dsurface_t must match the BSP file"
 #include <vector>
 
 // Bump this whenever the bake changes in a way that should invalidate old bake files.
-#define DEVOGI_VERSION		29
+#define DEVOGI_VERSION		30
 
 #define DEVOGI_BSP_LM_SIZE	128			// lightmap page size stored in every Q3/JA BSP
 #define DEVOGI_LM_SIZE		gi_lmSize	// page size we are baking right now (128 * scale)
@@ -5555,19 +5555,12 @@ bool DG_Bake( const char *mapName, const byte *fileBase, const dgSettings &setti
 			gi_wide_soften( bake, texelPos, sunBounce, Com_Clamp( 16.0f, 512.0f, g_set.sunBounceBlur ), stride * 4 );
 		}
 
-		// 1. sky and lamps, without the sun - and without the coloured lamps, which high
-		// spec draws entirely live (none of their light, not even its bounce, is baked)
+		// 1. sky and lamps, without the sun. The coloured lamps are in it too: high spec
+		// draws their direct light live, but their light bounces like any other - a red
+		// lamp under a ledge lights the walls it sees, and through them and the ceiling
+		// the floor below gets its red glow
 		bake.direct = fullDirect;
 		addSun( -1.0f, false );
-		for ( size_t i = 0; i < bake.texels.size() && i < coloredDirect.size(); i++ ) {
-			const giTexel &tx = bake.texels[i];
-			if ( tx.styleValue != 0 )
-				continue;
-			float *px = &bake.direct[( ( (size_t)tx.page * DEVOGI_LM_SIZE + tx.y ) * DEVOGI_LM_SIZE + tx.x ) * 3];
-			px[0] = Q_max( 0.0f, px[0] - coloredDirect[i].x );
-			px[1] = Q_max( 0.0f, px[1] - coloredDirect[i].y );
-			px[2] = Q_max( 0.0f, px[2] - coloredDirect[i].z );
-		}
 		gi_sky.scale = fullSkyScale * Q_max( 0.0f, g_set.liveSky );
 		runChain( "Live bounce light", liveBounces, done, total );
 		gi_sky.scale = fullSkyScale;
