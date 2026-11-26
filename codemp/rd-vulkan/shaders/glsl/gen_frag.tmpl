@@ -464,6 +464,8 @@ void main() {
 		lightColor *= M_PI;
 
 		vec4 specular = vec4( 1.0 );
+		// the surface colour before a metal gives it up (see the ambient light below)
+		vec3 bakedAlbedo = diffuse.rgb;
 		float roughness = 0.99;
 		float AO = 1.0;
 
@@ -495,7 +497,12 @@ void main() {
 		float NL = clamp( dot( N, L ), 0.0, 1.0 );
 		float LH = clamp( dot( L, H ), 0.0, 1.0 );
 
-		vec3  Fd = CalcDiffuse( diffuse.rgb, NE, NL, LH, roughness );
+		// (the baked light's directional part, low spec: full colour on metals too, as below)
+		#if defined(USE_LIGHTMAP) || defined(USE_LIGHT_VERTEX)
+			vec3  Fd = CalcDiffuse( bakedAlbedo, NE, NL, LH, roughness );
+		#else
+			vec3  Fd = CalcDiffuse( diffuse.rgb, NE, NL, LH, roughness );
+		#endif
 		vec3  Fs = vec3( 0.0 );
 
 		#if defined(USE_LIGHT_VECTOR)
@@ -536,7 +543,17 @@ void main() {
 		vec3 reflectance = Fd + Fs;
 
 		out_color.rgb  = lightColor * reflectance * ( attenuation * NL );
-		out_color.rgb += ambientColor * diffuse.rgb;
+		// DevoJK: the light baked into a map surface (lightmap or vertex colour) is light
+		// arriving from all around. A metal (a PBR material's roughness/metal map) has no
+		// diffuse colour - it reflects that light instead, as its own colour. Multiplied by
+		// the metal's near-black diffuse colour the baked light was lost: metal floors went
+		// dark, and only the lamps' highlights, cut off by their hard masks, were left. So
+		// the baked light lights a map surface with its full colour, metal or not.
+		#if defined(USE_LIGHTMAP) || defined(USE_LIGHT_VERTEX)
+			out_color.rgb += ambientColor * bakedAlbedo;
+		#else
+			out_color.rgb += ambientColor * diffuse.rgb;
+		#endif
 
 			
 		float devoContact = 1.0;	// DevoGI high spec: contact shadow of small corners and ledges (1 = open)
