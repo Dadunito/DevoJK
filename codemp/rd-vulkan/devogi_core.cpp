@@ -330,7 +330,7 @@ static_assert( sizeof( dsurface_t ) == 148, "dsurface_t must match the BSP file"
 #include <vector>
 
 // Bump this whenever the bake changes in a way that should invalidate old bake files.
-#define DEVOGI_VERSION		32
+#define DEVOGI_VERSION		33
 
 #define DEVOGI_BSP_LM_SIZE	128			// lightmap page size stored in every Q3/JA BSP
 #define DEVOGI_LM_SIZE		gi_lmSize	// page size we are baking right now (128 * scale)
@@ -524,6 +524,7 @@ struct devoLight_t {
 	float	size;		// edge length of the glowing patch (0 for point lights)
 	int		shader;		// emitting shader, -1 for light entities
 	int		group;		// calibration group (see above)
+	bool	declared = false;	// its shader says how bright it is (q3map_surfacelight)
 	// the glowing patch's real shape, for its shadow rays: a rectangle on the
 	// surface (a long thin strip stays long and thin). halfU 0: not known, use size
 	gvec3	rectCentre;
@@ -3239,6 +3240,28 @@ static void gi_calibrate( const giBake &bake, const giLightGrid &grid, const std
 	for ( int g = 0; g < baseGroups; g++ )
 		groupScale[g] = (float)typeScale[g];	// (the type groups themselves have no lights now)
 
+	/*
+	A light source whose shader says how bright it is (q3map_surfacelight - lava, light
+	panels) is at least that bright: matching the original level may raise it, never dim
+	it. Where the mappers lit the places around it dimly, matching left lava pools and
+	columns lighting almost nothing.
+	*/
+	{
+		std::vector<char> declared( G, 0 );
+		for ( const devoLight_t &lt : gi_lights )
+			if ( lt.declared && lt.group >= 0 && lt.group < G )
+				declared[lt.group] = 1;
+		int kept = 0;
+		for ( int g = 0; g < G; g++ ) {
+			if ( !declared[g] || g == gi_sunGroup || groupScale[g] >= prior )
+				continue;
+			groupScale[g] = (float)prior;
+			kept++;
+		}
+		if ( kept )
+			dg_print( "DevoGI: %d light groups kept at the strength their shader gives them\n", kept );
+	}
+
 	dg_print( "DevoGI: calibrated %d lamp types and %d lamps from %d samples (shared strength x%.3f): %d lamps brighter than their type, %d dimmer\n",
 		used, numLamps, (int)samples.size(), prior, raised, lowered );
 
@@ -5891,6 +5914,7 @@ type against the original lightmap anyway.
 
 struct giLightShader {
 	float	value;		// q3map_surfacelight (or the inferred glow strength)
+	bool	declared = false;	// the shader says how bright it is (q3map_surfacelight)
 	float	subdivide;	// q3map_lightsubdivide: patch size in game units
 	gvec3	color;
 	bool	unlit;		// no lightmap and no vertex light: it shows its texture as it is
@@ -6056,8 +6080,10 @@ static bool gi_parse_light_shader( const char *shaderName, giLightShader &ls ) {
 					autosprite = true;	// coronas and flare sprites are glare, not light
 				continue;
 			}
-			if ( !Q_stricmp( token, "q3map_surfacelight" ) || !Q_stricmp( token, "surfacelight" ) )
+			if ( !Q_stricmp( token, "q3map_surfacelight" ) || !Q_stricmp( token, "surfacelight" ) ) {
 				ls.value = atof( COM_ParseExt( &p, qfalse ) );
+				ls.declared = ls.value > 0;
+			}
 			else if ( !Q_stricmp( token, "q3map_lightsubdivide" ) )
 				ls.subdivide = atof( COM_ParseExt( &p, qfalse ) );
 			else if ( !Q_stricmp( token, "q3map_lightRGB" ) ) {
@@ -6454,6 +6480,7 @@ void DG_ExtractLights( const char *mapName, const byte *fileBase, const dgSettin
 			lt.size = sqrtf( a.area );
 			lt.shader = a.shader;
 			lt.group = a.shader;
+			lt.declared = lightShaders[a.shader].declared;
 
 			// its real rectangle: of the world axes lying in the lamp's plane, the one it is
 			// longest along is the rectangle's first edge (maps are mostly built on the grid)

@@ -466,6 +466,7 @@ void main() {
 		vec4 specular = vec4( 1.0 );
 		// the surface colour before a metal gives it up (see the ambient light below)
 		vec3 bakedAlbedo = diffuse.rgb;
+		float metalness = 0.0;	// from a roughness/metal map
 		float roughness = 0.99;
 		float AO = 1.0;
 
@@ -476,6 +477,7 @@ void main() {
 			ORMS.xyzw *= u_global.specularScale.zwxy;
 			specular.rgb = mix( vec3( 0.08 ) * ORMS.w, diffuse.rgb, ORMS.z );
 			diffuse.rgb *= vec3( 1.0 - ORMS.z );
+			metalness = clamp( ORMS.z, 0.0, 1.0 );
 
 			roughness = mix( 0.01, 1.0, ORMS.y );
 			AO = min( ORMS.x, AO );
@@ -606,8 +608,34 @@ void main() {
 				out_color.rgb *= ( white + ( 1.0 - white ) * ( 1.0 - exp( -( screen - white ) / ( 1.0 - white ) ) ) ) / screen;
 		}
 
-		if ( env_texture_set > -1 )
-			out_color.rgb += CalcIBLContribution( roughness, N, E, NE, specular.rgb * AO );
+		if ( env_texture_set > -1 ) {
+			vec3 ibl = CalcIBLContribution( roughness, N, E, NE, specular.rgb * AO );
+			// DevoJK: see-through materials (glass: a faint colour stage, alpha well below 1)
+			// reflect at full strength - only their own colour is faint. Added to the colour
+			// and blended like it, the reflection faded with the transparency and the glass
+			// all but vanished. Where it reflects, the glass gets as opaque as its reflection
+			// is bright; elsewhere it stays as clear as the material says.
+			#ifdef USE_ATEST
+				const bool devoSeeThrough = false;	// alpha-tested: cut out, not see-through
+			#else
+				const bool devoSeeThrough = true;
+			#endif
+			if ( devoSeeThrough && diffuse.a < 0.999 ) {
+				float a = clamp( diffuse.a, 0.0, 1.0 );
+				float refl = clamp( max( ibl.r, max( ibl.g, ibl.b ) ), 0.0, 1.0 );
+				float newA = a + refl * ( 1.0 - a );
+				out_color.rgb = ( out_color.rgb * a + ibl ) / max( newA, 1e-3 );
+				diffuse.a = newA;
+			} else {
+				// a metal map surface already gets the baked light - the light around it -
+				// in its full colour (see bakedAlbedo): the cubemap is that same light again,
+				// sharper. A quarter of it stays, for the sheen
+				#if defined(USE_LIGHTMAP) || defined(USE_LIGHT_VERTEX)
+					ibl *= 1.0 - 0.75 * metalness;
+				#endif
+				out_color.rgb += ibl;
+			}
+		}
 
 		out_color.a = diffuse.a;
 	#else
