@@ -635,6 +635,12 @@ void main() {
 				const vec3 lumaW = vec3( 0.2126, 0.7152, 0.0722 );
 				vec3 incoming = out_color.rgb / max( bakedAlbedo, vec3( 0.04 ) );
 				ibl *= smoothstep( 0.0, 0.35, dot( lumaW, incoming ) );
+				// and the shadows of players and items lie over it too: it loses the same
+				// share of itself as the light that the shadow keeps off this spot
+				#ifdef VK_DLIGHT_GPU
+					float lit = dot( lumaW, incoming ), kept = dot( lumaW, devoBlockedLight );
+					ibl *= lit / max( lit + kept, 1e-4 );
+				#endif
 			}
 			#endif
 			// DevoJK: see-through materials (glass: a faint colour stage, alpha well below 1)

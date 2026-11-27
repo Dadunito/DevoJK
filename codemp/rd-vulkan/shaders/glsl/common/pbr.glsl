@@ -203,24 +203,24 @@
 			float farVis = DevoSunShadowCascade( u_lights.devo_shadow_mvp1, 1.0,
 				position + offsetDir * u_lights.devo_shadow_offset.y, edgeFar );
 
-			// far cascade, fading into the bake right at its own border
+			/*
+			The near view holds only what moves (players, items, doors and lifts) - the level
+			itself is left out of it. The far view holds everything, level included.
+			On the level, the baked sun shadow is the level's own shadow: soft, exact at a
+			wall's foot. The near view only adds the shadows of what moves on top of it - it
+			used to hold the level's walls too, and their hard edge cut a sharp line across
+			the soft baked one, right from a wall's corner.
+			*/
+			float nearFade = clamp( ( edgeNear - params.w ) / ( 0.98 - params.w ), 0.0, 1.0 );
+			float moving = nearVis >= 0.0 ? mix( nearVis, 1.0, nearFade ) : 1.0;
+			if ( bakedExact )
+				return min( bakedVis, moving );
+			// models: the far view (or, beyond it, the probes) says where the level shades
+			// them, the near view adds what moves
 			float vis = bakedVis;
 			if ( farVis >= 0.0 )
 				vis = mix( farVis, bakedVis, clamp( ( edgeFar - params.w ) / ( 0.98 - params.w ), 0.0, 1.0 ) );
-			// near cascade on top, fading into the far one at its border
-			if ( nearVis >= 0.0 )
-				vis = mix( nearVis, vis, clamp( ( edgeNear - params.w ) / ( 0.98 - params.w ), 0.0, 1.0 ) );
-			// On the level itself the baked sun shadow is exact, while the shadow maps look a
-			// little off the surface and can let a strip of sun in at a wall's foot. So the
-			// level keeps its baked shadow and the maps only add what moves. (Models get their
-			// baked value from the coarse probes, so they use the maps as they are.)
-			if ( !bakedExact )
-				return vis;
-			// Where the bake has a shadow or its soft edge, it is the shadow: the maps hold
-			// the level's walls as well and would cut a hard line through the soft edge.
-			// Where the bake has full sun, the maps add what moves (players, doors).
-			float trustBake = clamp( ( 0.98 - bakedVis ) / 0.38, 0.0, 1.0 );
-			return mix( min( vis, bakedVis ), bakedVis, trustBake );
+			return min( vis, moving );
 		}
 
 		/*
@@ -274,6 +274,10 @@
 					sum += texture( devo_shadow_map, vec3( clamp( uv + vec2( x, y ) * pixel, lo, hi ), ndc.z ) );
 			return sum / 9.0;
 		}
+
+		// DevoGI: the light that moving things (players, items, doors) keep off this spot, in
+		// light units - the reflections are dimmed by the same share (see gen_frag)
+		vec3 devoBlockedLight = vec3( 0.0 );
 
 		vec3 CalcDynamicLightContribution(
 			in float roughness,
@@ -341,6 +345,7 @@
 						float strength = u_lights.devo_lamp_shadow[int( slotL ) * 2 + 1].w;
 						float blocked = ( 1.0 - DevoLampShadow( int( slotL ), position, vertexNormal, light.origin.xyz ) ) * strength;
 						outColor -= light.color * ( att * NLbump * vis * blocked ) * diffuse;
+						devoBlockedLight += light.color * ( att * NLbump * vis * blocked );
 					}
 					continue;
 				}
@@ -416,6 +421,7 @@
 					if ( vis <= 0.0 )
 						continue;
 					vec3 lit = light.color * ( attenuation * NL * vis );
+					devoBlockedLight += lit * ( 1.0 - moverVis );
 					if ( colored ) {
 						// a coloured lamp isn't in the lightmap: all of its light is drawn here,
 						// inside its baked shadows (the mask) and the shadows of moving things
@@ -432,6 +438,7 @@
 				vec3 reflectance = diffuse + CalcSpecular(specular, NH, NL, NE, LH, VH, roughness);
 
 				outColor += light.color * reflectance * attenuation * NL * moverVis;
+				devoBlockedLight += light.color * ( attenuation * NL * ( 1.0 - moverVis ) );
 			}
 
 			// DevoGI low spec: where a character blocks the sun, the sun's baked light comes
@@ -447,6 +454,7 @@
 				float NLbump = clamp( dot( N, L ), 0.0, 1.0 );
 				outColor += u_lights.devo_sun_color.rgb * diffuse * ( devoSunVis * ( NLbump - NLgeom ) );
 				outColor -= u_lights.devo_sun_color.rgb * diffuse * ( NLbump * devoSunVis * ( 1.0 - blockedVis ) );
+				devoBlockedLight += u_lights.devo_sun_color.rgb * ( NLbump * devoSunVis * ( 1.0 - blockedVis ) );
 			}
 
 			// DevoGI: the sun, live, with its baked shadow (devoSunVis) until the
@@ -454,6 +462,7 @@
 			if ( devoAllowed && u_lights.devo_sun_dir.w > 0.5 && u_lights.devo_sun_dir.w < 1.5 && dot( vertexNormal, u_lights.devo_sun_dir.xyz ) > -0.2 )
 			{
 				vec3  L  = u_lights.devo_sun_dir.xyz;
+				float bakedSun = devoSunVis;
 				devoSunVis = CalcDevoSunShadow( position, vertexNormal, L, devoSunVis, devoMaskMode );
 				vec3  H  = normalize(L + E);
 				float NL = clamp(dot(N, L), 0.0, 1.0);
@@ -464,6 +473,7 @@
 				vec3 reflectance = diffuse + CalcSpecular(specular, NH, NL, NE, LH, VH, roughness);
 
 				outColor += u_lights.devo_sun_color.rgb * reflectance * NL * devoSunVis;
+				devoBlockedLight += u_lights.devo_sun_color.rgb * ( NL * max( bakedSun - devoSunVis, 0.0 ) );
 			}
 
 			return outColor;

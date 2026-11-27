@@ -2992,6 +2992,23 @@ void RB_StageIteratorGeneric( void )
 				}
 			}
 
+			// DevoJK: the lightmap view (r_lightmap) shows the light alone - no metal taking
+			// the colour away, no shine, no room reflection on top of it
+			if ( r_lightmap->integer && def.vk_light_flags ) {
+				vk_update_descriptor( VK_DESC_PBR_PHYSICAL, tr.whiteImage->descriptor_set );
+				if ( pStage->vk_pbr_flags & PBR_HAS_SPECULARMAP ) {
+					// specular/gloss material: no specular colour, no gloss
+					uniform_global.specularScale[0] = uniform_global.specularScale[1] = uniform_global.specularScale[2] = 0.0f;
+					uniform_global.specularScale[3] = 1.0f;
+				} else {
+					uniform_global.specularScale[0] = 0.0f;		// not a metal
+					uniform_global.specularScale[1] = 0.0f;		// no reflectance
+					uniform_global.specularScale[2] = 1.0f;		// no occlusion of its own
+					uniform_global.specularScale[3] = 1.0f;		// fully rough
+				}
+				has_cubemap = qfalse;
+			}
+
 			if ( !has_cubemap || backEnd.viewParms.targetCube != nullptr )
 				vk_update_descriptor( VK_DESC_PBR_CUBEMAP, tr.emptyCubemap->descriptor_set );
 			else 	

@@ -330,7 +330,7 @@ static_assert( sizeof( dsurface_t ) == 148, "dsurface_t must match the BSP file"
 #include <vector>
 
 // Bump this whenever the bake changes in a way that should invalidate old bake files.
-#define DEVOGI_VERSION		36
+#define DEVOGI_VERSION		37
 
 #define DEVOGI_BSP_LM_SIZE	128			// lightmap page size stored in every Q3/JA BSP
 #define DEVOGI_LM_SIZE		gi_lmSize	// page size we are baking right now (128 * scale)
@@ -830,9 +830,13 @@ static void gi_build_geometry( giScene &scene, const byte *fileBase, const dhead
 		const giShader &sh = scene.shaders[shaderNum];
 		gs.sky = ( sh.surfaceFlags & SURF_SKY ) != 0;
 		// water, fog, glass and other see-through surfaces let light pass
+		// Doors, lifts and other movers block light too, where they stand in the map: a
+		// closed door keeps a lamp's light in its room (q3map2 let it through, and the
+		// light of a bright room spilled across the doorway into the next). The floor
+		// right under a door is covered by it and takes the light next to it (buried).
 		gs.occluder = !( sh.surfaceFlags & SURF_NODRAW )
-			&& !( sh.contentFlags & ( CONTENTS_WATER | CONTENTS_FOG | CONTENTS_TRANSLUCENT | CONTENTS_LAVA | CONTENTS_SLIME ) )
-			&& i >= worldFirst && i < worldFirst + worldCount;	// movers don't block light
+			&& !( sh.contentFlags & ( CONTENTS_WATER | CONTENTS_FOG | CONTENTS_TRANSLUCENT | CONTENTS_LAVA | CONTENTS_SLIME ) );
+		(void)worldFirst; (void)worldCount;
 
 		const int type = LittleLong( s.surfaceType );
 		const int firstVert = LittleLong( s.firstVert );
@@ -5071,6 +5075,56 @@ static void gi_build_lamp_masks( const giBake &bake, dgLiveLighting &live ) {
 					seen++;
 			const int ch = owner[g].second;		// layer ch / 4, component ch % 4
 			live.lampMask[( (size_t)( ch / 4 ) * npix + owner[g].first ) * 4 + ch % 4] = (uint8_t)( seen * 255 / S );
+		}
+	}
+
+	/*
+	4. the empty pixels between the patches of a page take the masks of the pixels next
+	to them (as the lightmaps do, gi_dilate). The GPU blends neighbouring pixels: next to
+	an empty, all-dark pixel a lamp's highlight dropped to nothing along every border of
+	a patch - the polygon edges of a floor broke the lamps' reflections into pieces.
+	*/
+	{
+		const size_t layerBytes = npix * 4;
+		std::vector<char> filled( npix, 0 );
+		for ( size_t q = 0; q < npix; q++ )
+			filled[q] = rep[q] >= 0;
+		for ( int pass = 0; pass < 3; pass++ ) {
+			std::vector<size_t> fillNow;
+			std::vector<uint8_t> values;
+			for ( size_t q = 0; q < npix; q++ ) {
+				if ( filled[q] )
+					continue;
+				const size_t page = q / ( (size_t)bs * bs ), rest = q % ( (size_t)bs * bs );
+				const int y = (int)( rest / bs ), x = (int)( rest % bs );
+				int sum[8] = {}, count = 0;
+				for ( int dy = -1; dy <= 1; dy++ ) {
+					for ( int dx = -1; dx <= 1; dx++ ) {
+						const int nx = x + dx, ny = y + dy;
+						if ( ( !dx && !dy ) || nx < 0 || ny < 0 || nx >= bs || ny >= bs )
+							continue;
+						const size_t o = page * bs * bs + (size_t)ny * bs + nx;
+						if ( !filled[o] )
+							continue;
+						for ( int c = 0; c < 8; c++ )
+							sum[c] += live.lampMask[( c / 4 ) * layerBytes + o * 4 + c % 4];
+						count++;
+					}
+				}
+				if ( !count )
+					continue;
+				fillNow.push_back( q );
+				for ( int c = 0; c < 8; c++ )
+					values.push_back( (uint8_t)( ( sum[c] + count / 2 ) / count ) );
+			}
+			if ( fillNow.empty() )
+				break;
+			for ( size_t k = 0; k < fillNow.size(); k++ ) {
+				const size_t q = fillNow[k];
+				for ( int c = 0; c < 8; c++ )
+					live.lampMask[( c / 4 ) * layerBytes + q * 4 + c % 4] = values[k * 8 + c];
+				filled[q] = 1;
+			}
 		}
 	}
 	dg_print( "DevoGI: lamp shadow masks: %d of %d lamps have a channel\n", withChannel, nf );
