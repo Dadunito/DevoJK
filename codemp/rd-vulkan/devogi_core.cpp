@@ -330,7 +330,7 @@ static_assert( sizeof( dsurface_t ) == 148, "dsurface_t must match the BSP file"
 #include <vector>
 
 // Bump this whenever the bake changes in a way that should invalidate old bake files.
-#define DEVOGI_VERSION		37
+#define DEVOGI_VERSION		38
 
 #define DEVOGI_BSP_LM_SIZE	128			// lightmap page size stored in every Q3/JA BSP
 #define DEVOGI_LM_SIZE		gi_lmSize	// page size we are baking right now (128 * scale)
@@ -727,7 +727,35 @@ static void gi_smooth_normals( giScene &scene, const dsurface_t *in, int numSurf
 		if ( gdot( sum, sum ) > 1e-8f )
 			gv.normal = gnorm( sum );
 	}
-	(void)numSurfs;
+
+	/*
+	Only faces that are truly part of a curve stay smoothed: every corner of a flat piece
+	of a round wall meets a neighbour at a shallow angle, so every corner is smoothed. A
+	big flat floor that meets a ramp only along one edge had just those corners tilted -
+	the light then bent across its whole triangles, a straight line running from that
+	corner across the floor. Such a face keeps its flat normal everywhere.
+	*/
+	{
+		std::vector<char> flatCorner( numSurfs > 0 ? numSurfs : 1, 0 ), planar( numSurfs > 0 ? numSurfs : 1, 0 );
+		for ( size_t v = 0; v < nv; v++ ) {
+			if ( vertTri[v] < 0 )
+				continue;
+			const int s = scene.tris[vertTri[v]].surf;
+			if ( s < 0 || s >= numSurfs )
+				continue;
+			planar[s] = 1;
+			if ( gdot( scene.verts[v].normal, scene.tris[vertTri[v]].n ) >= 0.999f )
+				flatCorner[s] = 1;
+		}
+		for ( size_t v = 0; v < nv; v++ ) {
+			if ( vertTri[v] < 0 )
+				continue;
+			const int s = scene.tris[vertTri[v]].surf;
+			if ( s >= 0 && s < numSurfs && flatCorner[s] )
+				scene.verts[v].normal = scene.tris[vertTri[v]].n;
+		}
+		(void)planar;
+	}
 }
 
 /*
@@ -5497,16 +5525,39 @@ bool DG_Bake( const char *mapName, const byte *fileBase, const dgSettings &setti
 		*/
 		const float lampBoost = Com_Clamp( 0.25f, 4.0f, g_set.lampBoost );
 		if ( lampBoost != 1.0f ) {
-			const float reachScale = sqrtf( lampBoost );
-			radiusRestore.saved.resize( gi_lights.size() );
-			for ( size_t i = 0; i < gi_lights.size(); i++ ) {
-				radiusRestore.saved[i] = gi_lights[i].radius;
-				gi_lights[i].radius *= reachScale;
-			}
-			gi_build_light_grid( lightGrid );
 			for ( size_t g = 0; g < groupScale.size(); g++ )
 				if ( (int)g != gi_sunGroup )
 					groupScale[g] *= lampBoost;
+		}
+		/*
+		A glowing lamp's reach was set when it was found: where its light, at the strength
+		its shader gives it, drops to one lightmap step. The calibration often makes a lamp
+		several times brighter than that - and its light was still cut off at the old reach,
+		a bright lamp lighting only the wall right around it (a control panel's glow ended
+		a step in front of it). Now the reach follows the calibrated strength (and the
+		lampBoost): out to where the light really fades to one step. Light entities keep
+		the radius the map gives them (and the lampBoost stretch).
+		*/
+		{
+			const float reachScale = sqrtf( lampBoost );
+			radiusRestore.saved.resize( gi_lights.size() );
+			int grown = 0;
+			for ( size_t i = 0; i < gi_lights.size(); i++ ) {
+				devoLight_t &lt = gi_lights[i];
+				radiusRestore.saved[i] = lt.radius;
+				float r = lt.radius * reachScale;
+				if ( lt.shader >= 0 && lt.group >= 0 && lt.group < (int)groupScale.size() ) {
+					const float strong = sqrtf( Q_max( 0.0f, lt.photons * groupScale[lt.group] ) );
+					if ( strong > r ) {
+						r = strong;
+						grown++;
+					}
+				}
+				lt.radius = Com_Clamp( 32.0f, 4096.0f, r );
+			}
+			gi_build_light_grid( lightGrid );
+			if ( grown )
+				dg_print( "DevoGI: %d lamp patches reach further, as far as their calibrated light\n", grown );
 		}
 
 		gi_progress_stage( "Direct light and soft shadows", 0.12f, 0.33f );
