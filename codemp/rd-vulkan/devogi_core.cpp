@@ -331,7 +331,7 @@ static_assert( sizeof( dsurface_t ) == 148, "dsurface_t must match the BSP file"
 #include <vector>
 
 // Bump this whenever the bake changes in a way that should invalidate old bake files.
-#define DEVOGI_VERSION		39
+#define DEVOGI_VERSION		40
 
 #define DEVOGI_BSP_LM_SIZE	128			// lightmap page size stored in every Q3/JA BSP
 #define DEVOGI_LM_SIZE		gi_lmSize	// page size we are baking right now (128 * scale)
@@ -541,6 +541,9 @@ static float					gi_sunIntensity;
 static int						gi_numGroups = 2;	// shaders + light entities + sun
 static int						gi_entityGroup = 0;
 static int						gi_sunGroup = 1;
+// the map's own shaders come first; shader numbers from here on are the lamp models'
+// (gi_model_lamps): their light is baked only, never drawn live
+static int						gi_numMapShaders = 0;
 static char						gi_lightsMap[MAX_QPATH];
 static std::vector<std::string>	gi_groupNames;
 static std::vector<float>		gi_emitScale;		// per shader: how much brighter than the sky it glows (q3map_surfacelight)
@@ -4796,6 +4799,9 @@ static void gi_build_fixtures( dgLiveLighting &live, float exposure, const std::
 		if ( m.empty() )
 			continue;
 		const devoLight_t &first = gi_lights[m[0]];
+		// lamp models (misc_model_static) light the map through the bake alone: no live lamp
+		if ( first.shader >= gi_numMapShaders )
+			continue;
 		const float strength = scaleOf( first.group ) * exposure;
 		float photons = 0;
 		gvec3 centre, normal;
@@ -5570,7 +5576,8 @@ bool DG_Bake( const char *mapName, const byte *fileBase, const dgSettings &setti
 		std::vector<char> groupColored( groupScale.size(), 0 );
 		for ( const devoLight_t &lt : gi_lights )
 			if ( lt.group >= 0 && lt.group < (int)groupColored.size() && lt.group != gi_sunGroup
-				&& gi_is_colored( lt.color.x, lt.color.y, lt.color.z ) )
+				&& gi_is_colored( lt.color.x, lt.color.y, lt.color.z )
+				&& lt.shader < gi_numMapShaders )	// (lamp models' light is baked, coloured or not)
 				groupColored[lt.group] = 1;
 		// the sun's visibility: what arrived, divided by what would arrive with nothing in
 		// the way (a real-time renderer draws the sun live and uses this as its shadow)
@@ -6523,8 +6530,9 @@ Lamp models: the glowing models the game places on the map (misc_model_static).
 They are not in the BSP - cgame draws them - so the map's light sources never had
 them: a wall lamp model glowed and lit nothing. Here they are read like cgame places
 them (their md3, frame 0, turned by the entity's angles, scaled by its modelscale and
-moved to its origin), and the surfaces whose shader glows become lamps like the map's
-own glowing surfaces: baked, live, calibrated against the original map.
+moved to its origin), and the surfaces whose shader glows become lamps, calibrated
+against the original map. Their light is baked only - lightmaps, bounce light, probes -
+never drawn live (see gi_numMapShaders).
 ===========================================================================
 */
 struct giModelTri {
@@ -6728,6 +6736,7 @@ void DG_ExtractLights( const char *mapName, const byte *fileBase, const dgSettin
 	std::vector<giLightShader> modelShaders;
 	std::vector<giModelTri> modelTris;
 	gi_model_lamps( fileBase, header, modelShaderNames, modelShaders, modelTris );
+	gi_numMapShaders = numShaders;
 	const int numAll = numShaders + (int)modelShaders.size();
 	std::vector<giLightShader> lightShaders( Q_max( 1, numAll ) );
 	std::vector<char> emits( Q_max( 1, numAll ), 0 );
