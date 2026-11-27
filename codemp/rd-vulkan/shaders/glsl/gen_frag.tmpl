@@ -683,8 +683,13 @@ void main() {
 				float haze = min( 1.0 - exp( -dist * u_lights.devo_air.y ), u_lights.devo_air.z );
 				out_color.rgb = mix( out_color.rgb, ambientColor * 0.5, haze );
 			}
-			if ( u_lights.devo_air.x > 0.0 )
-				out_color.rgb += CalcDevoAirLight( eye, spot );
+			if ( u_lights.devo_air.x > 0.0 ) {
+				// softly limited: many strong lamps together (rows of strip lights) only
+				// approach a glow as bright as the screen's white, never burn past it
+				vec3 air = CalcDevoAirLight( eye, spot );
+				float peak = max( air.r, max( air.g, air.b ) ) * u_lights.devo_shadow_offset.z;
+				out_color.rgb += air / ( 1.0 + peak );
+			}
 		}
 		#endif
 

@@ -1400,7 +1400,7 @@ void R_DevoGI_FillLights( const trRefdef_t *refdef, vkUniformLight_t *u )
 	// cubemaps, or every reflection would carry the haze a second time
 	if ( backEnd.viewParms.targetCube == nullptr ) {
 		// (halos: high spec only - in low spec only a few lamps are in the list)
-		u->devo_air[0] = gi_liveActive ? 0.0025f * Com_Clamp( 0.0f, 4.0f, r_devoGI_halo->value ) : 0.0f;
+		u->devo_air[0] = gi_liveActive ? 0.00025f * Com_Clamp( 0.0f, 4.0f, r_devoGI_halo->value ) : 0.0f;
 		u->devo_air[1] = 0.00025f * Com_Clamp( 0.0f, 4.0f, r_devoGI_haze->value );
 		u->devo_air[2] = Com_Clamp( 0.0f, 0.6f, 0.35f * r_devoGI_haze->value );
 		u->devo_air[3] = 0.0f;
