@@ -1667,9 +1667,7 @@ static void R_GenerateDrawSurfs( viewParms_t *viewParms, trRefdef_t *refdef )
 	// own shadows from the lamps are baked
 	// (low spec: the sun's views too - there only the characters cast real-time shadows,
 	// the level's own are baked)
-	// (high spec: the sun's near view too - the level keeps its soft baked sun shadow and
-	// that view adds only what moves; the far view keeps the level, for the models)
-	if ( !DEVO_LAMP_VIEW( *viewParms ) && !( DEVO_SUN_VIEW( *viewParms ) && ( R_DevoGI_LowShadows() || viewParms->devoShadow == 1 ) ) ) {
+	if ( !DEVO_LAMP_VIEW( *viewParms ) && !( DEVO_SUN_VIEW( *viewParms ) && R_DevoGI_LowShadows() ) ) {
 		R_AddWorldSurfaces( viewParms, refdef );
 
 		R_AddPolygonSurfaces( refdef );

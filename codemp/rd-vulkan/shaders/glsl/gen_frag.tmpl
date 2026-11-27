@@ -639,7 +639,9 @@ void main() {
 				// share of itself as the light that the shadow keeps off this spot
 				#ifdef VK_DLIGHT_GPU
 					float lit = dot( lumaW, incoming ), kept = dot( lumaW, devoBlockedLight );
-					ibl *= lit / max( lit + kept, 1e-4 );
+					// (at least a fifth stays: indoors the whole sun counts as kept off, and a
+					// room's reflection must not vanish because the sun is outside)
+					ibl *= max( lit / max( lit + kept, 1e-4 ), 0.2 );
 				#endif
 			}
 			#endif

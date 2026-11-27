@@ -190,6 +190,27 @@
 			return sum / 16.0;
 		}
 
+		// the same, softer: 5 x 5 lookups three pixels apart - a penumbra a dozen shadow
+		// pixels wide (for the shadows on the level, see CalcDevoSunShadow)
+		float DevoSunShadowCascadeSoft( in mat4 mvp, in float cascade, in vec3 p )
+		{
+			vec4 clip = mvp * vec4( p, 1.0 );
+			vec3 ndc = clip.xyz / clip.w;
+			if ( max( abs( ndc.x ), abs( ndc.y ) ) >= 0.98 || ndc.z <= 0.0 || ndc.z >= 1.0 )
+				return -1.0;
+			vec4 params = u_lights.devo_shadow_params;
+			vec2 uv = vec2( ( ndc.x * 0.5 + 0.5 + cascade ) * 0.5,
+				( ndc.y * 0.5 + 0.5 ) * ( 0.5 / params.y ) * params.z );
+			// (kept inside this cascade's part of the image)
+			vec2 lo = vec2( cascade * 0.5, 0.0 ) + params.yz;
+			vec2 hi = vec2( cascade * 0.5 + 0.5, ( 0.5 / params.y ) * params.z ) - params.yz;
+			float sum = 0.0;
+			for ( int y = 0; y < 5; y++ )
+				for ( int x = 0; x < 5; x++ )
+					sum += texture( devo_shadow_map, vec3( clamp( uv + ( vec2( x, y ) - 2.0 ) * 3.0 * params.yz, lo, hi ), ndc.z ) );
+			return sum / 25.0;
+		}
+
 		float CalcDevoSunShadow( in vec3 position, in vec3 vertexNormal, in vec3 sunDir, in float bakedVis, in bool bakedExact )
 		{
 			vec4 params = u_lights.devo_shadow_params;
@@ -203,24 +224,26 @@
 			float farVis = DevoSunShadowCascade( u_lights.devo_shadow_mvp1, 1.0,
 				position + offsetDir * u_lights.devo_shadow_offset.y, edgeFar );
 
-			/*
-			The near view holds only what moves (players, items, doors and lifts) - the level
-			itself is left out of it. The far view holds everything, level included.
-			On the level, the baked sun shadow is the level's own shadow: soft, exact at a
-			wall's foot. The near view only adds the shadows of what moves on top of it - it
-			used to hold the level's walls too, and their hard edge cut a sharp line across
-			the soft baked one, right from a wall's corner.
-			*/
 			float nearFade = clamp( ( edgeNear - params.w ) / ( 0.98 - params.w ), 0.0, 1.0 );
-			float moving = nearVis >= 0.0 ? mix( nearVis, 1.0, nearFade ) : 1.0;
-			if ( bakedExact )
-				return min( bakedVis, moving );
-			// models: the far view (or, beyond it, the probes) says where the level shades
-			// them, the near view adds what moves
+			/*
+			On the level: the live sun shadow of everything around the player - walls onto
+			walls as well as players, items and lifts - over the baked one. Looked up softly
+			(a penumbra a dozen shadow pixels wide), so a wall's edge never cuts a razor line
+			across the bake's soft shadow; beyond the near view, the bake alone.
+			*/
+			if ( bakedExact ) {
+				float soft = nearVis >= 0.0 ? DevoSunShadowCascadeSoft( u_lights.devo_shadow_mvp0, 0.0,
+					position + offsetDir * u_lights.devo_shadow_offset.x ) : -1.0;
+				float live = soft >= 0.0 ? mix( soft, 1.0, nearFade ) : 1.0;
+				return min( bakedVis, live );
+			}
+			// models: the far view (or, beyond it, the probes), the near view on top
 			float vis = bakedVis;
 			if ( farVis >= 0.0 )
 				vis = mix( farVis, bakedVis, clamp( ( edgeFar - params.w ) / ( 0.98 - params.w ), 0.0, 1.0 ) );
-			return min( vis, moving );
+			if ( nearVis >= 0.0 )
+				vis = min( vis, mix( nearVis, 1.0, nearFade ) );
+			return vis;
 		}
 
 		/*
@@ -462,7 +485,6 @@
 			if ( devoAllowed && u_lights.devo_sun_dir.w > 0.5 && u_lights.devo_sun_dir.w < 1.5 && dot( vertexNormal, u_lights.devo_sun_dir.xyz ) > -0.2 )
 			{
 				vec3  L  = u_lights.devo_sun_dir.xyz;
-				float bakedSun = devoSunVis;
 				devoSunVis = CalcDevoSunShadow( position, vertexNormal, L, devoSunVis, devoMaskMode );
 				vec3  H  = normalize(L + E);
 				float NL = clamp(dot(N, L), 0.0, 1.0);
@@ -473,7 +495,9 @@
 				vec3 reflectance = diffuse + CalcSpecular(specular, NH, NL, NE, LH, VH, roughness);
 
 				outColor += u_lights.devo_sun_color.rgb * reflectance * NL * devoSunVis;
-				devoBlockedLight += u_lights.devo_sun_color.rgb * ( NL * max( bakedSun - devoSunVis, 0.0 ) );
+				// all the sun kept off this spot - by walls as by players - counts: a shadow lies
+				// over the reflections as well (see gen_frag)
+				devoBlockedLight += u_lights.devo_sun_color.rgb * ( NL * max( 1.0 - devoSunVis, 0.0 ) );
 			}
 
 			return outColor;
