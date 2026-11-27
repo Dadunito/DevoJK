@@ -227,14 +227,12 @@
 			float nearFade = clamp( ( edgeNear - params.w ) / ( 0.98 - params.w ), 0.0, 1.0 );
 			/*
 			On the level: the live sun shadow of everything around the player - walls onto
-			walls as well as players, items and lifts - over the baked one. Looked up softly
-			(a penumbra a dozen shadow pixels wide), so a wall's edge never cuts a razor line
-			across the bake's soft shadow; beyond the near view, the bake alone.
+			walls as well as players, items and lifts - exact, over the baked one; beyond the
+			near view, the bake alone. (DevoSunShadowCascadeSoft gives a wider penumbra if
+			the exact one is ever too hard.)
 			*/
 			if ( bakedExact ) {
-				float soft = nearVis >= 0.0 ? DevoSunShadowCascadeSoft( u_lights.devo_shadow_mvp0, 0.0,
-					position + offsetDir * u_lights.devo_shadow_offset.x ) : -1.0;
-				float live = soft >= 0.0 ? mix( soft, 1.0, nearFade ) : 1.0;
+				float live = nearVis >= 0.0 ? mix( nearVis, 1.0, nearFade ) : 1.0;
 				return min( bakedVis, live );
 			}
 			// models: the far view (or, beyond it, the probes), the near view on top

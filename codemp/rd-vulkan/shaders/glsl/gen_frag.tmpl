@@ -641,7 +641,11 @@ void main() {
 					float lit = dot( lumaW, incoming ), kept = dot( lumaW, devoBlockedLight );
 					// (at least a fifth stays: indoors the whole sun counts as kept off, and a
 					// room's reflection must not vanish because the sun is outside)
-					ibl *= max( lit / max( lit + kept, 1e-4 ), 0.2 );
+					// (squared: a shiny floor shows its look mostly through the reflection, so
+					// to darken as plainly as a matt one in the same shadow, its reflection
+					// has to lose that share more than once)
+					float share = lit / max( lit + kept, 1e-4 );
+					ibl *= max( share * share, 0.2 );
 				#endif
 			}
 			#endif
