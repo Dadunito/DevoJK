@@ -22,6 +22,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 */
 
 #include "tr_local.h"
+#include <vector>
 
 #include "ghoul2/G2.h"
 #include "ghoul2/g2_local.h"
@@ -38,6 +39,43 @@ static	int			r_firstSceneDlight;
 
 static	int			r_numentities;
 static	int			r_firstSceneEntity;
+
+/*
+DevoGI: the map's static models (misc_model_static). cgame hands one to the renderer
+only while it lies inside the player's view - but its live sun shadow can fall where
+the player looks while the model itself is behind the camera, and the shadow vanished
+the moment the model left the frame. Every static model the renderer has been given on
+this map is remembered here, and the ones cgame left out this frame join the sun's
+shadow views (only those: the player's view stays exactly as cgame built it).
+*/
+struct devoStaticModel_t { refEntity_t e; int lastFrame; };
+static std::vector<devoStaticModel_t>	devo_staticModels;
+static const void						*devo_staticWorld;
+
+static bool R_DevoGI_IsStaticModel( const refEntity_t *e ) {
+	// cgame marks them RF_NOSHADOW (only to keep the old blob shadows off them), with
+	// scaled axes
+	return e->reType == RT_MODEL && e->renderfx == RF_NOSHADOW && e->nonNormalizedAxes && !e->ghoul2;
+}
+
+static void R_DevoGI_RememberStaticModel( const refEntity_t *e ) {
+	if ( devo_staticWorld != tr.world ) {	// a new map: forget the old one's models
+		devo_staticModels.clear();
+		devo_staticWorld = tr.world;
+	}
+	for ( devoStaticModel_t &m : devo_staticModels ) {
+		if ( m.e.hModel == e->hModel && VectorCompare( m.e.origin, e->origin ) ) {
+			m.lastFrame = tr.frameCount;
+			return;
+		}
+	}
+	if ( devo_staticModels.size() < 2048 ) {
+		devoStaticModel_t m;
+		m.e = *e;
+		m.lastFrame = tr.frameCount;
+		devo_staticModels.push_back( m );
+	}
+}
 
 static	int			r_numpolys;
 static	int			r_firstScenePoly;
@@ -242,6 +280,8 @@ void RE_AddRefEntityToScene( const refEntity_t *ent ) {
 
 	backEndData->entities[r_numentities].e = *ent;
 	backEndData->entities[r_numentities].lightingCalculated = qfalse;
+	if ( R_DevoGI_IsStaticModel( ent ) )
+		R_DevoGI_RememberStaticModel( ent );
 
 	if (ent->ghoul2)
 	{
@@ -618,6 +658,19 @@ void RE_RenderScene( const refdef_t *fd ) {
 	// first, and only once per frame)
 	if ( !( fd->rdflags & RDF_SKYBOXPORTAL ) && backEndData->numDevoShadowCmds == 0 ) {
 		viewParms_t shadowParms;
+		// the static models cgame left out of this frame (out of the player's view) join
+		// the sun's views, right after this scene's own entities
+		const int sceneEntities = tr.refdef.num_entities;
+		if ( devo_staticWorld == tr.world ) {
+			for ( const devoStaticModel_t &m : devo_staticModels ) {
+				if ( m.lastFrame == tr.frameCount || r_numentities >= MAX_REFENTITIES )
+					continue;
+				backEndData->entities[r_numentities].e = m.e;
+				backEndData->entities[r_numentities].lightingCalculated = qfalse;
+				r_numentities++;
+			}
+			tr.refdef.num_entities = r_numentities - r_firstSceneEntity;
+		}
 		for ( int cascade = 0; cascade < 2; cascade++ ) {	// near and far shadow maps
 			if ( !R_DevoGI_SunShadowView( &parms, &shadowParms, cascade ) )
 				continue;
@@ -626,6 +679,9 @@ void RE_RenderScene( const refdef_t *fd ) {
 			if ( tr.drawSurfCmd )	// remember it: the backend draws it before anything else
 				backEndData->devoShadowCmds[backEndData->numDevoShadowCmds++] = tr.drawSurfCmd;
 		}
+		// (the extra ones stay in the array, so a later scene this frame starts after
+		// them, but every other view sees only this scene's own entities)
+		tr.refdef.num_entities = sceneEntities;
 		// the near lamps' views of whatever moves around them, into their tiles
 		static viewParms_t lampParms[DEVO_LAMP_SHADOW_MAX * 6];
 		const int lampViews = R_DevoGI_LampShadowViews( lampParms, DEVO_LAMP_SHADOW_MAX * 6 );
