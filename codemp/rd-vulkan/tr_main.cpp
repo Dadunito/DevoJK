@@ -1543,7 +1543,11 @@ static void R_AddEntitySurface( const trRefdef_t *refdef, trRefEntity_t *ent, in
 	// DevoGI sun shadow map: the first-person weapon, models that ask for no shadow
 	// and sprites/beams/effects don't cast sun shadows
 	if ( tr.viewParms.devoShadow ) {
-		if ( ent->e.renderfx & ( RF_FIRST_PERSON | RF_NOSHADOW | RF_DEPTHHACK ) )
+		// (the map's static models - misc_model_static, drawn by cgame - come marked
+		// RF_NOSHADOW only to keep the old blob shadows off them, with their scaled axes:
+		// they are solid parts of the level and throw the live shadows like it)
+		const qboolean staticModel = ( ent->e.renderfx == RF_NOSHADOW && ent->e.nonNormalizedAxes ) ? qtrue : qfalse;
+		if ( ( ent->e.renderfx & ( RF_FIRST_PERSON | RF_NOSHADOW | RF_DEPTHHACK ) ) && !staticModel )
 			return;
 		if ( ent->e.reType != RT_MODEL )
 			return;

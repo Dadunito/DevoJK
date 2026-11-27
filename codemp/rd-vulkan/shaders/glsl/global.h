@@ -237,7 +237,7 @@ STRUCT (
 #ifdef VK_DLIGHT_GPU
     // DevoGI near-lamp shadows: how many lights near the player throw the shadows of
     // moving things at most (each needs up to 6 shadow-map tiles)
-    #define DEVO_LAMP_SHADOW_MAX	4
+    #define DEVO_LAMP_SHADOW_MAX	8
     #define LIGHT_ENTRY_T(n) vkUniformLightEntry_t n;
 
     // origin.w is the light type: 0 = the game's dynamic lights (q3 falloff),
