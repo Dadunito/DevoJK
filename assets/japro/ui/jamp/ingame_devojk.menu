@@ -1541,7 +1541,7 @@
 		itemDef
 		{
 			name				dvj_r_devoGI_lampShadowRange
-			type				ITEM_TYPE_SLIDER
+			type				ITEM_TYPE_MULTI
 			group				page_devogi
 			text				"Near-light shadow reach"
 			rect				326 234 290 12
@@ -1553,7 +1553,8 @@
 			forecolor			1 .682 0 1
 			descText			"Lights closer than this may throw shadows."
 			visible				0
-			cvarfloat			"r_devoGI_lampShadowRange" 2048 256 4096
+			cvar				"r_devoGI_lampShadowRange"
+			cvarFloatList { "512" 512 "1024" 1024 "2048" 2048 "3072" 3072 "4096" 4096 }
 			action { play "sound/interface/button1.wav" }
 		}
 		itemDef
