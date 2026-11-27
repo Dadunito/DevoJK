@@ -290,6 +290,7 @@
 			in bool devoAllowed,
 			in vec4 devoMask,
 			in vec4 devoMask2,
+			in vec4 devoMask3,
 			in bool devoMaskMode,
 			in bool devoLow )
 		{
@@ -305,7 +306,7 @@
 				#endif
 
 				vkUniformLightEntry_t light = u_lights.light[i];
-				// origin.w = type + 10 * ( mask channel + 1 ) + 100 * ( shadow slot + 1 )
+				// origin.w = type + 10 * ( mask channel + 1 ) + 1000 * ( shadow slot + 1 )
 				bool devoLamp = mod( light.origin.w, 10.0 ) > 0.5;
 
 				/*
@@ -318,8 +319,8 @@
 				if ( devoLow && devoLamp ) {	// (the game's own lights - sabers, shots - stay as they are)
 					if ( !devoMaskMode )
 						continue;
-					float slotL = floor( light.origin.w / 100.0 ) - 1.0;
-					float channelL = floor( mod( light.origin.w, 100.0 ) / 10.0 ) - 1.0;
+					float slotL = floor( light.origin.w / 1000.0 ) - 1.0;
+					float channelL = floor( mod( light.origin.w, 1000.0 ) / 10.0 ) - 1.0;
 					if ( channelL < 0.0 )
 						continue;
 					bool shadowSlot = slotL >= 0.0 && slotL < u_lights.devo_lamp_shadow_params.x;
@@ -330,7 +331,7 @@
 						continue;
 					float att = CalcDevoLampAttenuation( light, Ll / sqrt( d2 ), d2, r2 );
 					Ll /= sqrt( d2 );
-					vec4 layer = channelL < 3.5 ? devoMask : devoMask2;
+					vec4 layer = channelL < 3.5 ? devoMask : ( channelL < 7.5 ? devoMask2 : devoMask3 );
 					float c = mod( channelL, 4.0 );
 					float vis = c < 0.5 ? layer.r : ( c < 1.5 ? layer.g : ( c < 2.5 ? layer.b : layer.a ) );
 					float NLgeom = clamp( dot( vertexNormal, Ll ), 0.0, 1.0 );
@@ -380,7 +381,7 @@
 				// DevoGI near-lamp shadows: the shadows of moving things (see DevoLampShadow)
 				// (faded in by distance - strength 0..1 - so they never pop)
 				float moverVis = 1.0, nearStrength = 0.0;
-				float slot = floor( light.origin.w / 100.0 ) - 1.0;
+				float slot = floor( light.origin.w / 1000.0 ) - 1.0;
 				bool nearLamp = slot >= 0.0 && slot < u_lights.devo_lamp_shadow_params.x;
 				if ( nearLamp ) {
 					nearStrength = u_lights.devo_lamp_shadow[int( slot ) * 2 + 1].w;
@@ -399,7 +400,7 @@
 				// unless it is one of the near lamps: up close it is drawn live too, taken as
 				// seen from everywhere it reaches, fading in with its strength.
 				if ( devoLamp && devoMaskMode ) {
-					float channel = floor( mod( light.origin.w, 100.0 ) / 10.0 ) - 1.0;
+					float channel = floor( mod( light.origin.w, 1000.0 ) / 10.0 ) - 1.0;
 					float vis;
 					bool colored = mod( light.origin.w, 10.0 ) > 3.5;
 					if ( channel < 0.0 ) {
@@ -410,8 +411,8 @@
 						else
 							vis = nearStrength;
 					} else {
-						// channels 0-3 are the mask's first layer, 4-7 its second
-						vec4 layer = channel < 3.5 ? devoMask : devoMask2;
+						// channels 0-3 are the mask's first layer, 4-7 its second, 8-11 its third
+						vec4 layer = channel < 3.5 ? devoMask : ( channel < 7.5 ? devoMask2 : devoMask3 );
 						float c = mod( channel, 4.0 );
 						vis = c < 0.5 ? layer.r : ( c < 1.5 ? layer.g : ( c < 2.5 ? layer.b : layer.a ) );
 					}

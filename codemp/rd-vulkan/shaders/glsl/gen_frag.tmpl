@@ -563,16 +563,17 @@ void main() {
 		#ifdef VK_DLIGHT_GPU
 			// lamp tiers: on lightmapped surfaces the lamps' light is baked; live lamps add
 			// their highlights inside the baked lamp shadow masks (their own descriptor set).
-			// The mask image holds two layers of four channels, one above the other: each
-			// lookup stays half a pixel inside its own half, so the two never blend.
-			vec4 devoMask = vec4( 1.0 ), devoMask2 = vec4( 1.0 );
+			// The mask image holds three layers of four channels, one above the other: each
+			// lookup stays half a pixel inside its own third, so they never blend.
+			vec4 devoMask = vec4( 1.0 ), devoMask2 = vec4( 1.0 ), devoMask3 = vec4( 1.0 );
 			bool devoMaskMode = false;
 			#if defined(USE_LIGHTMAP) && defined(USE_TX1)
 				if ( ( devoLive || devoLow ) && u_lights.devo_shadow_offset.w > 0.5 ) {
-					float half_h = max( float( textureSize( devo_mask_texture, 0 ).y ) * 0.5, 1.0 );
-					float v = clamp( frag_tex_coord1.y, 0.5 / half_h, 1.0 - 0.5 / half_h ) * 0.5;
+					float layer_h = max( float( textureSize( devo_mask_texture, 0 ).y ) / 3.0, 1.0 );
+					float v = clamp( frag_tex_coord1.y, 0.5 / layer_h, 1.0 - 0.5 / layer_h ) / 3.0;
 					devoMask = texture( devo_mask_texture, vec2( frag_tex_coord1.x, v ) );
-					devoMask2 = texture( devo_mask_texture, vec2( frag_tex_coord1.x, v + 0.5 ) );
+					devoMask2 = texture( devo_mask_texture, vec2( frag_tex_coord1.x, v + 1.0 / 3.0 ) );
+					devoMask3 = texture( devo_mask_texture, vec2( frag_tex_coord1.x, v + 2.0 / 3.0 ) );
 					devoMaskMode = true;
 					// (the masks' channel 3 - the first layer's alpha - holds the contact shadows;
 					// they darken the baked light only, the live light stays as in the beta
@@ -590,7 +591,7 @@ void main() {
 				vec3 devoLitColour = diffuse.rgb;
 			#endif
 			devoDyn = CalcDynamicLightContribution(roughness, N, E, u_camera.viewOrigin.xyz, viewDir, NE, devoLitColour, specular.rgb, var_Normal.xyz,
-				devoSunVis, devoLive && devoAllowed, devoMask, devoMask2, devoMaskMode, devoLowSurface) * devoContact;
+				devoSunVis, devoLive && devoAllowed, devoMask, devoMask2, devoMask3, devoMaskMode, devoLowSurface) * devoContact;
 			out_color.rgb += devoDyn;
 			// a mover's shadow subtracts baked lamp light, so stop at black
 			out_color.rgb = max( out_color.rgb, vec3( 0.0 ) );

@@ -173,7 +173,7 @@ struct dgLiveLighting {
 	*/
 	bool					lampsBaked = false;
 	std::vector<uint8_t>	lampMask;
-	static const int		maskLayers = 2;	// RGBA layers in lampMask (4 channels each)
+	static const int		maskLayers = 3;	// RGBA layers in lampMask (4 channels each; channel 3 holds the contact shadows)
 	bool					hasSun = false;
 	float					sunDir[3] = { 0, 0, 1 };	// towards the sun
 	float					sunRgb[3] = { 0, 0, 0 };	// calibrated: light = sunRgb * cosR when lit

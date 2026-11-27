@@ -1400,6 +1400,9 @@ int R_DevoGI_LampShadowViews( viewParms_t *out, int maxViews )
 // four channels at a time, while they wait to be uploaded next to the lightmaps;
 // NULL when there are none. The renderer stacks the layers in one image: layer 0 on
 // top, layer 1 below (see R_LoadLightmaps).
+// (tr_bsp.cpp stacks DEVO_MASK_LAYERS of them, and the shader reads three)
+static_assert( dgLiveLighting::maskLayers == 3, "the lamp masks have three layers" );
+
 const byte *R_DevoGI_LampMask( int page, int size, int layer )
 {
 	const bool liveMasks = gi_liveActive && gi_live.lampsBaked && size == gi_livePageSize;
@@ -1506,7 +1509,7 @@ void R_DevoGI_FillLights( const trRefdef_t *refdef, vkUniformLight_t *u )
 	for ( uint32_t i = 0; i < u->num_lights; i++ ) {
 		const int k = lampSlot( u->light[i].origin );
 		if ( k >= 0 )
-			u->light[i].origin[3] = 100.0f * ( k + 1 );
+			u->light[i].origin[3] = 1000.0f * ( k + 1 );
 	}
 
 	// the sun's real-time shadow maps, when both cascades have been drawn
@@ -1542,7 +1545,7 @@ void R_DevoGI_FillLights( const trRefdef_t *refdef, vkUniformLight_t *u )
 			vkUniformLightEntry_t &e = u->light[u->num_lights++];
 			VectorCopy( fx.origin, e.origin );
 			const bool area = fx.halfU > 0 || fx.halfV > 0;
-			e.origin[3] = ( area ? 1.0f : 2.0f ) + 10.0f * ( fx.maskChannel + 1 ) + ( slot >= 0 ? 100.0f * ( slot + 1 ) : 0.0f );
+			e.origin[3] = ( area ? 1.0f : 2.0f ) + 10.0f * ( fx.maskChannel + 1 ) + ( slot >= 0 ? 1000.0f * ( slot + 1 ) : 0.0f );
 			VectorScale( fx.rgb, shift, e.color );
 			e.radius = fx.reach;
 			VectorCopy( fx.normal, e.normal );
@@ -1686,10 +1689,10 @@ void R_DevoGI_FillLights( const trRefdef_t *refdef, vkUniformLight_t *u )
 		// lamp tiers: its channel in the baked lamp shadow masks, as type + 10 * ( channel + 1 )
 		if ( gi_live.lampsBaked && fx.maskChannel >= 0 && fx.maskChannel < dgLiveLighting::maskLayers * 4 )
 			e.origin[3] += 10.0f * ( fx.maskChannel + 1 );
-		// near-lamp shadows: its slot, as + 100 * ( slot + 1 )
+		// near-lamp shadows: its slot, as + 1000 * ( slot + 1 ) (above the channels: up to 12 * 10)
 		const int slot = lampSlot( fx.origin );
 		if ( slot >= 0 )
-			e.origin[3] += 100.0f * ( slot + 1 );
+			e.origin[3] += 1000.0f * ( slot + 1 );
 		VectorScale( fx.rgb, shift * fade, e.color );
 		e.radius = fx.reach;
 		VectorCopy( fx.normal, e.normal );

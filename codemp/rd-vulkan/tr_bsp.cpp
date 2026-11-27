@@ -34,6 +34,8 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 static const imgFlags_t lightmapFlags = IMGFLAG_NOLIGHTSCALE | IMGFLAG_NO_COMPRESSION | IMGFLAG_LIGHTMAP | IMGFLAG_NOSCALE | IMGFLAG_CLAMPTOEDGE;
 // DevoGI lamp shadow masks: plain data next to the lightmaps, not light (no light scaling)
 #define DEVO_MASK_FLAGS ( IMGFLAG_NOLIGHTSCALE | IMGFLAG_NO_COMPRESSION | IMGFLAG_NOSCALE | IMGFLAG_CLAMPTOEDGE )
+// the lamp shadow masks' RGBA layers (dgLiveLighting::maskLayers), stacked in one image
+#define DEVO_MASK_LAYERS	3
 
 /*
 
@@ -469,8 +471,8 @@ static	void R_LoadLightmaps( world_t &worldData, lump_t *l, lump_t *surfs ) {
 			}
 
 			// DevoGI live lighting: the lamps' shadow masks, laid out exactly like the
-			// lightmap atlas - twice: channels 0-3 on top, channels 4-7 below (filled
-			// page by page below)
+			// lightmap atlas - once per layer: channels 0-3 on top, 4-7 below them, 8-11
+			// below those (filled page by page below)
 			// (low spec: the masks are half the lightmaps' size, so is their atlas - each
 			// page keeps the same relative place, which is all the shader looks at)
 			const int maskScale = R_DevoGI_LampMaskScale( lightmapSize );
@@ -480,7 +482,7 @@ static	void R_LoadLightmaps( world_t &worldData, lump_t *l, lump_t *surfs ) {
 					va("_devomaskatlas%d", i),
 					NULL,
 					tr.lightmapAtlasSize[0] / maskScale,
-					tr.lightmapAtlasSize[1] / maskScale * 2,
+					tr.lightmapAtlasSize[1] / maskScale * DEVO_MASK_LAYERS,
 					DEVO_MASK_FLAGS,
 					0, 0 );
 			}
@@ -694,29 +696,34 @@ static	void R_LoadLightmaps( world_t &worldData, lump_t *l, lump_t *surfs ) {
 						textureInternalFormat, 0 );
 
 				// DevoGI live lighting: this page's lamp shadow masks (the same size and place
-				// as the lightmap), two RGBA layers of four channels: layer 0 goes on top,
-				// layer 1 right below it (in the atlas: one atlas height lower)
+				// as the lightmap), RGBA layers of four channels, one below the other: layer 0
+				// on top (in the atlas: each layer one atlas height lower)
 				const int maskScale = R_DevoGI_LampMaskScale( lightmapWidth );
 				const int maskW = lightmapWidth / maskScale, maskH = lightmapHeight / maskScale;
-				const byte *devoMask0 = R_DevoGI_LampMask( i, maskW, 0 );
-				const byte *devoMask1 = R_DevoGI_LampMask( i, maskW, 1 );
-				if ( devoMask0 && devoMask1 ) {
+				const byte *devoMaskLayer[DEVO_MASK_LAYERS];
+				bool haveMasks = true;
+				for ( int layer = 0; layer < DEVO_MASK_LAYERS; layer++ ) {
+					devoMaskLayer[layer] = R_DevoGI_LampMask( i, maskW, layer );
+					haveMasks = haveMasks && devoMaskLayer[layer] != NULL;
+				}
+				if ( haveMasks ) {
 					const int layerBytes = maskW * maskH * 4;
 					if ( tr.worldInternalLightmapping ) {
 						image_t *mask = tr.lightmaps[lightmapnum]->devoMask;
 						if ( mask && layerBytes <= imageSize ) {
-							Com_Memcpy( image, devoMask0, layerBytes );
-							vk_upload_image_data( mask, xoff / maskScale, yoff / maskScale, maskW, maskH, 1, image, layerBytes, qtrue );
-							Com_Memcpy( image, devoMask1, layerBytes );
-							vk_upload_image_data( mask, xoff / maskScale, yoff / maskScale + tr.lightmapAtlasSize[1] / maskScale, maskW, maskH, 1, image, layerBytes, qtrue );
+							for ( int layer = 0; layer < DEVO_MASK_LAYERS; layer++ ) {
+								Com_Memcpy( image, devoMaskLayer[layer], layerBytes );
+								vk_upload_image_data( mask, xoff / maskScale, yoff / maskScale + layer * ( tr.lightmapAtlasSize[1] / maskScale ),
+									maskW, maskH, 1, image, layerBytes, qtrue );
+							}
 						}
 					} else {
-						byte *both = (byte *)Z_Malloc( layerBytes * 2, TAG_TEMP_WORKSPACE, qfalse );
-						Com_Memcpy( both, devoMask0, layerBytes );
-						Com_Memcpy( both + layerBytes, devoMask1, layerBytes );
-						tr.lightmaps[i]->devoMask = R_CreateImage( va( "*devomask%d", i ), both,
-							maskW, maskH * 2, DEVO_MASK_FLAGS, 0, 0 );
-						Z_Free( both );
+						byte *all = (byte *)Z_Malloc( layerBytes * DEVO_MASK_LAYERS, TAG_TEMP_WORKSPACE, qfalse );
+						for ( int layer = 0; layer < DEVO_MASK_LAYERS; layer++ )
+							Com_Memcpy( all + layer * layerBytes, devoMaskLayer[layer], layerBytes );
+						tr.lightmaps[i]->devoMask = R_CreateImage( va( "*devomask%d", i ), all,
+							maskW, maskH * DEVO_MASK_LAYERS, DEVO_MASK_FLAGS, 0, 0 );
+						Z_Free( all );
 					}
 				}
 			}
