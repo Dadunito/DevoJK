@@ -1595,11 +1595,47 @@
 		}
 		itemDef
 		{
+			name				dvj_r_devoGI_halo
+			type				ITEM_TYPE_SLIDER
+			group				page_devogi
+			text				"Lamp halos"
+			rect				326 273 290 12
+			textalign			ITEM_ALIGN_RIGHT
+			textalignx			167
+			textaligny			-3
+			font				2
+			textscale			0.55
+			forecolor			1 .682 0 1
+			descText			"High spec: the soft glow in the air around every live lamp, in its colour. 0 = off. No rebake needed."
+			visible				0
+			cvarfloat			"r_devoGI_halo" 1.0 0.0 3.0
+			action { play "sound/interface/button1.wav" }
+		}
+		itemDef
+		{
+			name				dvj_r_devoGI_haze
+			type				ITEM_TYPE_SLIDER
+			group				page_devogi
+			text				"Room haze"
+			rect				326 286 290 12
+			textalign			ITEM_ALIGN_RIGHT
+			textalignx			167
+			textaligny			-3
+			font				2
+			textscale			0.55
+			forecolor			1 .682 0 1
+			descText			"A faint haze of the room's own light that thickens with distance: a red room gets a red haze, a dark corridor stays clear. 0 = off. No rebake needed."
+			visible				0
+			cvarfloat			"r_devoGI_haze" 1.0 0.0 3.0
+			action { play "sound/interface/button1.wav" }
+		}
+		itemDef
+		{
 			name				dvj_cg_saberTrail
 			type				ITEM_TYPE_MULTI
 			group				page_devogi
 			text				"Saber trail"
-			rect				326 273 290 12
+			rect				326 299 290 12
 			textalign			ITEM_ALIGN_RIGHT
 			textalignx			167
 			textaligny			-3
@@ -1618,7 +1654,7 @@
 			type				ITEM_TYPE_SLIDER
 			group				page_devogi
 			text				"Saber trail length"
-			rect				326 286 290 12
+			rect				326 312 290 12
 			textalign			ITEM_ALIGN_RIGHT
 			textalignx			167
 			textaligny			-3
@@ -1636,7 +1672,7 @@
 			type				ITEM_TYPE_SLIDER
 			group				page_devogi
 			text				"SFX saber core"
-			rect				326 299 290 12
+			rect				326 325 290 12
 			textalign			ITEM_ALIGN_RIGHT
 			textalignx			167
 			textaligny			-3
@@ -1654,7 +1690,7 @@
 			type				ITEM_TYPE_SLIDER
 			group				page_devogi
 			text				"SFX saber glow width"
-			rect				326 312 290 12
+			rect				326 338 290 12
 			textalign			ITEM_ALIGN_RIGHT
 			textalignx			167
 			textaligny			-3
@@ -1672,7 +1708,7 @@
 			type				ITEM_TYPE_SLIDER
 			group				page_devogi
 			text				"SFX saber glow strength"
-			rect				326 325 290 12
+			rect				326 351 290 12
 			textalign			ITEM_ALIGN_RIGHT
 			textalignx			167
 			textaligny			-3
@@ -1690,7 +1726,7 @@
 			type				ITEM_TYPE_MULTI
 			group				page_devogi
 			text				"Speed trail"
-			rect				326 338 290 12
+			rect				326 364 290 12
 			textalign			ITEM_ALIGN_RIGHT
 			textalignx			167
 			textaligny			-3

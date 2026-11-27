@@ -72,6 +72,8 @@ static cvar_t *r_devoGI_liveBounces;
 static cvar_t *r_devoGI_liveSky;
 static cvar_t *r_devoGI_sunShadow;
 static cvar_t *r_devoGI_movers;
+static cvar_t *r_devoGI_halo;
+static cvar_t *r_devoGI_haze;
 static cvar_t *r_devoGI_sunStrength;
 static cvar_t *r_devoGI_lowShadows;
 static cvar_t *r_devoGI_sunShadowSize;
@@ -108,6 +110,8 @@ void R_DevoGI_Register( void )
 	r_devoGI_live			= ri.Cvar_Get( "r_devoGI_live",			"0",	CVAR_ARCHIVE | CVAR_LATCH, "DevoGI performance mode\n 0: low spec - everything baked, fastest\n 1: high spec - live sun and light sources with real-time shadows, only bounce light is baked" );
 	r_devoGI_prebake		= ri.Cvar_Get( "r_devoGI_prebake",		"1",	CVAR_ARCHIVE, "DevoGI: bake a map's lighting in the game when it has none yet (0 = never bake in the game, use the Precompile tool; maps without a baked file keep their original lighting)" );
 	r_devoGI_prebakeSet		= ri.Cvar_Get( "r_devoGI_prebakeSet",	"0",	CVAR_ARCHIVE, "DevoGI: which versions to bake when a map loads\n 0: only the one the current performance mode needs\n 1: high spec too\n 2: low spec too\n 3: both, so switching mode never waits" );
+	r_devoGI_halo			= ri.Cvar_Get( "r_devoGI_halo",			"1",	CVAR_ARCHIVE, "Light in the air: the soft glow hanging in the air around every live lamp, in its colour (0 = off, 2 = twice as strong)" );
+	r_devoGI_haze			= ri.Cvar_Get( "r_devoGI_haze",			"1",	CVAR_ARCHIVE, "Light in the air: a faint haze of the room's own light that thickens with distance - a red room gets a red haze, a dark corridor stays clear (0 = off, 2 = twice as thick)" );
 	r_devoGI_movers			= ri.Cvar_Get( "r_devoGI_movers",		"1",	CVAR_ARCHIVE, "Lifts, doors, trains and other moving parts of the map are lit like the map itself: material maps, the live sun and lamps, and players' shadows on them (0 = only their texture and lightmap, as before)" );
 	r_devoGI_sunShadow		= ri.Cvar_Get( "r_devoGI_sunShadow",	"1",	CVAR_ARCHIVE, "DevoGI live lighting: real-time sun shadows from everything, players and moving objects included (0 = only the baked sun shadows)" );
 	r_devoGI_sunStrength	= ri.Cvar_Get( "r_devoGI_sunStrength",	"1",	CVAR_ARCHIVE, "DevoGI live lighting (high spec): strength of the live sun, 1 = as baked (no rebake needed)" );
@@ -1392,6 +1396,15 @@ void R_DevoGI_FillLights( const trRefdef_t *refdef, vkUniformLight_t *u )
 	// must not read the shadow map while it is being drawn
 	if ( backEnd.viewParms.devoShadow )
 		return;
+	// the light in the air (see CalcDevoAirLight and the haze in gen_frag): not in the
+	// cubemaps, or every reflection would carry the haze a second time
+	if ( backEnd.viewParms.targetCube == nullptr ) {
+		// (halos: high spec only - in low spec only a few lamps are in the list)
+		u->devo_air[0] = gi_liveActive ? 0.0025f * Com_Clamp( 0.0f, 4.0f, r_devoGI_halo->value ) : 0.0f;
+		u->devo_air[1] = 0.00025f * Com_Clamp( 0.0f, 4.0f, r_devoGI_haze->value );
+		u->devo_air[2] = Com_Clamp( 0.0f, 0.6f, 0.35f * r_devoGI_haze->value );
+		u->devo_air[3] = 0.0f;
+	}
 	const float shift = R_DevoGI_Shift() / 255.0f;	// lightmap units -> GPU colour
 
 	if ( gi_lowShadows ) {
