@@ -1151,7 +1151,8 @@ int R_DevoGI_LampShadowViews( viewParms_t *out, int maxViews )
 				return;
 			itemsOnly = true;
 		}
-		if ( !R_inPVS( tr.refdef.vieworg, origin, NULL ) && !R_inPVS( tr.refdef.vieworg, nearCam, NULL ) )
+		// (vis only for lights without a mask, as for the live lamps - see R_DevoGI_FillLights)
+		if ( !masked && !R_inPVS( tr.refdef.vieworg, origin, NULL ) && !R_inPVS( tr.refdef.vieworg, nearCam, NULL ) )
 			return;
 		// (where the camera looks doesn't matter, as in the beta 0.0.1 release: a light
 		// dropped for lying outside the view made the shadows pop in and out as the camera
@@ -1592,7 +1593,15 @@ void R_DevoGI_FillLights( const trRefdef_t *refdef, vkUniformLight_t *u )
 		// lamp chosen by the view frustum switched on as the player turned round a corner
 		// and its corridor came into view (a pop). Lamps behind the camera keep their
 		// place, and the strongest for their distance win
-		if ( !R_inPVS( refdef->vieworg, fx.origin, NULL ) )
+		/*
+		The map's visibility (vis) from the camera only decides for a lamp without a
+		mask: nothing else would stop its light at walls. A lamp with a mask has its
+		walls baked into it - and asking vis switched its light off whenever the camera
+		stepped behind a wall (its middle dropped out of what the camera's spot can see)
+		and on again when it peeked out: coloured lamps, drawn live in full, came and
+		went with every corner.
+		*/
+		if ( fx.maskChannel < 0 && !R_inPVS( refdef->vieworg, fx.origin, NULL ) )
 			continue;	// in a part of the map the camera can't see
 		const float power = Q_max( fx.rgb[0], Q_max( fx.rgb[1], fx.rgb[2] ) );
 		float score = power / ( d2 + 128.0f * 128.0f );
