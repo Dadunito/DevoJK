@@ -601,7 +601,11 @@ void main() {
 		// reaches the surface is left alone up to 170 lightmap steps and rolls off smoothly
 		// towards 255 above that.
 		if ( devoLive && devoAllowed && u_lights.devo_sun_color.w > 0.0 ) {
-			vec3 surf = max( diffuse.rgb, vec3( 0.04 ) );
+			// (measured against the colour the light is drawn with: on a metal 'diffuse' is
+			// nearly black, which made every lit pixel look far over-bright - the roll-off
+			// then squashed metal floors dark and flat, and the characters' shadows on them
+			// all but vanished)
+			vec3 surf = max( bakedAlbedo, vec3( 0.04 ) );
 			float incident = max( out_color.r / surf.r, max( out_color.g / surf.g, out_color.b / surf.b ) ) / u_lights.devo_sun_color.w;
 			const float knee = 170.0, room = 85.0;
 			if ( incident > knee )

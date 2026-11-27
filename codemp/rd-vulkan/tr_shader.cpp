@@ -4363,6 +4363,32 @@ shader_t *FinishShader( void )
 		memset( &stages[MAX_SHADER_STAGES - 1], 0, sizeof( shaderStage_t ) );
 	}
 
+	/*
+	DevoJK: the old fake shine. A lightmapped surface with an extra stage that blends a
+	fixed "environment" picture over it (tcGen environment: shiny floors and metal) gets
+	a real reflection of the room around it instead - the cubemap, through the lit stage
+	with a polished finish (see devoGloss in vk_shade_geometry). The picture stage is
+	left out.
+	*/
+	if ( r_cubeMapping && r_cubeMapping->integer && shader.lightmapIndex[0] >= 0 ) {
+		bool lightmapped = false;
+		for ( int s = 0; s < MAX_SHADER_STAGES && stages[s].active; s++ )
+			if ( stages[s].bundle[0].isLightmap || stages[s].bundle[1].isLightmap )
+				lightmapped = true;
+		for ( int s = 1; lightmapped && s < MAX_SHADER_STAGES && stages[s].active; ) {
+			const shaderStage_t *st = &stages[s];
+			const bool shine = st->bundle[0].tcGen == TCGEN_ENVIRONMENT_MAPPED && !st->bundle[0].isLightmap
+				&& !st->glow && ( st->stateBits & ( GLS_SRCBLEND_BITS | GLS_DSTBLEND_BITS ) ) != 0;
+			if ( !shine ) {
+				s++;
+				continue;
+			}
+			memmove( &stages[s], &stages[s + 1], sizeof( shaderStage_t ) * ( MAX_SHADER_STAGES - s - 1 ) );
+			memset( &stages[MAX_SHADER_STAGES - 1], 0, sizeof( shaderStage_t ) );
+			shader.devoGloss = qtrue;
+		}
+	}
+
 	//
 	// set sky stuff appropriate
 	//
@@ -4868,8 +4894,10 @@ shader_t *FinishShader( void )
 
 			if ( def.shader_type >= TYPE_GENERIC_BEGIN  )
 			{
-				if ( pStage->numTexBundles > 1 && pStage->bundle[1].isLightmap && !pStage->bundle[0].isLightmap )
+				if ( pStage->numTexBundles > 1 && pStage->bundle[1].isLightmap && !pStage->bundle[0].isLightmap ) {
 					def.vk_light_flags |= LIGHTDEF_USE_LIGHTMAP;
+					pStage->devoGloss = shader.devoGloss;	// the room's reflection in place of the old shine
+				}
 
 				else if ( pStage->bundle[0].rgbGen == CGEN_LIGHTING_DIFFUSE ||
 						  pStage->bundle[0].rgbGen == CGEN_LIGHTING_DIFFUSE_ENTITY )

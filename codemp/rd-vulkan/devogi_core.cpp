@@ -330,7 +330,7 @@ static_assert( sizeof( dsurface_t ) == 148, "dsurface_t must match the BSP file"
 #include <vector>
 
 // Bump this whenever the bake changes in a way that should invalidate old bake files.
-#define DEVOGI_VERSION		34
+#define DEVOGI_VERSION		35
 
 #define DEVOGI_BSP_LM_SIZE	128			// lightmap page size stored in every Q3/JA BSP
 #define DEVOGI_LM_SIZE		gi_lmSize	// page size we are baking right now (128 * scale)
@@ -2901,6 +2901,13 @@ static void gi_direct_point( const giBake &bake, const giLightGrid &grid, const 
 				gvec3 et, eb;
 				if ( lt.size > 0 )
 					gi_basis( lt.normal, et, eb );
+				else {
+					// a point light (a light entity) is taken to be 24 units across, facing this
+					// spot, like the lamp masks: its wall shadows get a soft border, not a hard line
+					gi_basis( L, et, eb );
+					samples = 9;
+				}
+				const float pointSoft = 24.0f;
 				// shadow rays end this close to the lamp: samples on the real glowing
 				// rectangle sit just 1 unit off its surface, so only rounding is skipped.
 				// (A lamp without a known shape is sampled on a square 4 units out, whose
@@ -2916,6 +2923,8 @@ static void gi_direct_point( const giBake &bake, const giLightGrid &grid, const 
 						target = lt.rectCentre + lt.normal * 1.0f + lt.axisU * ( jx * 2.0f * lt.halfU ) + lt.axisV * ( jy * 2.0f * lt.halfV );
 					else if ( lt.size > 0 )
 						target += et * ( jx * lt.size ) + eb * ( jy * lt.size );
+					else
+						target += et * ( jx * pointSoft ) + eb * ( jy * pointSoft );
 					const gvec3 so = origin( ux, uy );
 					gvec3 Ls = target - so;
 					const float ds2 = gdot( Ls, Ls );
@@ -2946,8 +2955,8 @@ static void gi_direct_point( const giBake &bake, const giLightGrid &grid, const 
 					for ( int s = 0; s < 4; s++, taken++ ) {
 						const float qx = ( ( s & 1 ) + gi_rand( rng ) ) * 0.5f - 0.5f;
 						const float qy = ( ( s >> 1 ) + gi_rand( rng ) ) * 0.5f - 0.5f;
-						const float jx = lt.size > 0 ? ( ( ( s >> 1 ) ^ 1 ) + gi_rand( rng ) ) * 0.5f - 0.5f : 0.0f;
-						const float jy = lt.size > 0 ? ( ( s & 1 ) + gi_rand( rng ) ) * 0.5f - 0.5f : 0.0f;
+						const float jx = ( ( ( s >> 1 ) ^ 1 ) + gi_rand( rng ) ) * 0.5f - 0.5f;
+						const float jy = ( ( s & 1 ) + gi_rand( rng ) ) * 0.5f - 0.5f;
 						lampSample( qx, qy, jx, jy, sum, all, vis, tested );
 					}
 				}
@@ -2961,8 +2970,8 @@ static void gi_direct_point( const giBake &bake, const giLightGrid &grid, const 
 						const int t = (int)( ( (uint32_t)s * 7u + shuffle ) % (uint32_t)samples );
 						const float ux = ( ( t % strata ) + gi_rand( rng ) ) / strata - 0.5f;
 						const float uy = ( ( ( t / strata ) % strata ) + gi_rand( rng ) ) / strata - 0.5f;
-						const float jx = lt.size > 0 ? ( ( s % strata ) + gi_rand( rng ) ) / strata - 0.5f : 0.0f;
-						const float jy = lt.size > 0 ? ( ( ( s / strata ) % strata ) + gi_rand( rng ) ) / strata - 0.5f : 0.0f;
+						const float jx = ( ( s % strata ) + gi_rand( rng ) ) / strata - 0.5f;
+						const float jy = ( ( ( s / strata ) % strata ) + gi_rand( rng ) ) / strata - 0.5f;
 						lampSample( ux, uy, jx, jy, sum, all, vis, tested );
 					}
 				}
@@ -3819,6 +3828,11 @@ static void gi_direct_gpu( const giBake &bake, const giLightGrid &grid, EMIT emi
 				gvec3 et, eb;
 				gi_basis( lt.normal, et, eb );
 				target += et * ( jx * lt.size ) + eb * ( jy * lt.size );
+			} else {
+				// a point light: 24 units across, facing the texel (see gi_direct_point)
+				gvec3 et, eb;
+				gi_basis( gnorm( lt.origin - tx.pos ), et, eb );
+				target += et * ( jx * 24.0f ) + eb * ( jy * 24.0f );
 			}
 			const gvec3 &so = startAt( b, p.texel, ux, uy );
 			gvec3 Ls = target - so;
@@ -3854,7 +3868,7 @@ static void gi_direct_gpu( const giBake &bake, const giLightGrid &grid, EMIT emi
 			pair_t &p = b.pairs[pi];
 			const devoLight_t &lt = gi_lights[p.light];
 			const giTexel &tx = bake.texels[b.first + p.texel];
-			int samples = 4;
+			int samples = lt.size > 0 ? 4 : 9;
 			if ( lt.size > 0 ) {
 				const gvec3 L = lt.origin - ( tx.pos + tx.faceNormal );
 				const float d = sqrtf( gdot( L, L ) );
@@ -3869,8 +3883,8 @@ static void gi_direct_gpu( const giBake &bake, const giLightGrid &grid, EMIT emi
 				const int t = (int)( ( (uint32_t)s * 7u + shuffle ) % (uint32_t)samples );
 				const float ux = ( ( t % strata ) + gi_rand( rng ) ) / strata - 0.5f;
 				const float uy = ( ( ( t / strata ) % strata ) + gi_rand( rng ) ) / strata - 0.5f;
-				const float jx = lt.size > 0 ? ( ( s % strata ) + gi_rand( rng ) ) / strata - 0.5f : 0.0f;
-				const float jy = lt.size > 0 ? ( ( ( s / strata ) % strata ) + gi_rand( rng ) ) / strata - 0.5f : 0.0f;
+				const float jx = ( ( s % strata ) + gi_rand( rng ) ) / strata - 0.5f;
+				const float jy = ( ( ( s / strata ) % strata ) + gi_rand( rng ) ) / strata - 0.5f;
 				lampSample( b, pi, ux, uy, jx, jy );
 			}
 		};
@@ -3953,8 +3967,8 @@ static void gi_direct_gpu( const giBake &bake, const giLightGrid &grid, EMIT emi
 					for ( int s = 0; s < 4; s++, b.pairs[pi].taken++ ) {
 						const float qx = ( ( s & 1 ) + gi_rand( b.rng[t] ) ) * 0.5f - 0.5f;
 						const float qy = ( ( s >> 1 ) + gi_rand( b.rng[t] ) ) * 0.5f - 0.5f;
-						const float jx = lt.size > 0 ? ( ( ( s >> 1 ) ^ 1 ) + gi_rand( b.rng[t] ) ) * 0.5f - 0.5f : 0.0f;
-						const float jy = lt.size > 0 ? ( ( s & 1 ) + gi_rand( b.rng[t] ) ) * 0.5f - 0.5f : 0.0f;
+						const float jx = ( ( ( s >> 1 ) ^ 1 ) + gi_rand( b.rng[t] ) ) * 0.5f - 0.5f;
+						const float jy = ( ( s & 1 ) + gi_rand( b.rng[t] ) ) * 0.5f - 0.5f;
 						lampSample( b, pi, qx, qy, jx, jy );
 					}
 				}
@@ -5017,7 +5031,7 @@ static void gi_build_lamp_masks( const giBake &bake, dgLiveLighting &live ) {
 					// strip cast razor-sharp wall shadows, a hard line across the floor in its
 					// live highlight. A little size gives every wall shadow a soft border that
 					// widens with the distance from the wall's edge, as a real lamp's does
-					const float soft = 12.0f;
+					const float soft = 24.0f;
 					const float gx = ( ( s % 4 ) + 0.5f ) / 4.0f * 2.0f - 1.0f;
 					const float gy = ( ( s / 4 ) + 0.5f ) / 4.0f * 2.0f - 1.0f;
 					gvec3 target = l.c;
@@ -6134,6 +6148,10 @@ static bool gi_parse_light_shader( const char *shaderName, giLightShader &ls ) {
 			ls.value = g_set.glow * brightness * ( m / cm );
 			ls.subdivide = 32.0f;	// small fixtures: small patches
 			ls.color = tinted * ( 1.0f / m );
+			// a stage that draws the lamp glowing says the lamp is on: like q3map_surfacelight,
+			// matching the original may make it brighter, never dimmer than the shared strength
+			// (the original's dim hand-placed lights left wall lamps lighting almost nothing)
+			ls.declared = true;
 			return true;
 		}
 		/*

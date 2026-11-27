@@ -2953,6 +2953,12 @@ void RB_StageIteratorGeneric( void )
 				uniform_global.specularScale[2] =
 				uniform_global.specularScale[3] = 1.0f;
 				uniform_global.specularScale[1] = 0.5f;
+				if ( pStage->devoGloss ) {
+					// DevoJK: once an old environment-map shine stage: polished, so the
+					// room's reflection (the cubemap) shows instead of the fixed picture
+					uniform_global.specularScale[3] = 0.22f;	// roughness
+					uniform_global.specularScale[1] = 1.0f;		// reflectance
+				}
 			}
 
 			if ( !has_cubemap || backEnd.viewParms.targetCube != nullptr )
