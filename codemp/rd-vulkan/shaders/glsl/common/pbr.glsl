@@ -190,27 +190,6 @@
 			return sum / 16.0;
 		}
 
-		// the same, softer: 5 x 5 lookups three pixels apart - a penumbra a dozen shadow
-		// pixels wide (for the shadows on the level, see CalcDevoSunShadow)
-		float DevoSunShadowCascadeSoft( in mat4 mvp, in float cascade, in vec3 p )
-		{
-			vec4 clip = mvp * vec4( p, 1.0 );
-			vec3 ndc = clip.xyz / clip.w;
-			if ( max( abs( ndc.x ), abs( ndc.y ) ) >= 0.98 || ndc.z <= 0.0 || ndc.z >= 1.0 )
-				return -1.0;
-			vec4 params = u_lights.devo_shadow_params;
-			vec2 uv = vec2( ( ndc.x * 0.5 + 0.5 + cascade ) * 0.5,
-				( ndc.y * 0.5 + 0.5 ) * ( 0.5 / params.y ) * params.z );
-			// (kept inside this cascade's part of the image)
-			vec2 lo = vec2( cascade * 0.5, 0.0 ) + params.yz;
-			vec2 hi = vec2( cascade * 0.5 + 0.5, ( 0.5 / params.y ) * params.z ) - params.yz;
-			float sum = 0.0;
-			for ( int y = 0; y < 5; y++ )
-				for ( int x = 0; x < 5; x++ )
-					sum += texture( devo_shadow_map, vec3( clamp( uv + ( vec2( x, y ) - 2.0 ) * 3.0 * params.yz, lo, hi ), ndc.z ) );
-			return sum / 25.0;
-		}
-
 		float CalcDevoSunShadow( in vec3 position, in vec3 vertexNormal, in vec3 sunDir, in float bakedVis, in bool bakedExact )
 		{
 			vec4 params = u_lights.devo_shadow_params;

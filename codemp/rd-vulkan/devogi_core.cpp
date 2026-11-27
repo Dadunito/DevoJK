@@ -331,7 +331,7 @@ static_assert( sizeof( dsurface_t ) == 148, "dsurface_t must match the BSP file"
 #include <vector>
 
 // Bump this whenever the bake changes in a way that should invalidate old bake files.
-#define DEVOGI_VERSION		42
+#define DEVOGI_VERSION		43
 
 #define DEVOGI_BSP_LM_SIZE	128			// lightmap page size stored in every Q3/JA BSP
 #define DEVOGI_LM_SIZE		gi_lmSize	// page size we are baking right now (128 * scale)
@@ -834,13 +834,9 @@ static void gi_build_geometry( giScene &scene, const byte *fileBase, const dhead
 		const giShader &sh = scene.shaders[shaderNum];
 		gs.sky = ( sh.surfaceFlags & SURF_SKY ) != 0;
 		// water, fog, glass and other see-through surfaces let light pass
-		// Doors, lifts and other movers block light too, where they stand in the map: a
-		// closed door keeps a lamp's light in its room (q3map2 let it through, and the
-		// light of a bright room spilled across the doorway into the next). The floor
-		// right under a door is covered by it and takes the light next to it (buried).
 		gs.occluder = !( sh.surfaceFlags & SURF_NODRAW )
-			&& !( sh.contentFlags & ( CONTENTS_WATER | CONTENTS_FOG | CONTENTS_TRANSLUCENT | CONTENTS_LAVA | CONTENTS_SLIME ) );
-		(void)worldFirst; (void)worldCount;
+			&& !( sh.contentFlags & ( CONTENTS_WATER | CONTENTS_FOG | CONTENTS_TRANSLUCENT | CONTENTS_LAVA | CONTENTS_SLIME ) )
+			&& i >= worldFirst && i < worldFirst + worldCount;	// movers don't block light
 
 		const int type = LittleLong( s.surfaceType );
 		const int firstVert = LittleLong( s.firstVert );
@@ -3248,27 +3244,6 @@ static void gi_calibrate( const giBake &bake, const giLightGrid &grid, const std
 	for ( int g = 0; g < baseGroups; g++ )
 		groupScale[g] = (float)typeScale[g];	// (the type groups themselves have no lights now)
 
-	/*
-	A light source whose shader says how bright it is (q3map_surfacelight - lava, light
-	panels) is at least that bright: matching the original level may raise it, never dim
-	it. Where the mappers lit the places around it dimly, matching left lava pools and
-	columns lighting almost nothing.
-	*/
-	{
-		std::vector<char> declared( G, 0 );
-		for ( const devoLight_t &lt : gi_lights )
-			if ( lt.declared && lt.group >= 0 && lt.group < G )
-				declared[lt.group] = 1;
-		int kept = 0;
-		for ( int g = 0; g < G; g++ ) {
-			if ( !declared[g] || g == gi_sunGroup || groupScale[g] >= prior )
-				continue;
-			groupScale[g] = (float)prior;
-			kept++;
-		}
-		if ( kept )
-			dg_print( "DevoGI: %d light groups kept at the strength their shader gives them\n", kept );
-	}
 
 	dg_print( "DevoGI: calibrated %d lamp types and %d lamps from %d samples (shared strength x%.3f): %d lamps brighter than their type, %d dimmer\n",
 		used, numLamps, (int)samples.size(), prior, raised, lowered );
@@ -5060,55 +5035,6 @@ static void gi_build_lamp_masks( const giBake &bake, dgLiveLighting &live ) {
 		}
 	}
 
-	/*
-	4. the empty pixels between the patches of a page take the masks of the pixels next
-	to them (as the lightmaps do, gi_dilate). The GPU blends neighbouring pixels: next to
-	an empty, all-dark pixel a lamp's highlight dropped to nothing along every border of
-	a patch - the polygon edges of a floor broke the lamps' reflections into pieces.
-	*/
-	{
-		const size_t layerBytes = npix * 4;
-		std::vector<char> filled( npix, 0 );
-		for ( size_t q = 0; q < npix; q++ )
-			filled[q] = rep[q] >= 0;
-		for ( int pass = 0; pass < 3; pass++ ) {
-			std::vector<size_t> fillNow;
-			std::vector<uint8_t> values;
-			for ( size_t q = 0; q < npix; q++ ) {
-				if ( filled[q] )
-					continue;
-				const size_t page = q / ( (size_t)bs * bs ), rest = q % ( (size_t)bs * bs );
-				const int y = (int)( rest / bs ), x = (int)( rest % bs );
-				int sum[8] = {}, count = 0;
-				for ( int dy = -1; dy <= 1; dy++ ) {
-					for ( int dx = -1; dx <= 1; dx++ ) {
-						const int nx = x + dx, ny = y + dy;
-						if ( ( !dx && !dy ) || nx < 0 || ny < 0 || nx >= bs || ny >= bs )
-							continue;
-						const size_t o = page * bs * bs + (size_t)ny * bs + nx;
-						if ( !filled[o] )
-							continue;
-						for ( int c = 0; c < 8; c++ )
-							sum[c] += live.lampMask[( c / 4 ) * layerBytes + o * 4 + c % 4];
-						count++;
-					}
-				}
-				if ( !count )
-					continue;
-				fillNow.push_back( q );
-				for ( int c = 0; c < 8; c++ )
-					values.push_back( (uint8_t)( ( sum[c] + count / 2 ) / count ) );
-			}
-			if ( fillNow.empty() )
-				break;
-			for ( size_t k = 0; k < fillNow.size(); k++ ) {
-				const size_t q = fillNow[k];
-				for ( int c = 0; c < 8; c++ )
-					live.lampMask[( c / 4 ) * layerBytes + q * 4 + c % 4] = values[k * 8 + c];
-				filled[q] = 1;
-			}
-		}
-	}
 	dg_print( "DevoGI: lamp shadow masks: %d of %d lamps have a channel\n", withChannel, nf );
 }
 
@@ -5480,39 +5406,16 @@ bool DG_Bake( const char *mapName, const byte *fileBase, const dgSettings &setti
 		*/
 		const float lampBoost = Com_Clamp( 0.25f, 4.0f, g_set.lampBoost );
 		if ( lampBoost != 1.0f ) {
+			const float reachScale = sqrtf( lampBoost );
+			radiusRestore.saved.resize( gi_lights.size() );
+			for ( size_t i = 0; i < gi_lights.size(); i++ ) {
+				radiusRestore.saved[i] = gi_lights[i].radius;
+				gi_lights[i].radius *= reachScale;
+			}
+			gi_build_light_grid( lightGrid );
 			for ( size_t g = 0; g < groupScale.size(); g++ )
 				if ( (int)g != gi_sunGroup )
 					groupScale[g] *= lampBoost;
-		}
-		/*
-		A glowing lamp's reach was set when it was found: where its light, at the strength
-		its shader gives it, drops to one lightmap step. The calibration often makes a lamp
-		several times brighter than that - and its light was still cut off at the old reach,
-		a bright lamp lighting only the wall right around it (a control panel's glow ended
-		a step in front of it). Now the reach follows the calibrated strength (and the
-		lampBoost): out to where the light really fades to one step. Light entities keep
-		the radius the map gives them (and the lampBoost stretch).
-		*/
-		{
-			const float reachScale = sqrtf( lampBoost );
-			radiusRestore.saved.resize( gi_lights.size() );
-			int grown = 0;
-			for ( size_t i = 0; i < gi_lights.size(); i++ ) {
-				devoLight_t &lt = gi_lights[i];
-				radiusRestore.saved[i] = lt.radius;
-				float r = lt.radius * reachScale;
-				if ( lt.shader >= 0 && lt.group >= 0 && lt.group < (int)groupScale.size() ) {
-					const float strong = sqrtf( Q_max( 0.0f, lt.photons * groupScale[lt.group] ) );
-					if ( strong > r ) {
-						r = strong;
-						grown++;
-					}
-				}
-				lt.radius = Com_Clamp( 32.0f, 4096.0f, r );
-			}
-			gi_build_light_grid( lightGrid );
-			if ( grown )
-				dg_print( "DevoGI: %d lamp patches reach further, as far as their calibrated light\n", grown );
 		}
 
 		gi_progress_stage( "Direct light and soft shadows", 0.12f, 0.33f );
@@ -5704,8 +5607,6 @@ bool DG_Bake( const char *mapName, const byte *fileBase, const dgSettings &setti
 	int done = 0;
 	if ( !liveOnly ) {
 		runChain( "Bounce light", bounces, done, bounces );
-		gi_bounce_character( bake, texelPos, bake.indirect, stride * 2 );
-		gi_compose( bake, intensity );
 	} else {
 		// a map without a sun (indoors) has no sun bounce: that chain would bounce nothing
 		const int sunChain = gi_hasSun ? sunBounces : 0;
@@ -5726,12 +5627,19 @@ bool DG_Bake( const char *mapName, const byte *fileBase, const dgSettings &setti
 			gi_wide_soften( bake, texelPos, sunBounce, Com_Clamp( 16.0f, 512.0f, g_set.sunBounceBlur ), stride * 4 );
 		}
 
-		// 1. sky and lamps, without the sun. The coloured lamps are in it too: high spec
-		// draws their direct light live, but their light bounces like any other - a red
-		// lamp under a ledge lights the walls it sees, and through them and the ceiling
-		// the floor below gets its red glow
+		// 1. sky and lamps, without the sun - and without the coloured lamps, which high
+		// spec draws entirely live (none of their light, not even its bounce, is baked)
 		bake.direct = fullDirect;
 		addSun( -1.0f, false );
+		for ( size_t i = 0; i < bake.texels.size() && i < coloredDirect.size(); i++ ) {
+			const giTexel &tx = bake.texels[i];
+			if ( tx.styleValue != 0 )
+				continue;
+			float *px = &bake.direct[( ( (size_t)tx.page * DEVOGI_LM_SIZE + tx.y ) * DEVOGI_LM_SIZE + tx.x ) * 3];
+			px[0] = Q_max( 0.0f, px[0] - coloredDirect[i].x );
+			px[1] = Q_max( 0.0f, px[1] - coloredDirect[i].y );
+			px[2] = Q_max( 0.0f, px[2] - coloredDirect[i].z );
+		}
 		gi_sky.scale = fullSkyScale * Q_max( 0.0f, g_set.liveSky );
 		runChain( "Live bounce light", liveBounces, done, total );
 		gi_sky.scale = fullSkyScale;
@@ -5744,9 +5652,9 @@ bool DG_Bake( const char *mapName, const byte *fileBase, const dgSettings &setti
 		// exposure match, which then darkened all live light, the sun included)
 		const float skyBack = 1.0f / Q_max( 1.0f, g_set.liveSky );
 		std::vector<float> liveLayer = bake.indirect;
-		// the live layer is toned down a touch: with the live sun on top, high spec came
-		// out a little brighter than low spec
-		const float liveTone = 0.84f;
+		// the live layer is toned down a touch: under the live sun, surfaces open to the
+		// whole bright sky (rooftops, tower tops) came out a little too bright
+		const float liveTone = 0.9f;
 		for ( size_t i = 0; i < bake.texels.size(); i++ ) {
 			liveLayer[i * 4 + 0] = ( liveLayer[i * 4 + 0] + sunBounce[i].x ) * liveTone;
 			liveLayer[i * 4 + 1] = ( liveLayer[i * 4 + 1] + sunBounce[i].y ) * liveTone;
@@ -5755,8 +5663,6 @@ bool DG_Bake( const char *mapName, const byte *fileBase, const dgSettings &setti
 			bake.indirect[i * 4 + 1] = bake.indirect[i * 4 + 1] * skyBack + sunBounce[i].y;
 			bake.indirect[i * 4 + 2] = bake.indirect[i * 4 + 2] * skyBack + sunBounce[i].z;
 		}
-		gi_bounce_character( bake, texelPos, liveLayer, stride * 2 );
-		gi_bounce_character( bake, texelPos, bake.indirect, stride * 2 );
 		bake.direct = fullDirect;
 		gi_compose( bake, intensity );
 		bake.indirect.swap( liveLayer );	// the live layer is what gi_build_bounce_maps stores
@@ -5835,7 +5741,7 @@ bool DG_Bake( const char *mapName, const byte *fileBase, const dgSettings &setti
 		(high spec's live sun and lamps sit on bounce light whose occlusion shows clearly;
 		in low spec the same occlusion drowned in the baked direct light).
 		*/
-		const float lowBright = liveOnly ? 1.0f : 1.1f;
+		const float lowBright = 1.0f;	// (no extra brightness, as in the beta 0.0.1 release)
 		const float lowAO = liveOnly ? 0.0f : 0.35f;
 		for ( size_t i = 0; i < bake.texels.size(); i++ ) {
 			const giTexel &tx = bake.texels[i];
@@ -6681,7 +6587,8 @@ void DG_ExtractLights( const char *mapName, const byte *fileBase, const dgSettin
 	std::vector<std::string> modelShaderNames;
 	std::vector<giLightShader> modelShaders;
 	std::vector<giModelTri> modelTris;
-	gi_model_lamps( fileBase, header, modelShaderNames, modelShaders, modelTris );
+	// (lamp models give no light, as in the beta 0.0.1 release: gi_model_lamps is not used)
+	(void)gi_model_lamps;
 	gi_numMapShaders = numShaders;
 	const int numAll = numShaders + (int)modelShaders.size();
 	std::vector<giLightShader> lightShaders( Q_max( 1, numAll ) );
@@ -6755,7 +6662,7 @@ void DG_ExtractLights( const char *mapName, const byte *fileBase, const dgSettin
 					gi_emitTexture[sh] = lightShaders[sh].texture;
 					// as bright as its q3map_surfacelight says: lava (1200) glows four
 					// times as much as the sky would
-					gi_emitScale[sh] = Com_Clamp( 1.0f, 8.0f, lightShaders[sh].value / 300.0f );
+					// (as bright as the sky, as in the beta 0.0.1 release: gi_emitScale stays 1)
 					emits[sh] = 0;
 					numEmitting--;
 				}

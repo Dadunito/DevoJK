@@ -1244,31 +1244,6 @@ static void ParseFace( const dsurface_t *ds, const drawVert_t *verts, msurface_t
 	cv->plane.type = PlaneTypeForNormal( cv->plane.normal );
 	surf->cullinfo.plane = cv->plane;
 
-	/*
-	DevoJK: smooth shading. A face whose vertex normals differ from its plane - a flat
-	piece of a round wall, smoothed by the map compiler (q3map_shadeAngle) or by DevoGI
-	(R_DevoGI_PatchVertexColors) - keeps those normals. The face was drawn with its plane
-	alone, so every piece of a curved wall took the light (a red lamp's, the sun's) as one
-	flat colour with a hard edge to the next, though its tangents already followed the
-	smooth normals.
-	*/
-	if ( !cv->normals ) {
-		bool smooth = false;
-		for ( i = 0; i < numPoints && !smooth; i++ )
-			smooth = DotProduct( cv->points[i] + 3, cv->plane.normal ) < 0.999f;
-		if ( smooth ) {
-			cv->normals = (float *)ri.Hunk_Alloc( numPoints * sizeof( tess.normal[0] ), h_low );
-			for ( i = 0; i < numPoints; i++ ) {
-				vec3_t n;
-				VectorCopy( cv->points[i] + 3, n );
-				if ( VectorNormalize( n ) < 0.5f )
-					VectorCopy( cv->plane.normal, n );
-				VectorCopy( n, cv->normals + i * 4 );
-				cv->normals[i * 4 + 3] = 0.0f;
-			}
-		}
-	}
-
 #ifdef USE_VK_PBR
 	vk_mikkt_bsp_face_generate( cv );
 #endif

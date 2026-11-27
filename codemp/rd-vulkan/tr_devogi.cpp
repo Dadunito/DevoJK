@@ -1573,13 +1573,9 @@ void R_DevoGI_FillLights( const trRefdef_t *refdef, vkUniformLight_t *u )
 		float score = power / ( d2 + 128.0f * 128.0f );
 		/*
 		With more lamps around than the list holds, the ones at the edge of the ranking
-		swapped in and out as the camera moved - each a fade, but a coloured lamp (drawn
-		live in full) visibly blinked. A coloured lamp ranks well ahead of a baked one
-		(whose light stays in the lightmap, only its highlight is live), and a lamp
-		already in the list keeps a clear lead, so it doesn't flip back and forth.
+		swapped in and out as the camera moved. A lamp already in the list keeps a clear
+		lead, so it doesn't flip back and forth.
 		*/
-		if ( gi_live.lampsBaked && DG_FixtureColored( fx ) )
-			score *= 8.0f;
 		if ( i < (int)gi_lightPicked.size() && gi_lightPicked[i] )
 			score *= 2.0f;
 		// a lamp throwing the shadows of what moves this frame is always in the list: its
