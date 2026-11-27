@@ -1578,7 +1578,19 @@ void R_DevoGI_FillLights( const trRefdef_t *refdef, vkUniformLight_t *u )
 		if ( !R_inPVS( refdef->vieworg, fx.origin, NULL ) )
 			continue;	// in a part of the map the camera can't see
 		const float power = Q_max( fx.rgb[0], Q_max( fx.rgb[1], fx.rgb[2] ) );
-		cand.push_back( std::make_pair( power / ( d2 + 128.0f * 128.0f ), i ) );
+		float score = power / ( d2 + 128.0f * 128.0f );
+		/*
+		With more lamps around than the list holds, the ones at the edge of the ranking
+		swapped in and out as the camera moved - each a fade, but a coloured lamp (drawn
+		live in full) visibly blinked. A coloured lamp ranks well ahead of a baked one
+		(whose light stays in the lightmap, only its highlight is live), and a lamp
+		already in the list keeps a clear lead, so it doesn't flip back and forth.
+		*/
+		if ( gi_live.lampsBaked && DG_FixtureColored( fx ) )
+			score *= 8.0f;
+		if ( i < (int)gi_lightPicked.size() && gi_lightPicked[i] )
+			score *= 2.0f;
+		cand.push_back( std::make_pair( score, i ) );
 	}
 	if ( (int)cand.size() > room ) {
 		std::nth_element( cand.begin(), cand.begin() + room, cand.end(),

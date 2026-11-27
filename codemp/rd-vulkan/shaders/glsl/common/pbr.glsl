@@ -224,24 +224,21 @@
 			float farVis = DevoSunShadowCascade( u_lights.devo_shadow_mvp1, 1.0,
 				position + offsetDir * u_lights.devo_shadow_offset.y, edgeFar );
 
-			float nearFade = clamp( ( edgeNear - params.w ) / ( 0.98 - params.w ), 0.0, 1.0 );
-			/*
-			On the level: the live sun shadow of everything around the player - walls onto
-			walls as well as players, items and lifts - exact, over the baked one; beyond the
-			near view, the bake alone. (DevoSunShadowCascadeSoft gives a wider penumbra if
-			the exact one is ever too hard.)
-			*/
-			if ( bakedExact ) {
-				float live = nearVis >= 0.0 ? mix( nearVis, 1.0, nearFade ) : 1.0;
-				return min( bakedVis, live );
-			}
-			// models: the far view (or, beyond it, the probes), the near view on top
+			// (as in the beta 0.0.1 release: the far view out to its own distance, the near
+			// one on top, and on the level the darker of that and the bake - live shadows
+			// reach as far as the far view, and its coarser pixels keep them a little soft)
+			// far cascade, fading into the bake right at its own border
 			float vis = bakedVis;
 			if ( farVis >= 0.0 )
 				vis = mix( farVis, bakedVis, clamp( ( edgeFar - params.w ) / ( 0.98 - params.w ), 0.0, 1.0 ) );
+			// near cascade on top, fading into the far one at its border
 			if ( nearVis >= 0.0 )
-				vis = min( vis, mix( nearVis, 1.0, nearFade ) );
-			return vis;
+				vis = mix( nearVis, vis, clamp( ( edgeNear - params.w ) / ( 0.98 - params.w ), 0.0, 1.0 ) );
+			// On the level itself the baked sun shadow is exact, while the shadow maps look a
+			// little off the surface and can let a strip of sun in at a wall's foot. So the
+			// level keeps its baked shadow and the maps only add what moves. (Models get their
+			// baked value from the coarse probes, so they use the maps as they are.)
+			return bakedExact ? min( vis, bakedVis ) : vis;
 		}
 
 		/*

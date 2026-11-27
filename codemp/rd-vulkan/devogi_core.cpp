@@ -331,7 +331,7 @@ static_assert( sizeof( dsurface_t ) == 148, "dsurface_t must match the BSP file"
 #include <vector>
 
 // Bump this whenever the bake changes in a way that should invalidate old bake files.
-#define DEVOGI_VERSION		40
+#define DEVOGI_VERSION		41
 
 #define DEVOGI_BSP_LM_SIZE	128			// lightmap page size stored in every Q3/JA BSP
 #define DEVOGI_LM_SIZE		gi_lmSize	// page size we are baking right now (128 * scale)
@@ -485,10 +485,9 @@ static inline void gi_sun_disc( float jx, float jy, float &dx, float &dy ) {
 	if ( a == 0.0f && b == 0.0f ) { dx = dy = 0.0f; return; }
 	if ( fabsf( a ) > fabsf( b ) ) { r = a; phi = 0.78539816f * ( b / a ); }
 	else { r = b; phi = 1.57079633f - 0.78539816f * ( a / b ); }
-	// radians: half of 5 degrees. Wider than the real sun (half a degree): a shadow cast
-	// by a wall a few hundred units away gets a soft border a couple of dozen units wide
-	// instead of a razor-sharp line, while a character's shadow at its feet stays crisp
-	const float radius = 0.0436f;
+	// radians: half of 1 degree, as in the beta 0.0.1 release (5 degrees blurred the sun
+	// falling through a square roof opening into a soft blob instead of a clean square)
+	const float radius = 0.0087f;
 	dx = r * cosf( phi ) * radius;
 	dy = r * sinf( phi ) * radius;
 }
