@@ -622,6 +622,21 @@ void main() {
 
 		if ( env_texture_set > -1 ) {
 			vec3 ibl = CalcIBLContribution( roughness, N, E, NE, specular.rgb * AO );
+			// DevoJK: on the map, the baked light lies over everything, reflections included.
+			// The room's reflection (the cubemap) was taken somewhere else, in other light:
+			// added as it is, a metal floor in deep shadow shone as if lit, with a hard edge
+			// where the next floor piece used another cubemap, and no shadow of a player
+			// could show on it. So it fades with the light that really reaches this spot
+			// (baked and live together) - in shadow it goes dark, as the plain texture does.
+			#if defined(USE_LIGHTMAP) || defined(USE_LIGHT_VERTEX)
+			// (glass draws no colour of its own - nothing to measure the light by - and keeps
+			// its reflection)
+			if ( max( bakedAlbedo.r, max( bakedAlbedo.g, bakedAlbedo.b ) ) > 0.02 ) {
+				const vec3 lumaW = vec3( 0.2126, 0.7152, 0.0722 );
+				vec3 incoming = out_color.rgb / max( bakedAlbedo, vec3( 0.04 ) );
+				ibl *= smoothstep( 0.0, 0.35, dot( lumaW, incoming ) );
+			}
+			#endif
 			// DevoJK: see-through materials (glass: a faint colour stage, alpha well below 1)
 			// reflect at full strength - only their own colour is faint. Added to the colour
 			// and blended like it, the reflection faded with the transparency and the glass

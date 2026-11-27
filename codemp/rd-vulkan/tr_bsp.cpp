@@ -24,6 +24,8 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 
 #include "tr_local.h"
 #include "tr_cache.h"
+#include <vector>
+#include <algorithm>
 
 #define JSON_IMPLEMENTATION
 #include "json.h"
@@ -3112,6 +3114,84 @@ static void R_AssignCubemapsToWorldSurfaces( world_t &worldData )
 
 		surf->cubemapIndex = R_CubemapForPoint( surfOrigin );
 		//ri.Printf(PRINT_ALL, "[2] surface %d has cubemap %d\n", i, surf->cubemapIndex);
+	}
+
+	/*
+	DevoJK: one floor, one reflection. A floor (or wall) is made of many flat pieces, and
+	each piece took the cubemap nearest its own middle - two pieces side by side could
+	reflect two different rooms, a hard straight line across the floor where they meet.
+	Pieces that lie in one plane, share one shader and touch now form one group (up to
+	1536 units across), and the whole group takes the cubemap nearest its middle.
+	*/
+	{
+		const int n = (int)worldData.numsurfaces;
+		std::vector<int> parent( n ), faces;
+		std::vector<float> box( (size_t)n * 6 );
+		for ( int s = 0; s < n; s++ ) {
+			parent[s] = s;
+			const msurface_t *ms = &worldData.surfaces[s];
+			if ( !ms->data || *ms->data != SF_FACE || !( ms->cullinfo.type & CULLINFO_BOX ) || ms->cubemapIndex <= 0 )
+				continue;
+			faces.push_back( s );
+			for ( int k = 0; k < 3; k++ ) {
+				box[(size_t)s * 6 + k] = ms->cullinfo.bounds[0][k];
+				box[(size_t)s * 6 + 3 + k] = ms->cullinfo.bounds[1][k];
+			}
+		}
+		auto root = [&]( int a ) { while ( parent[a] != a ) a = parent[a] = parent[parent[a]]; return a; };
+		auto samePlane = [&]( int a, int b ) {
+			const msurface_t *sa = &worldData.surfaces[a], *sb = &worldData.surfaces[b];
+			if ( sa->shader != sb->shader )
+				return false;
+			const cplane_t *pa = &( (const srfSurfaceFace_t *)sa->data )->plane;
+			const cplane_t *pb = &( (const srfSurfaceFace_t *)sb->data )->plane;
+			return DotProduct( pa->normal, pb->normal ) > 0.999f && fabsf( pa->dist - pb->dist ) < 1.0f;
+		};
+		// pieces of one shader next to each other: only those are compared
+		std::sort( faces.begin(), faces.end(), [&]( int a, int b ) {
+			return worldData.surfaces[a].shader < worldData.surfaces[b].shader || ( worldData.surfaces[a].shader == worldData.surfaces[b].shader && a < b );
+		} );
+		for ( size_t x = 0; x < faces.size(); x++ ) {
+			for ( size_t y = x + 1; y < faces.size(); y++ ) {
+				const int a = faces[x], b = faces[y];
+				if ( worldData.surfaces[a].shader != worldData.surfaces[b].shader )
+					break;
+				if ( !samePlane( a, b ) )
+					continue;
+				// touching (one unit of slack)
+				bool touch = true;
+				for ( int k = 0; k < 3 && touch; k++ )
+					touch = box[(size_t)a * 6 + k] <= box[(size_t)b * 6 + 3 + k] + 1.0f
+						&& box[(size_t)b * 6 + k] <= box[(size_t)a * 6 + 3 + k] + 1.0f;
+				if ( !touch )
+					continue;
+				const int ra = root( a ), rb = root( b );
+				if ( ra == rb )
+					continue;
+				// the two groups together stay within 1536 units (group bounds live at the root)
+				float merged[6];
+				bool fits = true;
+				for ( int k = 0; k < 3; k++ ) {
+					merged[k] = Q_min( box[(size_t)ra * 6 + k], box[(size_t)rb * 6 + k] );
+					merged[3 + k] = Q_max( box[(size_t)ra * 6 + 3 + k], box[(size_t)rb * 6 + 3 + k] );
+					fits = fits && merged[3 + k] - merged[k] <= 1536.0f;
+				}
+				if ( !fits )
+					continue;
+				parent[rb] = ra;
+				for ( int k = 0; k < 6; k++ )
+					box[(size_t)ra * 6 + k] = merged[k];
+			}
+		}
+		// note: 'touch' above compares the pieces' own bounds, which the group bounds at
+		// a root overwrite - so a root's piece counts with its whole group's bounds
+		for ( int f : faces ) {
+			const int r = root( f );
+			vec3_t mid;
+			for ( int k = 0; k < 3; k++ )
+				mid[k] = ( box[(size_t)r * 6 + k] + box[(size_t)r * 6 + 3 + k] ) * 0.5f;
+			worldData.surfaces[f].cubemapIndex = R_CubemapForPoint( mid );
+		}
 	}
 }
 

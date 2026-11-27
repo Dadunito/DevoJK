@@ -655,7 +655,7 @@ typedef struct shaderStage_s {
 #ifdef USE_VK_PBR
 	uint32_t		vk_pbr_flags;
 	uint32_t		vk_pbr_pipeline[2];
-	qboolean		devoGloss;			// DevoJK: reflects the room (the cubemap) in place of an old environment-map shine stage
+	int				devoGloss;			// DevoJK: reflects the room (the cubemap): 1 = polished, in place of an old environment-map shine stage; 2 = glass
 	image_t			*normalMap;
 	image_t			*physicalMap;
 
@@ -738,7 +738,7 @@ typedef struct shader_s {
 	fogPass_t	fogPass;							// draw a blended pass, possibly with depth test equals
 
 	qboolean	fogCollapse;
-	qboolean	devoGloss;			// DevoJK: had an environment-map shine stage, now a cubemap reflection
+	int			devoGloss;			// DevoJK: 1 = had an environment-map shine stage, now a cubemap reflection; 2 = glass
 	int			tessFlags;
 	
 	shaderStage_t	*stages[MAX_SHADER_STAGES];

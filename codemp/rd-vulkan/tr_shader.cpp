@@ -4385,8 +4385,52 @@ shader_t *FinishShader( void )
 			}
 			memmove( &stages[s], &stages[s + 1], sizeof( shaderStage_t ) * ( MAX_SHADER_STAGES - s - 1 ) );
 			memset( &stages[MAX_SHADER_STAGES - 1], 0, sizeof( shaderStage_t ) );
-			shader.devoGloss = qtrue;
+			shader.devoGloss = 1;
 		}
+	}
+
+	/*
+	DevoJK: glass reflects the room. A glass shader (q3map_material Glass, or one made
+	only of see-through environment-picture stages) drew a fixed shiny picture over
+	whatever is behind it - or, in texture packs, that picture laid flat at low opacity.
+	Its see-through stages now draw nothing of their own but a faint dark tint, lit like
+	the map around them, and the reflection of the room comes from the cubemap (see the
+	see-through rule in gen_frag and devoGloss 2 in vk_shade_geometry): the clearer the
+	glass, the more the reflection decides how it looks.
+	*/
+	if ( r_cubeMapping && r_cubeMapping->integer && shader.lightmapIndex[0] != LIGHTMAP_2D && !shader.isSky ) {
+		const int material = shader.surfaceFlags & MATERIAL_MASK;
+		bool glass = material == MATERIAL_GLASS || material == MATERIAL_SHATTERGLASS;
+		if ( !glass ) {
+			int envStages = 0, others = 0;
+			for ( int s = 0; s < MAX_SHADER_STAGES && stages[s].active; s++ ) {
+				const shaderStage_t *st = &stages[s];
+				const bool blended = ( st->stateBits & ( GLS_SRCBLEND_BITS | GLS_DSTBLEND_BITS ) ) != 0;
+				if ( blended && st->bundle[0].tcGen == TCGEN_ENVIRONMENT_MAPPED && !st->bundle[0].isLightmap )
+					envStages++;
+				else
+					others++;
+			}
+			glass = envStages > 0 && others == 0;
+		}
+		for ( int s = 0; glass && s < MAX_SHADER_STAGES && stages[s].active; s++ ) {
+			shaderStage_t *st = &stages[s];
+			const uint32_t blend = st->stateBits & ( GLS_SRCBLEND_BITS | GLS_DSTBLEND_BITS );
+			if ( !blend || st->glow || st->bundle[0].isLightmap || st->bundle[1].isLightmap )
+				continue;
+			st->bundle[0].image[0] = tr.blackImage;
+			st->bundle[0].numImageAnimations = 0;
+			st->bundle[0].tcGen = TCGEN_TEXTURE;
+			st->bundle[0].numTexMods = 0;
+			// lit like the map around it (the light only tints the black: the reflection
+			// is what shows), by its vertex light on the map, by the light around a model
+			st->bundle[0].rgbGen = shader.lightmapIndex[0] == LIGHTMAP_NONE ? CGEN_LIGHTING_DIFFUSE : CGEN_EXACT_VERTEX;
+			st->physicalMap = NULL;
+			st->vk_pbr_flags &= ~( PBR_HAS_SPECULARMAP | PBR_HAS_PHYSICALMAP );
+			st->devoGloss = 2;
+		}
+		if ( glass )
+			shader.devoGloss = 2;
 	}
 
 	//

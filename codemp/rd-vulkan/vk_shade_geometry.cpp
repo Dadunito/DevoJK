@@ -2973,11 +2973,22 @@ void RB_StageIteratorGeneric( void )
 				uniform_global.specularScale[2] =
 				uniform_global.specularScale[3] = 1.0f;
 				uniform_global.specularScale[1] = 0.5f;
-				if ( pStage->devoGloss ) {
-					// DevoJK: once an old environment-map shine stage: polished, so the
-					// room's reflection (the cubemap) shows instead of the fixed picture
-					uniform_global.specularScale[3] = 0.22f;	// roughness
-					uniform_global.specularScale[1] = 1.0f;		// reflectance
+			}
+			// DevoJK: reflects the room (the cubemap) - unless a real material map says how
+			// rough the surface is (a plain white one, as packs put on glass, says nothing)
+			if ( pStage->devoGloss && ( !( pStage->vk_pbr_flags & ( PBR_HAS_PHYSICALMAP | PBR_HAS_SPECULARMAP ) )
+				|| pStage->physicalMap == tr.whiteImage ) ) {
+				uniform_global.specularScale[0] = 0.0f;		// not a metal
+				uniform_global.specularScale[2] = 1.0f;		// no occlusion of its own
+				if ( pStage->devoGloss == 2 ) {
+					// glass: smooth, a clear mirror image at grazing angles
+					uniform_global.specularScale[3] = 0.03f;	// roughness
+					uniform_global.specularScale[1] = 1.5f;		// reflectance
+				} else {
+					// once an old environment-map shine stage: polished, so the room's
+					// reflection shows instead of the fixed picture
+					uniform_global.specularScale[3] = 0.22f;
+					uniform_global.specularScale[1] = 1.0f;
 				}
 			}
 
