@@ -331,7 +331,7 @@ static_assert( sizeof( dsurface_t ) == 148, "dsurface_t must match the BSP file"
 #include <vector>
 
 // Bump this whenever the bake changes in a way that should invalidate old bake files.
-#define DEVOGI_VERSION		44
+#define DEVOGI_VERSION		43
 
 #define DEVOGI_BSP_LM_SIZE	128			// lightmap page size stored in every Q3/JA BSP
 #define DEVOGI_LM_SIZE		gi_lmSize	// page size we are baking right now (128 * scale)
@@ -7240,13 +7240,12 @@ bool DG_ReadCache( const byte *data, size_t length, const byte *bsp,
 	const byte *sections = p + outBytes + (size_t)h.numVertexColors * 4;
 	if ( !gi_read_sections( sections, data + length, result ) )
 		return false;
-	// files baked with fewer mask layers (one: channels 0-3, two: 0-7) get the missing
-	// layers empty, so they still load and work as they did
+	// files baked before the masks had two layers hold only the first (channels 0-3):
+	// the second stays empty, so they still load and work as they did
 	{
 		dgLiveLighting &live = result.live;
 		const size_t layer = live.bounce.size();	// one RGBA byte quad per bounce pixel
-		if ( layer > 0 && !live.lampMask.empty() && live.lampMask.size() % layer == 0
-			&& live.lampMask.size() / layer < (size_t)dgLiveLighting::maskLayers )
+		if ( layer > 0 && live.lampMask.size() == layer )
 			live.lampMask.resize( layer * dgLiveLighting::maskLayers, 0 );
 		else if ( !live.lampMask.empty() && live.lampMask.size() != layer * dgLiveLighting::maskLayers )
 			live.lampMask.clear();	// some other size: damaged, live lamps stay baked only

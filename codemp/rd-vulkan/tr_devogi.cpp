@@ -1058,6 +1058,41 @@ qboolean R_DevoGI_IsPickup( const refEntity_t *e )
 	return qfalse;
 }
 
+/*
+Can the camera see any part of a lamp (vis)? A glowing surface can be a whole lava
+tube: its middle may lie in a part of the map the camera can't see while its near end
+is in plain view, and tested from the middle alone its light switched off and on as
+the player walked past walls. Its middle, its point nearest the camera and its four
+corners are tried; a point light is tried as a point.
+*/
+static bool DG_FixtureInPVS( const vec3_t viewOrg, const dgFixture &fx )
+{
+	if ( R_inPVS( viewOrg, fx.origin, NULL ) )
+		return true;
+	if ( fx.halfU <= 0.0f && fx.halfV <= 0.0f )
+		return false;
+	vec3_t u, v, d, p;
+	VectorCopy( fx.axisU, u );
+	CrossProduct( fx.normal, u, v );
+	// (a hair off the surface, so a point on a wall isn't inside it)
+	vec3_t base;
+	VectorMA( fx.origin, 2.0f, fx.normal, base );
+	VectorSubtract( viewOrg, base, d );
+	const float cu = Com_Clamp( -fx.halfU, fx.halfU, DotProduct( d, u ) );
+	const float cv = Com_Clamp( -fx.halfV, fx.halfV, DotProduct( d, v ) );
+	VectorMA( base, cu, u, p );
+	VectorMA( p, cv, v, p );
+	if ( R_inPVS( viewOrg, p, NULL ) )
+		return true;
+	for ( int k = 0; k < 4; k++ ) {
+		VectorMA( base, ( k & 1 ) ? fx.halfU : -fx.halfU, u, p );
+		VectorMA( p, ( k & 2 ) ? fx.halfV : -fx.halfV, v, p );
+		if ( R_inPVS( viewOrg, p, NULL ) )
+			return true;
+	}
+	return false;
+}
+
 int R_DevoGI_LampShadowViews( viewParms_t *out, int maxViews )
 {
 	gi_numLampShadows = 0;
@@ -1151,11 +1186,7 @@ int R_DevoGI_LampShadowViews( viewParms_t *out, int maxViews )
 				return;
 			itemsOnly = true;
 		}
-		// (vis decides only for lights without a mask, as for the live lamps - see
-		// R_DevoGI_FillLights; a masked one behind a wall only ranks far lower: its light
-		// most likely doesn't reach the player, and it must not take a slot from one that does)
-		const bool seen = R_inPVS( tr.refdef.vieworg, origin, NULL ) || R_inPVS( tr.refdef.vieworg, nearCam, NULL );
-		if ( !masked && !seen )
+		if ( fx ? !DG_FixtureInPVS( tr.refdef.vieworg, *fx ) : !R_inPVS( tr.refdef.vieworg, origin, NULL ) )
 			return;
 		// (where the camera looks doesn't matter, as in the beta 0.0.1 release: a light
 		// dropped for lying outside the view made the shadows pop in and out as the camera
@@ -1177,7 +1208,7 @@ int R_DevoGI_LampShadowViews( viewParms_t *out, int maxViews )
 		const float reachOut = itemsOnly ? itemRange : range;
 		candidate c;
 		c.dist = dist;
-		c.score = lit * Com_Clamp( 0.05f, 1.0f, ( reachOut + reach - dist ) / ( reachOut * 0.25f ) ) * ( seen ? 1.0f : 0.05f );
+		c.score = lit * Com_Clamp( 0.05f, 1.0f, ( reachOut + reach - dist ) / ( reachOut * 0.25f ) );
 		VectorCopy( origin, c.origin );
 		c.reach = reach;
 		c.itemsOnly = itemsOnly;
@@ -1403,9 +1434,6 @@ int R_DevoGI_LampShadowViews( viewParms_t *out, int maxViews )
 // four channels at a time, while they wait to be uploaded next to the lightmaps;
 // NULL when there are none. The renderer stacks the layers in one image: layer 0 on
 // top, layer 1 below (see R_LoadLightmaps).
-// (tr_bsp.cpp stacks DEVO_MASK_LAYERS of them, and the shader reads three)
-static_assert( dgLiveLighting::maskLayers == 3, "the lamp masks have three layers" );
-
 const byte *R_DevoGI_LampMask( int page, int size, int layer )
 {
 	const bool liveMasks = gi_liveActive && gi_live.lampsBaked && size == gi_livePageSize;
@@ -1512,7 +1540,7 @@ void R_DevoGI_FillLights( const trRefdef_t *refdef, vkUniformLight_t *u )
 	for ( uint32_t i = 0; i < u->num_lights; i++ ) {
 		const int k = lampSlot( u->light[i].origin );
 		if ( k >= 0 )
-			u->light[i].origin[3] = 1000.0f * ( k + 1 );
+			u->light[i].origin[3] = 100.0f * ( k + 1 );
 	}
 
 	// the sun's real-time shadow maps, when both cascades have been drawn
@@ -1548,7 +1576,7 @@ void R_DevoGI_FillLights( const trRefdef_t *refdef, vkUniformLight_t *u )
 			vkUniformLightEntry_t &e = u->light[u->num_lights++];
 			VectorCopy( fx.origin, e.origin );
 			const bool area = fx.halfU > 0 || fx.halfV > 0;
-			e.origin[3] = ( area ? 1.0f : 2.0f ) + 10.0f * ( fx.maskChannel + 1 ) + ( slot >= 0 ? 1000.0f * ( slot + 1 ) : 0.0f );
+			e.origin[3] = ( area ? 1.0f : 2.0f ) + 10.0f * ( fx.maskChannel + 1 ) + ( slot >= 0 ? 100.0f * ( slot + 1 ) : 0.0f );
 			VectorScale( fx.rgb, shift, e.color );
 			e.radius = fx.reach;
 			VectorCopy( fx.normal, e.normal );
@@ -1599,38 +1627,32 @@ void R_DevoGI_FillLights( const trRefdef_t *refdef, vkUniformLight_t *u )
 		// lamp chosen by the view frustum switched on as the player turned round a corner
 		// and its corridor came into view (a pop). Lamps behind the camera keep their
 		// place, and the strongest for their distance win
-		/*
-		Ranking, in tiers (each ahead of the next whatever its strength), the strongest
-		for its distance first within a tier:
-		  5. the lamps throwing the shadows of what moves this frame - their shadows are
-		     drawn only through their entries here
-		  4. coloured lamps the camera can see (vis) - drawn live in full, so leaving one
-		     out switches its whole light off
-		  3. coloured lamps behind walls (with a mask: it keeps their light off the far
-		     side of walls)
-		  2. baked lamps the camera can see - only their highlights are live
-		  1. baked lamps behind walls
-		Vis only moves a lamp down a tier: a lamp that goes behind a wall keeps its place
-		while there is room. As a hard rule it switched coloured light off at every
-		corner; with no rule at all every coloured lamp of the map competed for the
-		places, and strong ones far away kept swapping with weak ones right by the
-		player. A lamp without a mask still needs vis: nothing else would stop its light
-		at walls.
-		*/
-		const bool seen = R_inPVS( refdef->vieworg, fx.origin, NULL ) != qfalse;
-		if ( fx.maskChannel < 0 && !seen )
-			continue;	// in a part of the map the camera can't see
+		if ( !DG_FixtureInPVS( refdef->vieworg, fx ) )
+			continue;	// in a part of the map the camera can't see (any part of the lamp)
 		const float power = Q_max( fx.rgb[0], Q_max( fx.rgb[1], fx.rgb[2] ) );
 		float score = power / ( d2 + 128.0f * 128.0f );
-		// a lamp already in the list keeps a clear lead, so it doesn't flip back and forth
+		/*
+		With more lamps around than the list holds, the ones at the edge of the ranking
+		swapped in and out as the camera moved. A lamp already in the list keeps a clear
+		lead, so it doesn't flip back and forth.
+		*/
 		if ( i < (int)gi_lightPicked.size() && gi_lightPicked[i] )
 			score *= 2.0f;
-		const bool colored = gi_live.lampsBaked && DG_FixtureColored( fx );
-		int tier = colored ? ( seen ? 4 : 3 ) : ( seen ? 2 : 1 );
+		/*
+		Coloured lamps first. A coloured lamp is drawn live in full - none of its light is
+		baked - so leaving it out of the list switches its whole light off, while a baked
+		lamp left out only loses its highlight. Maps with many of them (ffa5: 124 of 293,
+		the lava among them) had more in reach than the list held, and the ones at the
+		edge of the ranking - big lava lamps, ranked from their far-off middle - dropped in
+		and out as the player walked: a patch of red light came and went.
+		*/
+		if ( gi_live.lampsBaked && DG_FixtureColored( fx ) )
+			score *= 1e8f;	// (a factor, not a sum: their own order stays)
+		// a lamp throwing the shadows of what moves this frame is always in the list: its
+		// shadow is drawn only through its entry here (players' and items' shadows vanished
+		// when coloured lamps further away took their places)
 		if ( lampSlot( fx.origin ) >= 0 )
-			tier = 5;
-		// (the tier as the whole number, the strength squeezed into the fraction)
-		score = (float)tier * 2.0f + score / ( score + 1.0f );
+			score += 1e30f;
 		cand.push_back( std::make_pair( score, i ) );
 	}
 	if ( (int)cand.size() > room ) {
@@ -1690,10 +1712,10 @@ void R_DevoGI_FillLights( const trRefdef_t *refdef, vkUniformLight_t *u )
 		// lamp tiers: its channel in the baked lamp shadow masks, as type + 10 * ( channel + 1 )
 		if ( gi_live.lampsBaked && fx.maskChannel >= 0 && fx.maskChannel < dgLiveLighting::maskLayers * 4 )
 			e.origin[3] += 10.0f * ( fx.maskChannel + 1 );
-		// near-lamp shadows: its slot, as + 1000 * ( slot + 1 ) (above the channels: up to 12 * 10)
+		// near-lamp shadows: its slot, as + 100 * ( slot + 1 )
 		const int slot = lampSlot( fx.origin );
 		if ( slot >= 0 )
-			e.origin[3] += 1000.0f * ( slot + 1 );
+			e.origin[3] += 100.0f * ( slot + 1 );
 		VectorScale( fx.rgb, shift * fade, e.color );
 		e.radius = fx.reach;
 		VectorCopy( fx.normal, e.normal );
