@@ -331,7 +331,7 @@ static_assert( sizeof( dsurface_t ) == 148, "dsurface_t must match the BSP file"
 #include <vector>
 
 // Bump this whenever the bake changes in a way that should invalidate old bake files.
-#define DEVOGI_VERSION		43
+#define DEVOGI_VERSION		44
 
 #define DEVOGI_BSP_LM_SIZE	128			// lightmap page size stored in every Q3/JA BSP
 #define DEVOGI_LM_SIZE		gi_lmSize	// page size we are baking right now (128 * scale)
@@ -345,6 +345,9 @@ static int gi_lmSize = DEVOGI_BSP_LM_SIZE;
 // New style-0 vertex colours (rgba per BSP draw vertex), filled by the bake and handed
 // back in dgResult::vertexColors (the renderer copies them into the map data).
 static std::vector<byte> gi_vertexColors;
+// High spec's light of the vertex-lit map models: all but the sun (RGB per draw vertex),
+// traced from each vertex - see dgResult::vertexLamps
+static std::vector<byte> gi_vertexLamps;
 
 /*
 ===========================================================================
@@ -5129,6 +5132,7 @@ bool DG_Bake( const char *mapName, const byte *fileBase, const dgSettings &setti
 	const dheader_t *header = (const dheader_t *)fileBase;
 	result = dgResult();
 	gi_vertexColors.clear();
+	gi_vertexLamps.clear();
 
 	const int numDrawVerts = header->lumps[LUMP_DRAWVERTS].filelen / (int)sizeof( mapVert_t );
 
@@ -5627,19 +5631,12 @@ bool DG_Bake( const char *mapName, const byte *fileBase, const dgSettings &setti
 			gi_wide_soften( bake, texelPos, sunBounce, Com_Clamp( 16.0f, 512.0f, g_set.sunBounceBlur ), stride * 4 );
 		}
 
-		// 1. sky and lamps, without the sun - and without the coloured lamps, which high
-		// spec draws entirely live (none of their light, not even its bounce, is baked)
+		// 1. sky and lamps, without the sun. The coloured lamps' bounce light is baked here
+		// too: high spec draws only their direct light live. Left out, a red lamp lit
+		// only what it shines on straight - a red ceiling light above a shaft left the
+		// floor under it without a trace of red.
 		bake.direct = fullDirect;
 		addSun( -1.0f, false );
-		for ( size_t i = 0; i < bake.texels.size() && i < coloredDirect.size(); i++ ) {
-			const giTexel &tx = bake.texels[i];
-			if ( tx.styleValue != 0 )
-				continue;
-			float *px = &bake.direct[( ( (size_t)tx.page * DEVOGI_LM_SIZE + tx.y ) * DEVOGI_LM_SIZE + tx.x ) * 3];
-			px[0] = Q_max( 0.0f, px[0] - coloredDirect[i].x );
-			px[1] = Q_max( 0.0f, px[1] - coloredDirect[i].y );
-			px[2] = Q_max( 0.0f, px[2] - coloredDirect[i].z );
-		}
 		gi_sky.scale = fullSkyScale * Q_max( 0.0f, g_set.liveSky );
 		runChain( "Live bounce light", liveBounces, done, total );
 		gi_sky.scale = fullSkyScale;
@@ -5800,6 +5797,8 @@ bool DG_Bake( const char *mapName, const byte *fileBase, const dgSettings &setti
 
 		if ( !list.empty() || !lmList.empty() ) {
 			gi_vertexColors.resize( (size_t)numDrawVerts * 4 );
+			if ( relight && !list.empty() )
+				gi_vertexLamps.assign( (size_t)numDrawVerts * 3, 0 );
 			for ( int v = 0; v < numDrawVerts; v++ )
 				memcpy( &gi_vertexColors[(size_t)v * 4], dv[v].color[0], 4 );
 
@@ -5868,9 +5867,29 @@ bool DG_Bake( const char *mapName, const byte *fileBase, const dgSettings &setti
 				const float bounceScale = intensity * gi_ao_factor( ao );
 				float c[3];
 				if ( relight ) {
-					gvec3 total;
+					gvec3 total, lampsOnly;
 					gi_direct_point( bake, lightGrid, samplePos[i], gv.normal, gv.normal, (uint32_t)v * 40503u + 7u, 0.0f,
-						[&]( int group, const gvec3 &rgb ) { total += rgb * groupScale[group]; } );
+						[&]( int group, const gvec3 &rgb ) {
+							total += rgb * groupScale[group];
+							if ( group != gi_sunGroup )
+								lampsOnly += rgb * groupScale[group];
+						} );
+					/*
+					High spec draws the sun live on a vertex-lit map model (a wall panel, a
+					pipe), so it needs this light without the sun. It took that from the light
+					probes, which blend the light of the room behind a wall in - a panel by a
+					red-lit room glowed red - and drew the light sources live, with no lamp
+					masks to stop them at walls. So the light without the sun is kept here,
+					traced from the vertex itself: the light sources with their baked soft
+					shadows, and the bounce light.
+					*/
+					if ( gi_vertexLamps.size() == (size_t)numDrawVerts * 3 ) {
+						float l[3] = { lampsOnly.x * exposure + g[0] * bounceScale, lampsOnly.y * exposure + g[1] * bounceScale,
+							lampsOnly.z * exposure + g[2] * bounceScale };
+						gi_shoulder( l );
+						for ( int k = 0; k < 3; k++ )
+							gi_vertexLamps[(size_t)v * 3 + k] = (byte)Com_Clampi( 0, 255, (int)( l[k] + 0.5f ) );
+					}
 					// (the bounce light is gathered from surfaces that are already exposed,
 					// so only the direct part gets the exposure factor)
 					c[0] = total.x * exposure + g[0] * bounceScale;
@@ -5934,6 +5953,7 @@ bool DG_Bake( const char *mapName, const byte *fileBase, const dgSettings &setti
 	dg_print( "DevoGI: baked %s in %.1fs\n", mapName, ( dg_ms() - startTime ) / 1000.0f );
 	result.pageSize = pageSize;
 	result.vertexColors.swap( gi_vertexColors );
+	result.vertexLamps.swap( gi_vertexLamps );
 	return true;
 }
 
@@ -7105,6 +7125,13 @@ std::vector<byte> DG_WriteCache( uint64_t bspHash, uint64_t settingsHash, const 
 	gi_put_i32( file, (int32_t)result.lightmapMoves.size() );
 	gi_put( file, result.lightmapMoves.data(), result.lightmapMoves.size() * sizeof( dgLightmapMove ) );
 	gi_section_end( file, s );
+
+	// the light sources' light on vertex-lit map models (see dgResult::vertexLamps)
+	if ( !result.vertexLamps.empty() ) {
+		s = gi_section_begin( file, "VLMP" );
+		gi_put( file, result.vertexLamps.data(), result.vertexLamps.size() );
+		gi_section_end( file, s );
+	}
 	return file;
 }
 
@@ -7114,6 +7141,7 @@ static bool gi_read_sections( const byte *p, const byte *end, dgResult &result )
 	live = dgLiveLighting();
 	result.lightmapMoves.clear();
 	result.materials.clear();
+	result.vertexLamps.clear();
 	while ( end - p >= 8 ) {
 		char tag[4];
 		int32_t size;
@@ -7168,6 +7196,9 @@ static bool gi_read_sections( const byte *p, const byte *end, dgResult &result )
 				return false;
 			live.lampsBaked = baked != 0;
 			live.lampMask.assign( q, qend );
+		}
+		else if ( !memcmp( tag, "VLMP", 4 ) ) {
+			result.vertexLamps.assign( q, qend );
 		}
 		else if ( !memcmp( tag, "MATS", 4 ) ) {
 			result.materials.assign( q, qend );

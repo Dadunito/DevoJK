@@ -201,6 +201,8 @@ struct dgResult {
 	int						pageSize = 128;		// pixels per side of each lightmap page
 	std::vector<uint8_t>	lightmaps;			// all pages, RGB: the BSP's pages, then any new ones
 	std::vector<uint8_t>	vertexColors;		// RGBA per BSP draw vertex (may be empty)
+	std::vector<uint8_t>	vertexLamps;		// RGB per BSP draw vertex of vertex-lit map models: their light
+												// without the sun (light sources and bounce), for high spec (may be empty)
 	std::vector<dgLightmapMove>	lightmapMoves;	// surfaces moved onto the new pages
 	dgLiveLighting			live;				// the same lighting split for real-time use
 	std::vector<uint8_t>	materials;			// what it was made from (see DG_MaterialsChanged)

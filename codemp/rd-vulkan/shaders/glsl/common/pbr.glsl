@@ -291,7 +291,8 @@
 			in vec4 devoMask,
 			in vec4 devoMask2,
 			in bool devoMaskMode,
-			in bool devoLow )
+			in bool devoLow,
+			in bool devoLampsBaked )
 		{
 			vec3 outColor = vec3(0.0);
 			vec3 position = viewOrigin - viewDir;
@@ -307,6 +308,10 @@
 				vkUniformLightEntry_t light = u_lights.light[i];
 				// origin.w = type + 10 * ( mask channel + 1 ) + 100 * ( shadow slot + 1 )
 				bool devoLamp = mod( light.origin.w, 10.0 ) > 0.5;
+				// a vertex-lit map model whose vertex colours hold the light sources' baked light,
+				// soft shadows and all: drawn live as well, a lamp lit it again, through walls
+				if ( devoLampsBaked && devoLamp )
+					continue;
 
 				/*
 				DevoGI low spec: all the light is baked, and a light source is only here

@@ -387,6 +387,7 @@ void main() {
 		bool  devoLowSurface = false;
 		float devoSunVis = 1.0;
 		bool  devoAllowed = false;
+		bool  devoLampsBaked = false;	// a map model's vertex colours hold the light sources' light
 
 		#if defined(USE_LIGHTMAP) && defined(USE_TX1)
 			vec4 lightmapSample = texture(texture1, frag_tex_coord1);
@@ -429,8 +430,11 @@ void main() {
 				}
 				// DevoGI high spec: the vertex colour is bounce light only (from the light
 				// probes, see R_DevoGI_PatchVertexColors), so the sun and the light sources
-				// are drawn live here, with their real-time shadows, as on players
+				// are drawn live here, with their real-time shadows, as on players - the light
+				// sources only where the bake didn't keep their light in the vertex colours
+				// (devo_shadow_offset.w 2, see R_DevoGI_PatchVertexColors)
 				devoAllowed = true;
+				devoLampsBaked = devoLive && u_lights.devo_shadow_offset.w > 1.5;
 			#else
 				diffuse = base;
 			#endif
@@ -590,7 +594,7 @@ void main() {
 				vec3 devoLitColour = diffuse.rgb;
 			#endif
 			devoDyn = CalcDynamicLightContribution(roughness, N, E, u_camera.viewOrigin.xyz, viewDir, NE, devoLitColour, specular.rgb, var_Normal.xyz,
-				devoSunVis, devoLive && devoAllowed, devoMask, devoMask2, devoMaskMode, devoLowSurface) * devoContact;
+				devoSunVis, devoLive && devoAllowed, devoMask, devoMask2, devoMaskMode, devoLowSurface, devoLampsBaked) * devoContact;
 			out_color.rgb += devoDyn;
 			// a mover's shadow subtracts baked lamp light, so stop at black
 			out_color.rgb = max( out_color.rgb, vec3( 0.0 ) );

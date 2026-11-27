@@ -436,6 +436,10 @@ static void R_DevoGI_BakeName( const char *base, bool live, char *out, int size,
 
 // new vertex colours, from the bake or the cache, until R_DevoGI_PatchVertexColors
 static std::vector<byte> gi_vertexColors;
+// the baked light of vertex-lit map models without the sun (RGB per draw vertex, see
+// dgResult::vertexLamps), until R_DevoGI_PatchVertexColors; and whether high spec uses it
+static std::vector<byte> gi_vertexLamps;
+static bool gi_vertexLampsBaked;
 // surfaces that get their own lightmap spot, also applied in R_DevoGI_PatchVertexColors
 static std::vector<dgLightmapMove> gi_lightmapMoves;
 // DevoGI lit this map: its faceted round walls get smooth normals too (R_DevoGI_PatchVertexColors)
@@ -531,6 +535,8 @@ byte *R_DevoGI_Process( const char *mapName, const byte *fileBase, const dheader
 	*outPageSize = 128;
 	*outNumPages = 0;
 	gi_vertexColors.clear();
+	gi_vertexLamps.clear();
+	gi_vertexLampsBaked = false;
 	gi_lightmapMoves.clear();
 	gi_smoothMapNormals = false;
 	gi_liveActive = false;
@@ -656,6 +662,7 @@ byte *R_DevoGI_Process( const char *mapName, const byte *fileBase, const dheader
 	}
 
 	gi_vertexColors.swap( result.vertexColors );
+	gi_vertexLamps.swap( result.vertexLamps );
 	// the bake may have given some surfaces their own lightmap spot on new pages
 	// (see dgLightmapMove): the renderer loads that many pages, and the surfaces
 	// are moved before it builds them (R_DevoGI_PatchVertexColors)
@@ -1491,6 +1498,10 @@ void R_DevoGI_FillLights( const trRefdef_t *refdef, vkUniformLight_t *u )
 	// lightmapped surfaces a live lamp only adds its highlights, inside its baked mask
 	// (low spec: the masks only say where a character's shadow may take light out)
 	u->devo_shadow_offset[3] = ( gi_live.lampsBaked || ( gi_lowShadows && gi_lowMasks ) ) ? 1.0f : 0.0f;
+	// 2: the light sources' light on vertex-lit map models is baked as well (their vertex
+	// colours, see R_DevoGI_PatchVertexColors), so the shader leaves those lamps out there
+	if ( gi_live.lampsBaked && gi_vertexLampsBaked && !gi_lowShadows )
+		u->devo_shadow_offset[3] = 2.0f;
 	// how much the final gamma pass scales the picture up (overbright), so the shader knows
 	// where on-screen white is and can roll the brightest live light off before it clips
 	u->devo_shadow_offset[2] = (float)( 1 << tr.overbrightBits );
@@ -1766,7 +1777,14 @@ void R_DevoGI_PatchVertexColors( byte *fileBase, const dheader_t *header )
 	on top with their real-time shadows (see USE_LIGHT_VERTEX in gen_frag). Their baked
 	vertex colours hold the sun already, so drawing it live there would only double it,
 	and moving things could never shadow them.
+	When the bake kept these models' light without the sun (dgResult::vertexLamps),
+	that is their vertex colour instead: the probes blend in the light of the room
+	behind a wall (a panel by a red-lit room glowed red), and the light sources drawn
+	live have no lamp masks there to stop them at walls. It holds the light sources
+	with their baked soft shadows and the bounce light, traced from each vertex, so
+	the shader leaves the light sources out on these surfaces; the sun stays live.
 	*/
+	const bool withLamps = gi_vertexLamps.size() == (size_t)numVerts * 3;
 	if ( gi_liveActive ) {
 		const lump_t &ls = header->lumps[LUMP_SURFACES];
 		const dsurface_t *ds = (const dsurface_t *)( fileBase + ls.fileofs );
@@ -1778,6 +1796,12 @@ void R_DevoGI_PatchVertexColors( byte *fileBase, const dheader_t *header )
 				continue;
 			const int first = LittleLong( ds[s].firstVert ), count = LittleLong( ds[s].numVerts );
 			for ( int v = first; v < first + count && v >= 0 && v < numVerts; v++ ) {
+				if ( withLamps ) {
+					for ( int k = 0; k < 3; k++ )
+						dv[v].color[0][k] = gi_vertexLamps[(size_t)v * 3 + k];
+					relit++;
+					continue;
+				}
 				vec3_t n = { LittleFloat( dv[v].normal[0] ), LittleFloat( dv[v].normal[1] ), LittleFloat( dv[v].normal[2] ) };
 				if ( VectorNormalize( n ) < 0.5f )
 					VectorSet( n, 0, 0, 1 );
@@ -1799,8 +1823,11 @@ void R_DevoGI_PatchVertexColors( byte *fileBase, const dheader_t *header )
 			}
 		}
 		if ( relit )
-			ri.Printf( PRINT_DEVELOPER, "DevoGI: %d map model vertices take their bounce light from the probes\n", relit );
+			ri.Printf( PRINT_DEVELOPER, "DevoGI: %d map model vertices take their light without the sun from %s\n", relit, withLamps ? "the bake" : "the probes" );
+		gi_vertexLampsBaked = withLamps;
 	}
+	gi_vertexLamps.clear();
+	gi_vertexLamps.shrink_to_fit();
 }
 
 /*
