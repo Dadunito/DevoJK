@@ -330,7 +330,7 @@ static_assert( sizeof( dsurface_t ) == 148, "dsurface_t must match the BSP file"
 #include <vector>
 
 // Bump this whenever the bake changes in a way that should invalidate old bake files.
-#define DEVOGI_VERSION		35
+#define DEVOGI_VERSION		36
 
 #define DEVOGI_BSP_LM_SIZE	128			// lightmap page size stored in every Q3/JA BSP
 #define DEVOGI_LM_SIZE		gi_lmSize	// page size we are baking right now (128 * scale)
@@ -3605,7 +3605,7 @@ how strongly.
 static void gi_contact_ao( giBake &bake ) {
 	const size_t n = bake.texels.size();
 	bake.contact.assign( n, 1.0f );
-	const float strength = Com_Clamp( 0.0f, 2.0f, g_set.ao ) * 0.65f;	// ao 1.6 (the default): 1.04
+	const float strength = Com_Clamp( 0.0f, 2.0f, g_set.ao ) * 0.455f;	// ao 1.6 (the default): 0.73 (a touch lighter: 70% of the old 0.65)
 	if ( !n || strength <= 0.0f )
 		return;
 	const float reach = 56.0f;		// game units
@@ -4244,9 +4244,9 @@ bounce light. (It used to be ao squared, which left floors next to walls far too
 dark - they are almost always near something.)
 */
 static inline float gi_ao_factor( float ao ) {
-	// ao 1.6 (the default) = 48%: the coarse, wide occlusion only shapes big spaces a
+	// ao 1.6 (the default) = 34%: the coarse, wide occlusion only shapes big spaces a
 	// little - the close-up darkening of corners comes from the contact shadows
-	const float strength = Com_Clamp( 0.0f, 2.0f, g_set.ao ) * 0.3f;
+	const float strength = Com_Clamp( 0.0f, 2.0f, g_set.ao ) * 0.21f;	// 70% of the old 0.3: a touch lighter
 	return Q_max( 0.0f, 1.0f - strength * ( 1.0f - Com_Clamp( 0.0f, 1.0f, ao ) ) );
 }
 
@@ -4721,6 +4721,10 @@ small patches (that's what makes its shadows soft); a renderer wants one light p
 lamp instead. Patches of the same shader that face the same way and touch are one
 lamp: they are merged, keeping their total strength, centre and size.
 */
+// the calibration group of each fixture (gi_build_fixtures), -1 for light entities (they
+// share their group with every other light entity)
+static std::vector<int> gi_fixtureGroup;
+
 static void gi_build_fixtures( dgLiveLighting &live, float exposure, const std::vector<float> &groupScale ) {
 	auto scaleOf = [&]( int group ) {
 		return group >= 0 && group < (int)groupScale.size() ? groupScale[group] : 1.0f;
@@ -4753,6 +4757,7 @@ static void gi_build_fixtures( dgLiveLighting &live, float exposure, const std::
 		members[root( i )].push_back( i );
 
 	live.fixtures.clear();
+	gi_fixtureGroup.clear();
 	for ( int r = 0; r < n; r++ ) {
 		const std::vector<int> &m = members[r];
 		if ( m.empty() )
@@ -4801,6 +4806,7 @@ static void gi_build_fixtures( dgLiveLighting &live, float exposure, const std::
 		}
 		fx.reach = reach;
 		live.fixtures.push_back( fx );
+		gi_fixtureGroup.push_back( first.shader >= 0 ? first.group : -1 );
 	}
 
 	live.hasSun = gi_hasSun;
@@ -5070,6 +5076,56 @@ static void gi_build_lamp_masks( const giBake &bake, dgLiveLighting &live ) {
 	dg_print( "DevoGI: lamp shadow masks: %d of %d lamps have a channel\n", withChannel, nf );
 }
 
+/*
+Coloured lamps left without a mask channel (more of them overlap than there are
+channels). High spec draws a coloured lamp live in full, inside its mask - without
+one there was nothing to stop its light at walls, and a red lamp lit the far side of
+a wall. Those few go back into the bake: their light and soft shadows join the lamps'
+baked light, and the renderer treats them like every other baked lamp (maskChannel
+-2: baked, not live). Their highlights and the shadows of moving things are lost,
+their walls hold again.
+*/
+static void gi_bake_unmasked_colored( giBake &bake, dgLiveLighting &live, const giLightGrid *lightGrid, float exposure, float intensity,
+	const std::vector<float> &groupScale ) {
+	if ( !lightGrid || bake.liveDirect.size() != bake.texels.size() || gi_fixtureGroup.size() != live.fixtures.size() )
+		return;
+	std::vector<char> bakeGroup( groupScale.size(), 0 );
+	std::vector<std::pair<gvec3, float>> reach;
+	for ( size_t f = 0; f < live.fixtures.size(); f++ ) {
+		dgFixture &fx = live.fixtures[f];
+		const int g = gi_fixtureGroup[f];
+		if ( fx.maskChannel >= 0 || !DG_FixtureColored( fx ) || g < 0 || g >= (int)bakeGroup.size() )
+			continue;
+		bakeGroup[g] = 1;
+		fx.maskChannel = -2;
+		reach.push_back( std::make_pair( gvec3( fx.origin[0], fx.origin[1], fx.origin[2] ), fx.reach ) );
+	}
+	if ( reach.empty() )
+		return;
+	const int n = (int)bake.texels.size();
+	gi_parallel_for( n, [&]( int i ) {
+		const giTexel &tx = bake.texels[i];
+		if ( tx.styleValue != 0 )
+			return;
+		bool inReach = false;
+		for ( const auto &r : reach ) {
+			const gvec3 d = tx.pos - r.first;
+			if ( gdot( d, d ) <= r.second * r.second ) { inReach = true; break; }
+		}
+		if ( !inReach )
+			return;
+		gvec3 add;
+		gi_direct_point( bake, *lightGrid, tx.pos, tx.normal, tx.faceNormal, (uint32_t)i * 2654435761u, tx.size,
+			[&]( int group, const gvec3 &rgb ) {
+				if ( group >= 0 && group < (int)bakeGroup.size() && bakeGroup[group] )
+					add += rgb * groupScale[group];
+			} );
+		bake.liveDirect[i] += add;
+	}, true );
+	gi_build_bounce_maps( bake, live, true, exposure, intensity );
+	dg_print( "DevoGI: %d coloured lamps without a mask channel baked in (they would shine through walls)\n", (int)reach.size() );
+}
+
 static void gi_build_live( giBake &bake, dgLiveLighting &live, const giLightGrid *lightGrid, bool relight, float exposure, float intensity,
 	int rays, const std::vector<float> &groupScale ) {
 	live = dgLiveLighting();
@@ -5078,6 +5134,7 @@ static void gi_build_live( giBake &bake, dgLiveLighting &live, const giLightGrid
 	if ( relight ) {
 		gi_build_fixtures( live, exposure, groupScale );
 		gi_build_lamp_masks( bake, live );
+		gi_bake_unmasked_colored( bake, live, lightGrid, exposure, intensity, groupScale );
 		// the masks' channel 3 (the first layer's alpha): the contact shadows (1 = open) -
 		// the shader puts them on the light it draws live (lamps, the sun, reflections)
 		const size_t npix = live.bounce.size() / 4;
@@ -6953,6 +7010,8 @@ static bool gi_read_sections( const byte *p, const byte *end, dgResult &result )
 // only accepts a file made for exactly this BSP, these settings and this resolution
 bool DG_FixtureColored( const dgFixture &fx )
 {
+	if ( fx.maskChannel == -2 )
+		return false;	// a coloured lamp baked in, like the others (gi_bake_unmasked_colored)
 	return gi_is_colored( fx.rgb[0], fx.rgb[1], fx.rgb[2] );
 }
 

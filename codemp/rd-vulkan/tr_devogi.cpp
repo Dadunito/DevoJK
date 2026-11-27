@@ -342,17 +342,27 @@ static bool R_DevoGI_AskRebake( const char *mapName, const char *question ) {
 			}
 			Sleep( 16 );
 		}
-		// the map goes on loading (or starts baking) after this: say so, so the short
-		// pause that follows doesn't look like a hang
+		// the map goes on loading (or starts baking) after this, and the game's loading
+		// screen only comes back once the renderer is done with the map. Until then the
+		// screen looks like that loading screen: the map's own picture (its levelshot)
+		// with "Loading" on it - no black screen in between
+		const char *shotName = !Q_stricmpn( mapName, "maps/", 5 ) ? mapName + 5 : mapName;
+		const qhandle_t levelshot = RE_RegisterShaderNoMip( va( "levelshots/%s", shotName ) );
+		const bool haveShot = levelshot && levelshot != tr.defaultShader->index;
 		for ( int frame = 0; frame < 2; frame++ ) {		// both swap-chain images
 			RE_BeginFrame( STEREO_CENTER );
 			const float black[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
 			const float white[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
-			RE_SetColor( black );
-			RE_StretchPic( 0, 0, 640, 480, 0, 0, 1, 1, tr.whiteShader->index );
-			RE_SetColor( NULL );
+			if ( haveShot ) {
+				RE_SetColor( NULL );
+				RE_StretchPic( 0, 0, 640, 480, 0, 0, 1, 1, levelshot );
+			} else {
+				RE_SetColor( black );
+				RE_StretchPic( 0, 0, 640, 480, 0, 0, 1, 1, tr.whiteShader->index );
+				RE_SetColor( NULL );
+			}
 			if ( gi_progressFont )
-				RE_Font_DrawString( 250, 230, "Please, wait!", white, gi_progressFont, -1, 1.0f );
+				RE_Font_DrawString( 270, 440, "Loading", white, gi_progressFont, -1, 1.0f );
 			int frontEnd = 0, backEnd = 0;
 			RE_EndFrame( &frontEnd, &backEnd );
 		}
@@ -1568,7 +1578,14 @@ void R_DevoGI_FillLights( const trRefdef_t *refdef, vkUniformLight_t *u )
 		gi_lightFade.assign( numFixtures, 0.0f );
 		gi_lightPicked.assign( numFixtures, 0 );
 	}
-	if ( backEnd.viewParms.portalView == PV_NONE ) {
+	/*
+	A cubemap (the room's reflection) is drawn once, while the map loads, in the very
+	first frames: with the fade, every map lamp was still nearly dark in it and only the
+	game's own lights (sabers, shots) showed in the reflections. A cubemap view takes its
+	lamps at full strength and leaves the fading of the game's view alone.
+	*/
+	const bool cubeView = backEnd.viewParms.targetCube != nullptr;
+	if ( backEnd.viewParms.portalView == PV_NONE && !cubeView ) {
 		const int nowMs = ri.Milliseconds();
 		const float dt = Com_Clamp( 0.0f, 0.1f, ( nowMs - gi_lightFadeMs ) / 1000.0f );
 		gi_lightFadeMs = nowMs;
@@ -1581,13 +1598,13 @@ void R_DevoGI_FillLights( const trRefdef_t *refdef, vkUniformLight_t *u )
 				: Q_max( 0.0f, gi_lightFade[i] - dt / fadeTime );
 	}
 	// the ones fading out keep their place while there is room
-	for ( size_t i = 0; i < numFixtures && (int)cand.size() < room; i++ )
+	for ( size_t i = 0; !cubeView && i < numFixtures && (int)cand.size() < room; i++ )
 		if ( !gi_lightPicked[i] && gi_lightFade[i] > 0.0f )
 			cand.push_back( std::make_pair( 0.0f, (int)i ) );
 
 	for ( const auto &c : cand ) {
 		const dgFixture &fx = gi_live.fixtures[c.second];
-		const float fade = gi_lightFade[c.second] * gi_lightFade[c.second] * ( 3.0f - 2.0f * gi_lightFade[c.second] );
+		const float fade = cubeView ? 1.0f : gi_lightFade[c.second] * gi_lightFade[c.second] * ( 3.0f - 2.0f * gi_lightFade[c.second] );
 		if ( fade <= 0.0f )
 			continue;	// joins the list this frame: starts dark
 		vkUniformLightEntry_t &e = u->light[u->num_lights++];
