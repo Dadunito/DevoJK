@@ -117,7 +117,7 @@ void R_DevoGI_Register( void )
 	r_devoGI_sunShadowRangeFar = ri.Cvar_Get( "r_devoGI_sunShadowRangeFar", "4096", CVAR_ARCHIVE, "DevoGI live lighting: reach of the second, coarser sun shadow map, in game units (up to 8192; beyond it the baked shadows take over)" );
 	r_devoGI_lampBoost		= ri.Cvar_Get( "r_devoGI_lampBoost",	"1.5",	CVAR_ARCHIVE | CVAR_LATCH, "DevoGI: how much brighter than the original map the light sources are (1 = the same, 1.5 = half again, up to 4); their reach grows with it. Needs a rebake" );
 	r_devoGI_normalMaps		= ri.Cvar_Get( "r_devoGI_normalMaps",	"1",	CVAR_ARCHIVE | CVAR_LATCH, "DevoGI: how strongly the surfaces' normal maps (.mtr normalMap, or a texture's _n / _nh twin) shape the baked light (0 = not at all, 1 = like the live light). Needs a rebake" );
-	r_devoGI_lampShadows	= ri.Cvar_Get( "r_devoGI_lampShadows",	"4",	CVAR_ARCHIVE, "DevoGI live lighting: how many light sources right by the player (the map's lights, sabers, blaster bolts) throw the shadows of moving things - players, weapons, doors (0 = none, up to 8)" );
+	r_devoGI_lampShadows	= ri.Cvar_Get( "r_devoGI_lampShadows",	"4",	CVAR_ARCHIVE, "DevoGI live lighting: how many light sources right by the player (the map's lights, sabers, blaster bolts) throw the shadows of moving things - players, weapons, doors (0 = none, up to 4)" );
 	r_devoGI_lampShadowSize	= ri.Cvar_Get( "r_devoGI_lampShadowSize",	"512",	CVAR_ARCHIVE | CVAR_LATCH, "DevoGI live lighting: resolution of each near-light shadow view (256, 512 or 1024)" );
 	r_devoGI_lampShadowRange = ri.Cvar_Get( "r_devoGI_lampShadowRange", "1024", CVAR_ARCHIVE, "DevoGI live lighting: lights closer to the camera than this (game units) may throw moving things' shadows" );
 	r_devoGI_itemShadowRange = ri.Cvar_Get( "r_devoGI_itemShadowRange", "3072", CVAR_ARCHIVE, "DevoGI live lighting: pickup items (weapons, medpacks, ammo, shields) throw shadows from lights up to this far from the camera, further than anything else (game units)" );
@@ -1130,17 +1130,9 @@ int R_DevoGI_LampShadowViews( viewParms_t *out, int maxViews )
 		}
 		if ( !R_inPVS( tr.refdef.vieworg, origin, NULL ) )
 			return;
-		// its light must reach into the view (unless the camera stands inside its reach):
-		// shadows behind the player or off to the side are not drawn at all
-		if ( dist > reach ) {
-			vec3_t d;
-			VectorSubtract( origin, tr.refdef.vieworg, d );
-			const float halfFov = DEG2RAD( Q_max( tr.refdef.fov_x, tr.refdef.fov_y ) * 0.5f );
-			const float toAxis = acosf( Com_Clamp( -1.0f, 1.0f, DotProduct( d, tr.refdef.viewaxis[0] ) / dist ) );
-			const float sphere = asinf( Com_Clamp( 0.0f, 1.0f, reach / dist ) );
-			if ( toAxis - sphere > halfFov )
-				return;
-		}
+		// (where the camera looks doesn't matter, as in the beta 0.0.1 release: a light
+		// dropped for lying outside the view made the shadows pop in and out as the camera
+		// turned)
 		// how much of its light falls on the things that move
 		float lit = 0.0f;
 		for ( const mover &m : movers ) {
@@ -1590,6 +1582,11 @@ void R_DevoGI_FillLights( const trRefdef_t *refdef, vkUniformLight_t *u )
 			score *= 8.0f;
 		if ( i < (int)gi_lightPicked.size() && gi_lightPicked[i] )
 			score *= 2.0f;
+		// a lamp throwing the shadows of what moves this frame is always in the list: its
+		// shadow is drawn only through its entry here (players' and items' shadows vanished
+		// when coloured lamps further away took their places)
+		if ( lampSlot( fx.origin ) >= 0 )
+			score += 1e30f;
 		cand.push_back( std::make_pair( score, i ) );
 	}
 	if ( (int)cand.size() > room ) {

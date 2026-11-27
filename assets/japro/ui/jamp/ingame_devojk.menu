@@ -1513,10 +1513,10 @@
 			font				2
 			textscale			0.55
 			forecolor			1 .682 0 1
-			descText			"How many lights close to you throw the shadows of moving things (up to 8: more of a room's lamps throw them)."
+			descText			"How many lights close to you throw the shadows of moving things."
 			visible				0
 			cvar				"r_devoGI_lampShadows"
-			cvarFloatList { "Off" 0 "1" 1 "2" 2 "3" 3 "4" 4 "6" 6 "8" 8 }
+			cvarFloatList { "Off" 0 "1" 1 "2" 2 "3" 3 "4" 4 }
 			action { play "sound/interface/button1.wav" }
 		}
 		itemDef
