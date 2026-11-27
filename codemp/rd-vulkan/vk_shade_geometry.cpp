@@ -2909,8 +2909,28 @@ void RB_StageIteratorGeneric( void )
 			def.vbo_mdv = is_mdv_vbo;
 
 			// sunny forgot why this is here.. @!&!%!
-			if ( backEnd.currentEntity != &tr.worldEntity && !tess.vbo_model )
-				def.vk_light_flags = 0;
+			/*
+			DevoJK: now it's clear why, here's the explanation. Everything drawn as an
+			entity without a model buffer lands here: sprites, beams, shot and impact
+			effects, old-style models - geometry built on the fly that has no proper normals,
+			tangents or light directions for the per-pixel lit shaders, so they were switched
+			back to plain texture (times vertex colour) drawing. The catch: the moving parts
+			of the map (lifts, doors, trains - "brush models") are entities too, and lost
+			their lighting with them: no material maps, no live sun and lamps, no players'
+			shadows on them. Those are map surfaces with the map's own lightmap, normals and
+			tangents, and the entity's matrix (its uniform block) puts them where they are
+			now, so they keep the map's lighting (r_devoGI_movers).
+			*/
+			if ( backEnd.currentEntity != &tr.worldEntity && !tess.vbo_model ) {
+				qboolean mapSurface = qfalse;
+				if ( R_DevoGI_MoverLighting() && backEnd.currentEntity->e.reType == RT_MODEL
+					&& ( def.vk_light_flags & ( LIGHTDEF_USE_LIGHTMAP | LIGHTDEF_USE_LIGHT_VERTEX ) ) ) {
+					const model_t *model = R_GetModelByHandle( backEnd.currentEntity->e.hModel );
+					mapSurface = ( model && model->type == MOD_BRUSH ) ? qtrue : qfalse;
+				}
+				if ( !mapSurface )
+					def.vk_light_flags = 0;
+			}
 		
 			pipeline = vk_find_pipeline_ext( 0, &def, qfalse );
 		}

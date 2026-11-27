@@ -1576,11 +1576,30 @@
 		}
 		itemDef
 		{
+			name				dvj_r_devoGI_movers
+			type				ITEM_TYPE_MULTI
+			group				page_devogi
+			text				"Lit lifts and doors"
+			rect				326 260 290 12
+			textalign			ITEM_ALIGN_RIGHT
+			textalignx			167
+			textaligny			-3
+			font				2
+			textscale			0.55
+			forecolor			1 .682 0 1
+			descText			"Lifts, doors and other moving parts of the map get the map's lighting: materials, the live sun and lamps, players' shadows. No rebake needed."
+			visible				0
+			cvar				"r_devoGI_movers"
+			cvarFloatList { "Off" 0 "On" 1 }
+			action { play "sound/interface/button1.wav" }
+		}
+		itemDef
+		{
 			name				dvj_cg_saberTrail
 			type				ITEM_TYPE_MULTI
 			group				page_devogi
 			text				"Saber trail"
-			rect				326 260 290 12
+			rect				326 273 290 12
 			textalign			ITEM_ALIGN_RIGHT
 			textalignx			167
 			textaligny			-3
@@ -1599,7 +1618,7 @@
 			type				ITEM_TYPE_SLIDER
 			group				page_devogi
 			text				"Saber trail length"
-			rect				326 273 290 12
+			rect				326 286 290 12
 			textalign			ITEM_ALIGN_RIGHT
 			textalignx			167
 			textaligny			-3
@@ -1617,7 +1636,7 @@
 			type				ITEM_TYPE_SLIDER
 			group				page_devogi
 			text				"SFX saber core"
-			rect				326 286 290 12
+			rect				326 299 290 12
 			textalign			ITEM_ALIGN_RIGHT
 			textalignx			167
 			textaligny			-3
@@ -1635,7 +1654,7 @@
 			type				ITEM_TYPE_SLIDER
 			group				page_devogi
 			text				"SFX saber glow width"
-			rect				326 299 290 12
+			rect				326 312 290 12
 			textalign			ITEM_ALIGN_RIGHT
 			textalignx			167
 			textaligny			-3
@@ -1653,7 +1672,7 @@
 			type				ITEM_TYPE_SLIDER
 			group				page_devogi
 			text				"SFX saber glow strength"
-			rect				326 312 290 12
+			rect				326 325 290 12
 			textalign			ITEM_ALIGN_RIGHT
 			textalignx			167
 			textaligny			-3
@@ -1671,7 +1690,7 @@
 			type				ITEM_TYPE_MULTI
 			group				page_devogi
 			text				"Speed trail"
-			rect				326 325 290 12
+			rect				326 338 290 12
 			textalign			ITEM_ALIGN_RIGHT
 			textalignx			167
 			textaligny			-3

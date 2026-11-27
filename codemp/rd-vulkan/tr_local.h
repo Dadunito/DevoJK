@@ -2893,6 +2893,7 @@ float		R_DevoGI_LightmapAlpha( int page, int pixel );
 const byte	*R_DevoGI_LampMask( int page, int size, int layer );	// one RGBA layer of a lightmap page's lamp masks, or NULL
 void		R_DevoGI_FreeLampMasks( void );
 qboolean	R_DevoGI_LiveActive( void );
+qboolean	R_DevoGI_MoverLighting( void );
 qboolean	R_DevoGI_EntityLighting( const vec3_t point, vec3_t ambient, vec3_t directed, vec3_t lightDir, float *sunVis );
 void		R_DevoGI_FillLights( const trRefdef_t *refdef, vkUniformLight_t *uniform );
 qboolean	R_DevoGI_SunShadowView( const viewParms_t *mainView, viewParms_t *out, int cascade );

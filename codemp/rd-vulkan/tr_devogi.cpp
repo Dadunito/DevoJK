@@ -71,6 +71,7 @@ static cvar_t *r_devoGI_gpu;
 static cvar_t *r_devoGI_liveBounces;
 static cvar_t *r_devoGI_liveSky;
 static cvar_t *r_devoGI_sunShadow;
+static cvar_t *r_devoGI_movers;
 static cvar_t *r_devoGI_sunStrength;
 static cvar_t *r_devoGI_lowShadows;
 static cvar_t *r_devoGI_sunShadowSize;
@@ -107,6 +108,7 @@ void R_DevoGI_Register( void )
 	r_devoGI_live			= ri.Cvar_Get( "r_devoGI_live",			"0",	CVAR_ARCHIVE | CVAR_LATCH, "DevoGI performance mode\n 0: low spec - everything baked, fastest\n 1: high spec - live sun and light sources with real-time shadows, only bounce light is baked" );
 	r_devoGI_prebake		= ri.Cvar_Get( "r_devoGI_prebake",		"1",	CVAR_ARCHIVE, "DevoGI: bake a map's lighting in the game when it has none yet (0 = never bake in the game, use the Precompile tool; maps without a baked file keep their original lighting)" );
 	r_devoGI_prebakeSet		= ri.Cvar_Get( "r_devoGI_prebakeSet",	"0",	CVAR_ARCHIVE, "DevoGI: which versions to bake when a map loads\n 0: only the one the current performance mode needs\n 1: high spec too\n 2: low spec too\n 3: both, so switching mode never waits" );
+	r_devoGI_movers			= ri.Cvar_Get( "r_devoGI_movers",		"1",	CVAR_ARCHIVE, "Lifts, doors, trains and other moving parts of the map are lit like the map itself: material maps, the live sun and lamps, and players' shadows on them (0 = only their texture and lightmap, as before)" );
 	r_devoGI_sunShadow		= ri.Cvar_Get( "r_devoGI_sunShadow",	"1",	CVAR_ARCHIVE, "DevoGI live lighting: real-time sun shadows from everything, players and moving objects included (0 = only the baked sun shadows)" );
 	r_devoGI_sunStrength	= ri.Cvar_Get( "r_devoGI_sunStrength",	"1",	CVAR_ARCHIVE, "DevoGI live lighting (high spec): strength of the live sun, 1 = as baked (no rebake needed)" );
 	r_devoGI_lowShadows		= ri.Cvar_Get( "r_devoGI_lowShadows",	"1",	CVAR_ARCHIVE | CVAR_LATCH, "DevoGI low spec: characters cast soft real-time shadows from the sun and from light sources close by; everything else stays baked (0 = off)" );
@@ -724,6 +726,12 @@ float R_DevoGI_LightmapAlpha( int page, int pixel )
 		return 1.0f;
 	const size_t i = (size_t)page * gi_livePageSize * gi_livePageSize + pixel;
 	return i < gi_liveAlpha.size() ? gi_liveAlpha[i] / 255.0f : 1.0f;
+}
+
+// moving parts of the map (lifts, doors) are lit per pixel like the map itself (r_devoGI_movers)
+qboolean R_DevoGI_MoverLighting( void )
+{
+	return ( r_devoGI_movers && r_devoGI_movers->integer ) ? qtrue : qfalse;
 }
 
 qboolean R_DevoGI_LiveActive( void )
