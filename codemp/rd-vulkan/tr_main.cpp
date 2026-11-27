@@ -1546,7 +1546,12 @@ static void R_AddEntitySurface( const trRefdef_t *refdef, trRefEntity_t *ent, in
 		// (the map's static models - misc_model_static, drawn by cgame - come marked
 		// RF_NOSHADOW only to keep the old blob shadows off them, with their scaled axes:
 		// they are solid parts of the level and throw the live shadows like it)
-		const qboolean staticModel = ( ent->e.renderfx == RF_NOSHADOW && ent->e.nonNormalizedAxes ) ? qtrue : qfalse;
+		// Only in the sun's views: the lamps' shadows of the level, static models included,
+		// are baked, and cgame hands over only the static models in the player's view - a
+		// near lamp drew a machine's big shadow while the player looked at it, and dropped
+		// it as soon as it was behind or beside the camera.
+		const qboolean staticModel = ( ent->e.renderfx == RF_NOSHADOW && ent->e.nonNormalizedAxes
+			&& !DEVO_LAMP_VIEW( tr.viewParms ) ) ? qtrue : qfalse;
 		if ( ( ent->e.renderfx & ( RF_FIRST_PERSON | RF_NOSHADOW | RF_DEPTHHACK ) ) && !staticModel )
 			return;
 		if ( ent->e.reType != RT_MODEL )
