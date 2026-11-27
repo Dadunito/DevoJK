@@ -574,9 +574,9 @@ void main() {
 					devoMask = texture( devo_mask_texture, vec2( frag_tex_coord1.x, v ) );
 					devoMask2 = texture( devo_mask_texture, vec2( frag_tex_coord1.x, v + 0.5 ) );
 					devoMaskMode = true;
-					// the masks' channel 3 (the first layer's alpha) holds the contact shadows (not a lamp's)
-					if ( devoLive )
-						devoContact = devoMask.a;
+					// (the masks' channel 3 - the first layer's alpha - holds the contact shadows;
+					// they darken the baked light only, the live light stays as in the beta
+					// 0.0.1 release: devoContact stays 1)
 				}
 			#endif
 			// high spec: the live lamps and the sun keep out of small corners and ledges

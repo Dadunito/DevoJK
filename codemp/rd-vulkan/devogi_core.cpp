@@ -331,7 +331,7 @@ static_assert( sizeof( dsurface_t ) == 148, "dsurface_t must match the BSP file"
 #include <vector>
 
 // Bump this whenever the bake changes in a way that should invalidate old bake files.
-#define DEVOGI_VERSION		41
+#define DEVOGI_VERSION		42
 
 #define DEVOGI_BSP_LM_SIZE	128			// lightmap page size stored in every Q3/JA BSP
 #define DEVOGI_LM_SIZE		gi_lmSize	// page size we are baking right now (128 * scale)
@@ -541,7 +541,7 @@ static int						gi_numGroups = 2;	// shaders + light entities + sun
 static int						gi_entityGroup = 0;
 static int						gi_sunGroup = 1;
 // the map's own shaders come first; shader numbers from here on are the lamp models'
-// (gi_model_lamps): their light is baked only, never drawn live
+// (gi_model_lamps)
 static int						gi_numMapShaders = 0;
 static char						gi_lightsMap[MAX_QPATH];
 static std::vector<std::string>	gi_groupNames;
@@ -731,34 +731,7 @@ static void gi_smooth_normals( giScene &scene, const dsurface_t *in, int numSurf
 			gv.normal = gnorm( sum );
 	}
 
-	/*
-	Only faces that are truly part of a curve stay smoothed: every corner of a flat piece
-	of a round wall meets a neighbour at a shallow angle, so every corner is smoothed. A
-	big flat floor that meets a ramp only along one edge had just those corners tilted -
-	the light then bent across its whole triangles, a straight line running from that
-	corner across the floor. Such a face keeps its flat normal everywhere.
-	*/
-	{
-		std::vector<char> flatCorner( numSurfs > 0 ? numSurfs : 1, 0 ), planar( numSurfs > 0 ? numSurfs : 1, 0 );
-		for ( size_t v = 0; v < nv; v++ ) {
-			if ( vertTri[v] < 0 )
-				continue;
-			const int s = scene.tris[vertTri[v]].surf;
-			if ( s < 0 || s >= numSurfs )
-				continue;
-			planar[s] = 1;
-			if ( gdot( scene.verts[v].normal, scene.tris[vertTri[v]].n ) >= 0.999f )
-				flatCorner[s] = 1;
-		}
-		for ( size_t v = 0; v < nv; v++ ) {
-			if ( vertTri[v] < 0 )
-				continue;
-			const int s = scene.tris[vertTri[v]].surf;
-			if ( s >= 0 && s < numSurfs && flatCorner[s] )
-				scene.verts[v].normal = scene.tris[vertTri[v]].n;
-		}
-		(void)planar;
-	}
+
 }
 
 /*
@@ -2936,13 +2909,6 @@ static void gi_direct_point( const giBake &bake, const giLightGrid &grid, const 
 				gvec3 et, eb;
 				if ( lt.size > 0 )
 					gi_basis( lt.normal, et, eb );
-				else {
-					// a point light (a light entity) is taken to be 24 units across, facing this
-					// spot, like the lamp masks: its wall shadows get a soft border, not a hard line
-					gi_basis( L, et, eb );
-					samples = 9;
-				}
-				const float pointSoft = 24.0f;
 				// shadow rays end this close to the lamp: samples on the real glowing
 				// rectangle sit just 1 unit off its surface, so only rounding is skipped.
 				// (A lamp without a known shape is sampled on a square 4 units out, whose
@@ -2958,8 +2924,6 @@ static void gi_direct_point( const giBake &bake, const giLightGrid &grid, const 
 						target = lt.rectCentre + lt.normal * 1.0f + lt.axisU * ( jx * 2.0f * lt.halfU ) + lt.axisV * ( jy * 2.0f * lt.halfV );
 					else if ( lt.size > 0 )
 						target += et * ( jx * lt.size ) + eb * ( jy * lt.size );
-					else
-						target += et * ( jx * pointSoft ) + eb * ( jy * pointSoft );
 					const gvec3 so = origin( ux, uy );
 					gvec3 Ls = target - so;
 					const float ds2 = gdot( Ls, Ls );
@@ -2990,8 +2954,8 @@ static void gi_direct_point( const giBake &bake, const giLightGrid &grid, const 
 					for ( int s = 0; s < 4; s++, taken++ ) {
 						const float qx = ( ( s & 1 ) + gi_rand( rng ) ) * 0.5f - 0.5f;
 						const float qy = ( ( s >> 1 ) + gi_rand( rng ) ) * 0.5f - 0.5f;
-						const float jx = ( ( ( s >> 1 ) ^ 1 ) + gi_rand( rng ) ) * 0.5f - 0.5f;
-						const float jy = ( ( s & 1 ) + gi_rand( rng ) ) * 0.5f - 0.5f;
+						const float jx = lt.size > 0 ? ( ( ( s >> 1 ) ^ 1 ) + gi_rand( rng ) ) * 0.5f - 0.5f : 0.0f;
+						const float jy = lt.size > 0 ? ( ( s & 1 ) + gi_rand( rng ) ) * 0.5f - 0.5f : 0.0f;
 						lampSample( qx, qy, jx, jy, sum, all, vis, tested );
 					}
 				}
@@ -3005,8 +2969,8 @@ static void gi_direct_point( const giBake &bake, const giLightGrid &grid, const 
 						const int t = (int)( ( (uint32_t)s * 7u + shuffle ) % (uint32_t)samples );
 						const float ux = ( ( t % strata ) + gi_rand( rng ) ) / strata - 0.5f;
 						const float uy = ( ( ( t / strata ) % strata ) + gi_rand( rng ) ) / strata - 0.5f;
-						const float jx = ( ( s % strata ) + gi_rand( rng ) ) / strata - 0.5f;
-						const float jy = ( ( ( s / strata ) % strata ) + gi_rand( rng ) ) / strata - 0.5f;
+						const float jx = lt.size > 0 ? ( ( s % strata ) + gi_rand( rng ) ) / strata - 0.5f : 0.0f;
+						const float jy = lt.size > 0 ? ( ( ( s / strata ) % strata ) + gi_rand( rng ) ) / strata - 0.5f : 0.0f;
 						lampSample( ux, uy, jx, jy, sum, all, vis, tested );
 					}
 				}
@@ -3863,11 +3827,6 @@ static void gi_direct_gpu( const giBake &bake, const giLightGrid &grid, EMIT emi
 				gvec3 et, eb;
 				gi_basis( lt.normal, et, eb );
 				target += et * ( jx * lt.size ) + eb * ( jy * lt.size );
-			} else {
-				// a point light: 24 units across, facing the texel (see gi_direct_point)
-				gvec3 et, eb;
-				gi_basis( gnorm( lt.origin - tx.pos ), et, eb );
-				target += et * ( jx * 24.0f ) + eb * ( jy * 24.0f );
 			}
 			const gvec3 &so = startAt( b, p.texel, ux, uy );
 			gvec3 Ls = target - so;
@@ -3903,7 +3862,7 @@ static void gi_direct_gpu( const giBake &bake, const giLightGrid &grid, EMIT emi
 			pair_t &p = b.pairs[pi];
 			const devoLight_t &lt = gi_lights[p.light];
 			const giTexel &tx = bake.texels[b.first + p.texel];
-			int samples = lt.size > 0 ? 4 : 9;
+			int samples = 4;
 			if ( lt.size > 0 ) {
 				const gvec3 L = lt.origin - ( tx.pos + tx.faceNormal );
 				const float d = sqrtf( gdot( L, L ) );
@@ -3918,8 +3877,8 @@ static void gi_direct_gpu( const giBake &bake, const giLightGrid &grid, EMIT emi
 				const int t = (int)( ( (uint32_t)s * 7u + shuffle ) % (uint32_t)samples );
 				const float ux = ( ( t % strata ) + gi_rand( rng ) ) / strata - 0.5f;
 				const float uy = ( ( ( t / strata ) % strata ) + gi_rand( rng ) ) / strata - 0.5f;
-				const float jx = ( ( s % strata ) + gi_rand( rng ) ) / strata - 0.5f;
-				const float jy = ( ( ( s / strata ) % strata ) + gi_rand( rng ) ) / strata - 0.5f;
+				const float jx = lt.size > 0 ? ( ( s % strata ) + gi_rand( rng ) ) / strata - 0.5f : 0.0f;
+				const float jy = lt.size > 0 ? ( ( ( s / strata ) % strata ) + gi_rand( rng ) ) / strata - 0.5f : 0.0f;
 				lampSample( b, pi, ux, uy, jx, jy );
 			}
 		};
@@ -4002,8 +3961,8 @@ static void gi_direct_gpu( const giBake &bake, const giLightGrid &grid, EMIT emi
 					for ( int s = 0; s < 4; s++, b.pairs[pi].taken++ ) {
 						const float qx = ( ( s & 1 ) + gi_rand( b.rng[t] ) ) * 0.5f - 0.5f;
 						const float qy = ( ( s >> 1 ) + gi_rand( b.rng[t] ) ) * 0.5f - 0.5f;
-						const float jx = ( ( ( s >> 1 ) ^ 1 ) + gi_rand( b.rng[t] ) ) * 0.5f - 0.5f;
-						const float jy = ( ( s & 1 ) + gi_rand( b.rng[t] ) ) * 0.5f - 0.5f;
+						const float jx = lt.size > 0 ? ( ( ( s >> 1 ) ^ 1 ) + gi_rand( b.rng[t] ) ) * 0.5f - 0.5f : 0.0f;
+						const float jy = lt.size > 0 ? ( ( s & 1 ) + gi_rand( b.rng[t] ) ) * 0.5f - 0.5f : 0.0f;
 						lampSample( b, pi, qx, qy, jx, jy );
 					}
 				}
@@ -4798,9 +4757,6 @@ static void gi_build_fixtures( dgLiveLighting &live, float exposure, const std::
 		if ( m.empty() )
 			continue;
 		const devoLight_t &first = gi_lights[m[0]];
-		// lamp models (misc_model_static) light the map through the bake alone: no live lamp
-		if ( first.shader >= gi_numMapShaders )
-			continue;
 		const float strength = scaleOf( first.group ) * exposure;
 		float photons = 0;
 		gvec3 centre, normal;
@@ -5071,21 +5027,13 @@ static void gi_build_lamp_masks( const giBake &bake, dgLiveLighting &live ) {
 				owner.push_back( std::make_pair( q, live.fixtures[li].maskChannel ) );
 				for ( int s = 0; s < S; s++ ) {
 					const gvec3 &o = origins[( s + ( s / 4 ) ) % numOrigins];
-					// a lamp is taken to be at least 'soft' units across: a point lamp or a thin
-					// strip cast razor-sharp wall shadows, a hard line across the floor in its
-					// live highlight. A little size gives every wall shadow a soft border that
-					// widens with the distance from the wall's edge, as a real lamp's does
-					const float soft = 24.0f;
+					// points spread over the lamp's own rectangle (a point lamp: the point), as in
+					// the beta 0.0.1 release
 					const float gx = ( ( s % 4 ) + 0.5f ) / 4.0f * 2.0f - 1.0f;
 					const float gy = ( ( s / 4 ) + 0.5f ) / 4.0f * 2.0f - 1.0f;
 					gvec3 target = l.c;
-					if ( l.rect ) {
-						target += l.u * ( gx * Q_max( l.hu * 0.9f, soft ) ) + l.v * ( gy * Q_max( l.hv * 0.9f, soft ) );
-					} else {
-						gvec3 a, b;
-						gi_basis( gnorm( l.c - o ), a, b );
-						target += a * ( gx * soft ) + b * ( gy * soft );
-					}
+					if ( l.rect )
+						target += l.u * ( gx * l.hu * 0.9f ) + l.v * ( gy * l.hv * 0.9f );
 					gvec3 d = target - o;
 					const float len = sqrtf( gdot( d, d ) );
 					dgGpuRay r;
@@ -5222,7 +5170,8 @@ static void gi_build_live( giBake &bake, dgLiveLighting &live, const giLightGrid
 	if ( relight ) {
 		gi_build_fixtures( live, exposure, groupScale );
 		gi_build_lamp_masks( bake, live );
-		gi_bake_unmasked_colored( bake, live, lightGrid, exposure, intensity, groupScale );
+		// (coloured lamps left without a mask channel stay live, as before - see
+		// gi_bake_unmasked_colored, not used)
 		// the masks' channel 3 (the first layer's alpha): the contact shadows (1 = open) -
 		// the shader puts them on the light it draws live (lamps, the sun, reflections)
 		const size_t npix = live.bounce.size() / 4;
@@ -5575,8 +5524,7 @@ bool DG_Bake( const char *mapName, const byte *fileBase, const dgSettings &setti
 		std::vector<char> groupColored( groupScale.size(), 0 );
 		for ( const devoLight_t &lt : gi_lights )
 			if ( lt.group >= 0 && lt.group < (int)groupColored.size() && lt.group != gi_sunGroup
-				&& gi_is_colored( lt.color.x, lt.color.y, lt.color.z )
-				&& lt.shader < gi_numMapShaders )	// (lamp models' light is baked, coloured or not)
+				&& gi_is_colored( lt.color.x, lt.color.y, lt.color.z ) )
 				groupColored[lt.group] = 1;
 		// the sun's visibility: what arrived, divided by what would arrive with nothing in
 		// the way (a real-time renderer draws the sun live and uses this as its shadow)
@@ -6529,9 +6477,8 @@ Lamp models: the glowing models the game places on the map (misc_model_static).
 They are not in the BSP - cgame draws them - so the map's light sources never had
 them: a wall lamp model glowed and lit nothing. Here they are read like cgame places
 them (their md3, frame 0, turned by the entity's angles, scaled by its modelscale and
-moved to its origin), and the surfaces whose shader glows become lamps, calibrated
-against the original map. Their light is baked only - lightmaps, bounce light, probes -
-never drawn live (see gi_numMapShaders).
+moved to its origin), and the surfaces whose shader glows become lamps like the map's
+own glowing surfaces: baked, live, calibrated against the original map.
 ===========================================================================
 */
 struct giModelTri {

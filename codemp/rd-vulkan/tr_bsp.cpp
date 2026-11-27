@@ -1252,12 +1252,9 @@ static void ParseFace( const dsurface_t *ds, const drawVert_t *verts, msurface_t
 	flat colour with a hard edge to the next, though its tangents already followed the
 	smooth normals.
 	*/
-	// (only when every corner is smoothed - a piece of a curve. A big flat face with just
-	// one edge on a shallow slope keeps its plane: tilting only those corners bent the
-	// light across its whole triangles, a straight line from a corner across the floor)
 	if ( !cv->normals ) {
-		bool smooth = numPoints > 0;
-		for ( i = 0; i < numPoints && smooth; i++ )
+		bool smooth = false;
+		for ( i = 0; i < numPoints && !smooth; i++ )
 			smooth = DotProduct( cv->points[i] + 3, cv->plane.normal ) < 0.999f;
 		if ( smooth ) {
 			cv->normals = (float *)ri.Hunk_Alloc( numPoints * sizeof( tess.normal[0] ), h_low );
