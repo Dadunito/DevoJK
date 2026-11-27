@@ -1151,8 +1151,11 @@ int R_DevoGI_LampShadowViews( viewParms_t *out, int maxViews )
 				return;
 			itemsOnly = true;
 		}
-		// (vis only for lights without a mask, as for the live lamps - see R_DevoGI_FillLights)
-		if ( !masked && !R_inPVS( tr.refdef.vieworg, origin, NULL ) && !R_inPVS( tr.refdef.vieworg, nearCam, NULL ) )
+		// (vis decides only for lights without a mask, as for the live lamps - see
+		// R_DevoGI_FillLights; a masked one behind a wall only ranks far lower: its light
+		// most likely doesn't reach the player, and it must not take a slot from one that does)
+		const bool seen = R_inPVS( tr.refdef.vieworg, origin, NULL ) || R_inPVS( tr.refdef.vieworg, nearCam, NULL );
+		if ( !masked && !seen )
 			return;
 		// (where the camera looks doesn't matter, as in the beta 0.0.1 release: a light
 		// dropped for lying outside the view made the shadows pop in and out as the camera
@@ -1174,7 +1177,7 @@ int R_DevoGI_LampShadowViews( viewParms_t *out, int maxViews )
 		const float reachOut = itemsOnly ? itemRange : range;
 		candidate c;
 		c.dist = dist;
-		c.score = lit * Com_Clamp( 0.05f, 1.0f, ( reachOut + reach - dist ) / ( reachOut * 0.25f ) );
+		c.score = lit * Com_Clamp( 0.05f, 1.0f, ( reachOut + reach - dist ) / ( reachOut * 0.25f ) ) * ( seen ? 1.0f : 0.05f );
 		VectorCopy( origin, c.origin );
 		c.reach = reach;
 		c.itemsOnly = itemsOnly;
@@ -1597,39 +1600,37 @@ void R_DevoGI_FillLights( const trRefdef_t *refdef, vkUniformLight_t *u )
 		// and its corridor came into view (a pop). Lamps behind the camera keep their
 		// place, and the strongest for their distance win
 		/*
-		The map's visibility (vis) from the camera only decides for a lamp without a
-		mask: nothing else would stop its light at walls. A lamp with a mask has its
-		walls baked into it - and asking vis switched its light off whenever the camera
-		stepped behind a wall (its middle dropped out of what the camera's spot can see)
-		and on again when it peeked out: coloured lamps, drawn live in full, came and
-		went with every corner.
+		Ranking, in tiers (each ahead of the next whatever its strength), the strongest
+		for its distance first within a tier:
+		  5. the lamps throwing the shadows of what moves this frame - their shadows are
+		     drawn only through their entries here
+		  4. coloured lamps the camera can see (vis) - drawn live in full, so leaving one
+		     out switches its whole light off
+		  3. coloured lamps behind walls (with a mask: it keeps their light off the far
+		     side of walls)
+		  2. baked lamps the camera can see - only their highlights are live
+		  1. baked lamps behind walls
+		Vis only moves a lamp down a tier: a lamp that goes behind a wall keeps its place
+		while there is room. As a hard rule it switched coloured light off at every
+		corner; with no rule at all every coloured lamp of the map competed for the
+		places, and strong ones far away kept swapping with weak ones right by the
+		player. A lamp without a mask still needs vis: nothing else would stop its light
+		at walls.
 		*/
-		if ( fx.maskChannel < 0 && !R_inPVS( refdef->vieworg, fx.origin, NULL ) )
+		const bool seen = R_inPVS( refdef->vieworg, fx.origin, NULL ) != qfalse;
+		if ( fx.maskChannel < 0 && !seen )
 			continue;	// in a part of the map the camera can't see
 		const float power = Q_max( fx.rgb[0], Q_max( fx.rgb[1], fx.rgb[2] ) );
 		float score = power / ( d2 + 128.0f * 128.0f );
-		/*
-		With more lamps around than the list holds, the ones at the edge of the ranking
-		swapped in and out as the camera moved. A lamp already in the list keeps a clear
-		lead, so it doesn't flip back and forth.
-		*/
+		// a lamp already in the list keeps a clear lead, so it doesn't flip back and forth
 		if ( i < (int)gi_lightPicked.size() && gi_lightPicked[i] )
 			score *= 2.0f;
-		/*
-		Coloured lamps first. A coloured lamp is drawn live in full - none of its light is
-		baked - so leaving it out of the list switches its whole light off, while a baked
-		lamp left out only loses its highlight. Maps with many of them (ffa5: 124 of 293,
-		the lava among them) had more in reach than the list held, and the ones at the
-		edge of the ranking - big lava lamps, ranked from their far-off middle - dropped in
-		and out as the player walked: a patch of red light came and went.
-		*/
-		if ( gi_live.lampsBaked && DG_FixtureColored( fx ) )
-			score *= 1e8f;	// (a factor, not a sum: their own order stays)
-		// a lamp throwing the shadows of what moves this frame is always in the list: its
-		// shadow is drawn only through its entry here (players' and items' shadows vanished
-		// when coloured lamps further away took their places)
+		const bool colored = gi_live.lampsBaked && DG_FixtureColored( fx );
+		int tier = colored ? ( seen ? 4 : 3 ) : ( seen ? 2 : 1 );
 		if ( lampSlot( fx.origin ) >= 0 )
-			score += 1e30f;
+			tier = 5;
+		// (the tier as the whole number, the strength squeezed into the fraction)
+		score = (float)tier * 2.0f + score / ( score + 1.0f );
 		cand.push_back( std::make_pair( score, i ) );
 	}
 	if ( (int)cand.size() > room ) {
