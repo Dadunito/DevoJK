@@ -282,7 +282,7 @@ STRUCT (
 	    VEC4				( devo_lamp_shadow_params )
 	    VEC4				( devo_lamp_shadow[DEVO_LAMP_SHADOW_MAX * 2] )
 	    MAT4				( devo_lamp_shadow_mvp[DEVO_LAMP_SHADOW_MAX * 6] )
-	    LIGHT_ENTRY_T		( light[64] )
+	    LIGHT_ENTRY_T		( light[128] )	// (128: every coloured lamp in view fits, see R_DevoGI_FillLights)
     , vkUniformLight_t )
 
     #undef LIGHT_ENTRY_T

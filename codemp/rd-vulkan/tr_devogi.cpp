@@ -1578,6 +1578,16 @@ void R_DevoGI_FillLights( const trRefdef_t *refdef, vkUniformLight_t *u )
 		*/
 		if ( i < (int)gi_lightPicked.size() && gi_lightPicked[i] )
 			score *= 2.0f;
+		/*
+		Coloured lamps first. A coloured lamp is drawn live in full - none of its light is
+		baked - so leaving it out of the list switches its whole light off, while a baked
+		lamp left out only loses its highlight. Maps with many of them (ffa5: 124 of 293,
+		the lava among them) had more in reach than the list held, and the ones at the
+		edge of the ranking - big lava lamps, ranked from their far-off middle - dropped in
+		and out as the player walked: a patch of red light came and went.
+		*/
+		if ( gi_live.lampsBaked && DG_FixtureColored( fx ) )
+			score *= 1e8f;	// (a factor, not a sum: their own order stays)
 		// a lamp throwing the shadows of what moves this frame is always in the list: its
 		// shadow is drawn only through its entry here (players' and items' shadows vanished
 		// when coloured lamps further away took their places)
