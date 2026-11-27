@@ -664,30 +664,6 @@ void main() {
 			}
 		}
 
-		/*
-		DevoGI light in the air (r_devoGI_halo, r_devoGI_haze): the air between the camera
-		and this surface glows a little. Around the live lamps it is their halo; and the
-		room's own light hangs in it as a faint haze that thickens with distance, in the
-		colour of the light around (a red room gets a red haze, a dark corridor stays
-		clear). Only solid surfaces take it: a see-through one would add it a second time
-		over what is behind it.
-		*/
-		#ifdef VK_DLIGHT_GPU
-		if ( ( u_lights.devo_air.x > 0.0 || u_lights.devo_air.y > 0.0 ) && diffuse.a >= 0.999 ) {
-			vec3 eye = u_camera.viewOrigin.xyz;
-			vec3 spot = eye - viewDir;
-			float dist = length( viewDir );
-			if ( u_lights.devo_air.y > 0.0 ) {
-				// the room's light: the light arriving here from all around (the baked
-				// bounce and lamps), as the air scatters it
-				float haze = min( 1.0 - exp( -dist * u_lights.devo_air.y ), u_lights.devo_air.z );
-				out_color.rgb = mix( out_color.rgb, ambientColor * 0.5, haze );
-			}
-			if ( u_lights.devo_air.x > 0.0 )
-				out_color.rgb += CalcDevoAirLight( eye, spot );
-		}
-		#endif
-
 		out_color.a = diffuse.a;
 	#else
 		out_color = base;

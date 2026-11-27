@@ -271,10 +271,6 @@ STRUCT (
 	    MAT4				( devo_shadow_mvp1 )
 	    VEC4				( devo_shadow_params )
 	    VEC4				( devo_shadow_offset )
-	    // DevoGI light in the air: x = how strongly the air around the live lamps glows
-	    // (their halos), y = how thick the room's haze is per unit of distance,
-	    // z = the most haze any view gets, w unused (all 0 = off)
-	    VEC4				( devo_air )
 	    // DevoGI near-lamp shadows: lights right by the player throw the shadows of
 	    // everything that moves (players, weapons, doors). Each such light has up to six
 	    // views, one per side of a cube around it, drawn into tiles below the sun's

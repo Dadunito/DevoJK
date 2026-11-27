@@ -275,51 +275,6 @@
 			return sum / 9.0;
 		}
 
-		/*
-		DevoGI light in the air: the glow the air takes from the live lamps between the
-		camera and this spot - a soft halo hanging around every lamp, in its own colour.
-		Light falls off as 1 / distance^2, and along the line of sight that sums up
-		exactly (an arctangent), so no stepping is needed. The line ends at the surface
-		drawn here: a wall in front of a lamp hides its halo.
-		*/
-		vec3 CalcDevoAirLight( in vec3 eye, in vec3 spot )
-		{
-			vec3 sum = vec3( 0.0 );
-			vec3 ray = spot - eye;
-			float len = length( ray );
-			if ( len < 1.0 )
-				return sum;
-			vec3 dir = ray / len;
-			for ( int i = 0; i < u_lights.num_lights; i++ ) {
-				vkUniformLightEntry_t light = u_lights.light[i];
-				if ( mod( light.origin.w, 10.0 ) < 0.5 )
-					continue;	// the game's own lights (sabers, shots) have their own glow
-				vec3 toLamp = light.origin.xyz - eye;
-				float tc = dot( toLamp, dir );				// where the line passes closest
-				float h2 = max( dot( toLamp, toLamp ) - tc * tc, 0.0 );
-				// only the part of the line within the lamp's reach
-				float r2 = light.radius * light.radius;
-				if ( h2 >= r2 )
-					continue;
-				float reachHalf = sqrt( r2 - h2 );
-				float t0 = max( 0.0, tc - reachHalf ), t1 = min( len, tc + reachHalf );
-				if ( t1 <= t0 )
-					continue;
-				float a = sqrt( h2 + light.normal.w );		// (normal.w keeps it finite at the lamp)
-				float glow = ( atan( ( t1 - tc ) / a ) - atan( ( t0 - tc ) / a ) ) / a;
-				// a glowing surface lights the air in front of it, not behind it
-				float type = mod( light.origin.w, 10.0 );
-				if ( type < 1.5 || ( type > 3.5 && type < 4.5 ) ) {
-					vec3 closest = eye + dir * clamp( tc, t0, t1 );
-					vec3 fromLamp = closest - light.origin.xyz;
-					float facing = dot( light.normal.xyz, fromLamp ) / max( length( fromLamp ), 1.0 );
-					glow *= clamp( 0.5 + 0.5 * facing, 0.0, 1.0 );
-				}
-				sum += light.color * glow;
-			}
-			return sum * u_lights.devo_air.x;
-		}
-
 		// DevoGI: the light that moving things (players, items, doors) keep off this spot, in
 		// light units - the reflections are dimmed by the same share (see gen_frag)
 		vec3 devoBlockedLight = vec3( 0.0 );
