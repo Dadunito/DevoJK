@@ -1432,6 +1432,23 @@ static void R_MarkLeaves ( void ) {
 		return;
 	}
 
+	/*
+	DevoJK: the sun's shadow views see the whole map. Their camera sits far out along
+	the sun's direction - in the void outside most maps (no cluster: everything is
+	visible), but on some (ffa5) inside the map's own volume, in a cluster that sees
+	almost nothing: the shadow maps came out empty and the live sun cast no shadow at
+	all. The next ordinary view marks its own visibility again (cluster -2).
+	*/
+	if ( DEVO_SUN_VIEW( tr.viewParms ) ) {
+		tr.visCount++;
+		tr.viewCluster = -2;
+		for ( i = 0; i < tr.world->numnodes; i++ ) {
+			if ( tr.world->nodes[i].contents != CONTENTS_SOLID )
+				tr.world->nodes[i].visframe = tr.visCount;
+		}
+		return;
+	}
+
 	// current viewcluster
 	leaf = R_PointInLeaf( tr.viewParms.pvsOrigin );
 	cluster = leaf->cluster;
