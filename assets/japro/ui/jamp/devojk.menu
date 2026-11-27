@@ -1553,7 +1553,7 @@
 			forecolor			1 .682 0 1
 			descText			"Lights closer than this may throw shadows."
 			visible				0
-			cvarfloat			"r_devoGI_lampShadowRange" 1024 256 2048
+			cvarfloat			"r_devoGI_lampShadowRange" 2048 256 4096
 			action { play "sound/interface/button1.wav" }
 		}
 		itemDef
