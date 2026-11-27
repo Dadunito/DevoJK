@@ -77,6 +77,11 @@ struct dgHost {
 	// the game does: the last pk3 in alphabetical order wins), or -1 if there is none.
 	// Lets a bake notice textures a texture pack replaced later (see DG_MaterialsChanged).
 	long long	(*fileSize)( const char *path );
+	// optional: the contents of a game file (path with extension, found the way the game
+	// finds it): its length, with *data to free with freeFile, or -1 when there is none.
+	// Lets the bake read the models the game places on the map (misc_model_static).
+	int			(*readFile)( const char *path, uint8_t **data );
+	void		(*freeFile)( uint8_t *data );
 };
 
 // Must be called once before anything else.

@@ -318,6 +318,7 @@ static_assert( sizeof( dsurface_t ) == 148, "dsurface_t must match the BSP file"
 
 #include <algorithm>
 #include <functional>
+#include <map>
 #include <unordered_map>
 #include <unordered_set>
 #include <mutex>
@@ -330,7 +331,7 @@ static_assert( sizeof( dsurface_t ) == 148, "dsurface_t must match the BSP file"
 #include <vector>
 
 // Bump this whenever the bake changes in a way that should invalidate old bake files.
-#define DEVOGI_VERSION		38
+#define DEVOGI_VERSION		39
 
 #define DEVOGI_BSP_LM_SIZE	128			// lightmap page size stored in every Q3/JA BSP
 #define DEVOGI_LM_SIZE		gi_lmSize	// page size we are baking right now (128 * scale)
@@ -6516,6 +6517,192 @@ static bool gi_sky_find_sun( const char *shaderName, gvec3 &color, gvec3 &dir ) 
 	return false;
 }
 
+/*
+===========================================================================
+Lamp models: the glowing models the game places on the map (misc_model_static).
+They are not in the BSP - cgame draws them - so the map's light sources never had
+them: a wall lamp model glowed and lit nothing. Here they are read like cgame places
+them (their md3, frame 0, turned by the entity's angles, scaled by its modelscale and
+moved to its origin), and the surfaces whose shader glows become lamps like the map's
+own glowing surfaces: baked, live, calibrated against the original map.
+===========================================================================
+*/
+struct giModelTri {
+	gvec3	v0, e1, e2, n;
+	int		key;		// which model surface (instance * 256 + surface)
+	int		shader;		// index into the lamp models' shaders
+};
+
+// AnglesToAxis: forward, left, up from pitch, yaw, roll in degrees
+static void gi_angles_axis( const float angles[3], gvec3 axis[3] ) {
+	const float p = DEG2RAD( angles[0] ), y = DEG2RAD( angles[1] ), r = DEG2RAD( angles[2] );
+	const float sp = sinf( p ), cp = cosf( p ), sy = sinf( y ), cy = cosf( y ), sr = sinf( r ), cr = cosf( r );
+	axis[0] = gvec3( cp * cy, cp * sy, -sp );
+	const gvec3 right( -sr * sp * cy + cr * sy, -sr * sp * sy - cr * cy, -sr * cp );
+	axis[1] = right * -1.0f;
+	axis[2] = gvec3( cr * sp * cy + sr * sy, cr * sp * sy - sr * cy, cr * cp );
+}
+
+static void gi_model_lamps( const byte *fileBase, const dheader_t *header, std::vector<std::string> &shaderNames,
+	std::vector<giLightShader> &shaders, std::vector<giModelTri> &tris ) {
+	if ( !g_host || !g_host->readFile || !g_host->freeFile )
+		return;
+	const lump_t &le = header->lumps[LUMP_ENTITIES];
+	if ( le.filelen <= 0 )
+		return;
+	std::vector<char> text( (const char *)( fileBase + le.fileofs ), (const char *)( fileBase + le.fileofs ) + le.filelen );
+	text.push_back( 0 );
+	const char *p = text.data();
+
+	struct surf_t { std::string shader; std::vector<gvec3> xyz, normal; std::vector<int> idx; };
+	std::map<std::string, std::vector<surf_t>> models;		// md3 name -> its surfaces (frame 0)
+	std::map<std::string, int> slotOf;						// shader name -> lamp shader slot, -1 = not a lamp
+	int instance = 0, placed = 0;
+
+	auto load = [&]( const std::string &name ) -> const std::vector<surf_t> & {
+		auto found = models.find( name );
+		if ( found != models.end() )
+			return found->second;
+		std::vector<surf_t> &out = models[name];
+		uint8_t *data = NULL;
+		const int len = g_host->readFile( name.c_str(), &data );
+		if ( len < 108 || !data ) {
+			if ( data )
+				g_host->freeFile( data );
+			return out;
+		}
+		auto i32 = [&]( int at ) { int v; memcpy( &v, data + at, 4 ); return LittleLong( v ); };
+		if ( memcmp( data, "IDP3", 4 ) == 0 ) {
+			const int numSurfaces = i32( 84 ), ofsSurfaces = i32( 100 );
+			int at = ofsSurfaces;
+			for ( int s = 0; s < numSurfaces && at > 0 && at + 108 <= len; s++ ) {
+				const int numShaders = i32( at + 76 ), numVerts = i32( at + 80 ), numTris = i32( at + 84 );
+				const int ofsTris = i32( at + 88 ), ofsShaders = i32( at + 92 ), ofsXyz = i32( at + 100 ), ofsEnd = i32( at + 104 );
+				if ( numVerts <= 0 || numTris <= 0 || ofsEnd <= 0 || at + ofsEnd > len
+					|| at + ofsTris + numTris * 12 > len || at + ofsXyz + numVerts * 8 > len ) {
+					break;
+				}
+				surf_t sf;
+				char shader[MAX_QPATH] = "";
+				if ( numShaders > 0 && at + ofsShaders + 64 <= len ) {
+					memcpy( shader, data + at + ofsShaders, 64 );
+					shader[MAX_QPATH - 1] = 0;
+				}
+				COM_StripExtension( shader, shader, sizeof( shader ) );
+				sf.shader = shader;
+				for ( int v = 0; v < numVerts; v++ ) {
+					short xyzn[4];
+					memcpy( xyzn, data + at + ofsXyz + v * 8, 8 );
+					sf.xyz.push_back( gvec3( (float)xyzn[0], (float)xyzn[1], (float)xyzn[2] ) * ( 1.0f / 64.0f ) );
+					// the packed normal: latitude and longitude, 0..255 each
+					const int packed = (unsigned short)xyzn[3];
+					const float lat = ( ( packed >> 8 ) & 255 ) * ( 2.0f * 3.14159265f / 255.0f );
+					const float lng = ( packed & 255 ) * ( 2.0f * 3.14159265f / 255.0f );
+					sf.normal.push_back( gvec3( cosf( lat ) * sinf( lng ), sinf( lat ) * sinf( lng ), cosf( lng ) ) );
+				}
+				for ( int k = 0; k < numTris * 3; k++ ) {
+					const int vi = i32( at + ofsTris + k * 4 );
+					sf.idx.push_back( vi >= 0 && vi < numVerts ? vi : 0 );
+				}
+				out.push_back( sf );
+				at += ofsEnd;
+			}
+		}
+		g_host->freeFile( data );
+		return out;
+	};
+
+	while ( 1 ) {
+		const char *token = COM_ParseExt( &p, qtrue );
+		if ( !token[0] )
+			break;
+		if ( token[0] != '{' )
+			continue;
+		char classname[MAX_QPATH] = "", model[MAX_QPATH] = "";
+		float origin[3] = { 0, 0, 0 }, angles[3] = { 0, 0, 0 }, scale[3] = { 1, 1, 1 };
+		while ( 1 ) {
+			char key[MAX_KEY];
+			token = COM_ParseExt( &p, qtrue );
+			if ( !token[0] || token[0] == '}' )
+				break;
+			Q_strncpyz( key, token, sizeof( key ) );
+			token = COM_ParseExt( &p, qtrue );
+			if ( !token[0] )
+				break;
+			if ( !Q_stricmp( key, "classname" ) )
+				Q_strncpyz( classname, token, sizeof( classname ) );
+			else if ( !Q_stricmp( key, "model" ) )
+				Q_strncpyz( model, token, sizeof( model ) );
+			else if ( !Q_stricmp( key, "origin" ) )
+				sscanf( token, "%f %f %f", &origin[0], &origin[1], &origin[2] );
+			else if ( !Q_stricmp( key, "angles" ) )
+				sscanf( token, "%f %f %f", &angles[0], &angles[1], &angles[2] );
+			else if ( !Q_stricmp( key, "angle" ) )
+				angles[1] = atof( token );
+			else if ( !Q_stricmp( key, "modelscale" ) )
+				scale[0] = scale[1] = scale[2] = atof( token );
+			else if ( !Q_stricmp( key, "modelscale_vec" ) )
+				sscanf( token, "%f %f %f", &scale[0], &scale[1], &scale[2] );
+		}
+		const size_t ml = strlen( model );
+		if ( Q_stricmp( classname, "misc_model_static" ) || ml < 4 || Q_stricmp( model + ml - 4, ".md3" ) )
+			continue;
+		const std::vector<surf_t> &surfs = load( model );
+		gvec3 axis[3];
+		gi_angles_axis( angles, axis );
+		const gvec3 org( origin[0], origin[1], origin[2] );
+		bool lamp = false;
+		for ( size_t s = 0; s < surfs.size(); s++ ) {
+			const surf_t &sf = surfs[s];
+			auto it = slotOf.find( sf.shader );
+			int slot;
+			if ( it == slotOf.end() ) {
+				giLightShader ls;
+				slot = -1;
+				if ( !sf.shader.empty() && gi_parse_light_shader( sf.shader.c_str(), ls ) && !ls.unlit ) {
+					// models are dense and often large: coarser patches keep the lamp count sane
+					ls.subdivide = Q_max( ls.subdivide, 64.0f );
+					slot = (int)shaders.size();
+					shaders.push_back( ls );
+					shaderNames.push_back( sf.shader );
+				}
+				slotOf[sf.shader] = slot;
+			} else {
+				slot = it->second;
+			}
+			if ( slot < 0 )
+				continue;
+			lamp = true;
+			auto place = [&]( const gvec3 &v ) {
+				return org + axis[0] * ( v.x * scale[0] ) + axis[1] * ( v.y * scale[1] ) + axis[2] * ( v.z * scale[2] );
+			};
+			for ( size_t k = 0; k + 2 < sf.idx.size(); k += 3 ) {
+				const int a = sf.idx[k], b = sf.idx[k + 1], c = sf.idx[k + 2];
+				giModelTri mt;
+				mt.v0 = place( sf.xyz[a] );
+				mt.e1 = place( sf.xyz[b] ) - mt.v0;
+				mt.e2 = place( sf.xyz[c] ) - mt.v0;
+				const gvec3 cr = gcross( mt.e1, mt.e2 );
+				if ( gdot( cr, cr ) < 1e-6f )
+					continue;
+				mt.n = gnorm( cr );
+				// facing the way the model's own normals say (the winding may be either way)
+				const gvec3 vn = sf.normal[a] + sf.normal[b] + sf.normal[c];
+				const gvec3 wn = axis[0] * vn.x + axis[1] * vn.y + axis[2] * vn.z;
+				if ( gdot( mt.n, wn ) < 0 )
+					mt.n = mt.n * -1.0f;
+				mt.key = instance * 256 + (int)( s & 255 );
+				mt.shader = slot;
+				tris.push_back( mt );
+			}
+		}
+		instance++;
+		placed += lamp ? 1 : 0;
+	}
+	if ( placed )
+		dg_print( "DevoLights: %d lamp models on the map glow with %d shaders\n", placed, (int)shaders.size() );
+}
+
 void DG_ExtractLights( const char *mapName, const byte *fileBase, const dgSettings &settings )
 {
 	g_set = settings;
@@ -6536,17 +6723,25 @@ void DG_ExtractLights( const char *mapName, const byte *fileBase, const dgSettin
 	const lump_t &l = header->lumps[LUMP_SHADERS];
 	const dshader_t *in = (const dshader_t *)( fileBase + l.fileofs );
 	const int numShaders = l.filelen / sizeof( dshader_t );
-	std::vector<giLightShader> lightShaders( Q_max( 1, numShaders ) );
-	std::vector<char> emits( Q_max( 1, numShaders ), 0 );
+	// the lamp models' glowing shaders come after the map's own (see gi_model_lamps)
+	std::vector<std::string> modelShaderNames;
+	std::vector<giLightShader> modelShaders;
+	std::vector<giModelTri> modelTris;
+	gi_model_lamps( fileBase, header, modelShaderNames, modelShaders, modelTris );
+	const int numAll = numShaders + (int)modelShaders.size();
+	std::vector<giLightShader> lightShaders( Q_max( 1, numAll ) );
+	std::vector<char> emits( Q_max( 1, numAll ), 0 );
 	int numEmitting = 0;
 
 	// calibration groups: one per shader, then light entities, then the sun
-	gi_entityGroup = Q_max( 1, numShaders );
+	gi_entityGroup = Q_max( 1, numAll );
 	gi_sunGroup = gi_entityGroup + 1;
 	gi_numGroups = gi_sunGroup + 1;
 	gi_groupNames.assign( gi_numGroups, std::string() );
 	for ( int i = 0; i < numShaders; i++ )
 		gi_groupNames[i] = in[i].shader;
+	for ( size_t k = 0; k < modelShaders.size(); k++ )
+		gi_groupNames[numShaders + k] = modelShaderNames[k] + " (lamp model)";
 	gi_groupNames[gi_entityGroup] = "light entities";
 	gi_groupNames[gi_sunGroup] = "the sun";
 
@@ -6576,6 +6771,12 @@ void DG_ExtractLights( const char *mapName, const byte *fileBase, const dgSettin
 				gi_hasSun = true;
 			}
 		}
+	}
+
+	for ( size_t k = 0; k < modelShaders.size(); k++ ) {
+		lightShaders[numShaders + k] = modelShaders[k];
+		emits[numShaders + k] = 1;
+		numEmitting++;
 	}
 
 	// surface lights: cut every emitting surface into patches of the shader's subdivide size
@@ -6612,15 +6813,13 @@ void DG_ExtractLights( const char *mapName, const byte *fileBase, const dgSettin
 		std::vector<int> table( 1 << 16, -1 );
 		std::vector<uint64_t> tableKeys( 1 << 16, 0 );
 
-		for ( const giTri &t : scene.tris ) {
-			const int sh = scene.surfs[t.surf].shader;
-			if ( sh < 0 || sh >= numShaders || !emits[sh] )
-				continue;
-			const float area = 0.5f * sqrtf( gdot( gcross( t.e1, t.e2 ), gcross( t.e1, t.e2 ) ) );
-			const gvec3 c = t.v0 + ( t.e1 + t.e2 ) * ( 1.0f / 3.0f );
+		// (one triangle of a glowing surface; surfKey tells the surfaces apart)
+		auto addTri = [&]( const gvec3 &v0, const gvec3 &e1, const gvec3 &e2, const gvec3 &tn, int surfKey, int sh ) {
+			const float area = 0.5f * sqrtf( gdot( gcross( e1, e2 ), gcross( e1, e2 ) ) );
+			const gvec3 c = v0 + ( e1 + e2 ) * ( 1.0f / 3.0f );
 			const float sub = lightShaders[sh].subdivide;
 			const int64_t cx = (int64_t)floorf( c.x / sub ), cy = (int64_t)floorf( c.y / sub ), cz = (int64_t)floorf( c.z / sub );
-			const uint64_t key = gi_fnv( gi_fnv( 1469598103934665603ULL, &t.surf, sizeof( t.surf ) ),
+			const uint64_t key = gi_fnv( gi_fnv( 1469598103934665603ULL, &surfKey, sizeof( surfKey ) ),
 				&cx, sizeof( cx ) ) ^ ( (uint64_t)cy * 73856093ULL ) ^ ( (uint64_t)cz * 19349663ULL );
 			size_t slot = key & ( table.size() - 1 );
 			int idx = -1;
@@ -6650,14 +6849,23 @@ void DG_ExtractLights( const char *mapName, const byte *fileBase, const dgSettin
 			}
 			accum_t &a = patches[idx];
 			a.c += c * area;
-			a.n += t.n * area;
+			a.n += tn * area;
 			a.area += area;
-			const gvec3 corners[3] = { t.v0, t.v0 + t.e1, t.v0 + t.e2 };
+			const gvec3 corners[3] = { v0, v0 + e1, v0 + e2 };
 			for ( const gvec3 &v : corners ) {
 				a.mins = gmin( a.mins, v );
 				a.maxs = gmax( a.maxs, v );
 			}
+		};
+		for ( const giTri &t : scene.tris ) {
+			const int sh = scene.surfs[t.surf].shader;
+			if ( sh < 0 || sh >= numShaders || !emits[sh] )
+				continue;
+			addTri( t.v0, t.e1, t.e2, t.n, t.surf, sh );
 		}
+		// the lamp models' glowing triangles (their surfaces numbered after the map's)
+		for ( const giModelTri &m : modelTris )
+			addTri( m.v0, m.e1, m.e2, m.n, (int)scene.surfs.size() + m.key, numShaders + m.shader );
 
 		for ( const accum_t &a : patches ) {
 			if ( a.area < 1.0f )
@@ -6746,9 +6954,11 @@ void DG_ExtractLights( const char *mapName, const byte *fileBase, const dgSettin
 	agree on it.
 	*/
 	gi_lightsHash = 1469598103934665603ULL;
-	for ( int i = 0; i < numShaders; i++ ) {
-		gi_lightsHash = gi_fnv( gi_lightsHash, in[i].shader, strlen( in[i].shader ) + 1 );
-		const char *p = R_DevoGI_FindShaderText( in[i].shader );
+	for ( int i = 0; i < numAll; i++ ) {
+		// (the lamp models' shaders too: a changed lamp shader bakes the map again)
+		const char *shaderName = i < numShaders ? in[i].shader : modelShaderNames[i - numShaders].c_str();
+		gi_lightsHash = gi_fnv( gi_lightsHash, shaderName, strlen( shaderName ) + 1 );
+		const char *p = R_DevoGI_FindShaderText( shaderName );
 		if ( !p )
 			continue;
 		int depth = 0;

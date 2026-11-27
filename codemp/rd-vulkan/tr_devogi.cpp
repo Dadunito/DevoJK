@@ -248,8 +248,28 @@ static long long Host_FileSize( const char *path ) {
 	return (long long)ri.FS_ReadFile( path, NULL );
 }
 
+// a game file's contents (the lamp models the map places, see gi_model_lamps)
+static int Host_ReadFile( const char *path, uint8_t **data ) {
+	void *buffer = NULL;
+	const long len = ri.FS_ReadFile( path, &buffer );
+	if ( len <= 0 || !buffer ) {
+		if ( buffer )
+			ri.FS_FreeFile( buffer );
+		*data = NULL;
+		return -1;
+	}
+	*data = (uint8_t *)buffer;
+	return (int)len;
+}
+
+static void Host_FreeFile( uint8_t *data ) {
+	if ( data )
+		ri.FS_FreeFile( data );
+}
+
 static const dgHost gi_host = {
-	Host_Print, Host_Milliseconds, Host_LoadImage, Host_FreeImage, Host_ShaderText, Host_Progress, Host_FileSize
+	Host_Print, Host_Milliseconds, Host_LoadImage, Host_FreeImage, Host_ShaderText, Host_Progress, Host_FileSize,
+	Host_ReadFile, Host_FreeFile
 };
 
 #ifdef _WIN32
