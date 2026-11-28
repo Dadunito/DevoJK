@@ -162,6 +162,8 @@ void main() {
 		if ( abs( det ) > 1e-12 ) {
 			vec2 a = vec2( dty.y * duv.x - dty.x * duv.y, dtx.x * duv.y - dtx.y * duv.x ) / det;
 			devoParallaxShift = dpx * a.x + dpy * a.y;
+			if ( any( isnan( devoParallaxShift ) ) || any( isinf( devoParallaxShift ) ) )
+				devoParallaxShift = vec3( 0.0 );
 		}
 	}
 #endif

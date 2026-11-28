@@ -22,6 +22,11 @@
 	*/
 	vec2 DevoParallax( in vec2 uv, in vec3 vertexNormal, in vec4 vertexTangent, in vec3 viewDir, in float depth )
 	{
+		// (a broken tangent - not a number, as some odd polygons get - must not reach the
+		// texture position: every lookup after it read nonsense, and the surface showed one
+		// flat colour, or black once the live light used it too - ffa4's sunken floor)
+		if ( any( isnan( vertexTangent ) ) || any( isnan( vertexNormal ) ) || any( isnan( viewDir ) ) )
+			return uv;
 		if ( dot( vertexNormal, vertexNormal ) < 1e-12 || dot( vertexTangent.xyz, vertexTangent.xyz ) < 1e-12 )
 			return uv;
 		vec3 n = normalize( vertexNormal );
@@ -56,7 +61,8 @@
 		float after = surfDepth - rayDepth;
 		float before = ( 1.0 - textureGrad( normal_texture, prev, dx, dy ).r ) - ( rayDepth - layer );
 		float w = after / ( after - before + 1e-5 );
-		return mix( cur, prev, clamp( w, 0.0, 1.0 ) );
+		vec2 result = mix( cur, prev, clamp( w, 0.0, 1.0 ) );
+		return any( isnan( result ) ) || any( isinf( result ) ) ? uv : result;
 	}
 
 	vec3 CalcNormal( in vec3 vertexNormal, in vec4 vertexTangent, in vec2 frag_tex_coord )
