@@ -58,6 +58,11 @@ Settings marked **(rebake)** in the menu change the baked file. A map bakes agai
 
 It reads your settings from `EternalJK/eternaljk.cfg`, so the files it makes are exactly what the game expects. Change bake settings in the game first, then prebake.
 
+The computer doesn't go to sleep while a bake runs. Under **Settings**:
+
+* **Close to tray**: closing the window keeps the bake running in the notification area.
+* **Go to sleep after the bake is finished**: when the bake is done, a small window counts down 30 seconds and then puts the computer to sleep. **Cancel** (or Esc) keeps it awake, **Sleep now** doesn't wait.
+
 Rend2 maps show up in the list as **Rend2 map, \*.HDR and \*.RAW detected, not recommended to bake**, and **All** skips them. The game keeps their own lighting either way.
 
 ### Texture packs
