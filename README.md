@@ -6,14 +6,14 @@ Its heart is **DevoGI**, a new ray-traced lighting system.
 > **Status:** beta 0.1.2. Things may still change; feedback is very welcome under [issues](https://github.com/Dadunito/DevoJK/issues).
 
 ## What's new in 0.1.2
-* **Darker, richer corners.** A new dirt mapping layer: tight contact shadows in small corners and under ledges, and a gentle large-scale darkening of rooms.
-* **Reflections of the whole room.** Old shine stages, glass and polished floors reflect the room around them, one reflection per floor, fading into the shadows that lie on them.
-* **PBR materials (`.mtr`) and normal maps** shape the baked light as well as the live one.
-* **The sun from the sky box.** Maps without a declared sun still get one, found in the sky box painting.
-* **Live sun shadows** on maps whose sun camera used to land inside the level (ffa5), and from the map's static models, even when they are out of view.
-* **Low spec: soft real-time character shadows** from the sun and the light sources around them.
-* **Better baking:** high and low spec bakes in their own files (`<map>_HI_GI.DAT`, `<map>_LO_GI.DAT`), texture packs detected with a rebake question, and a Loading screen with the level shot.
-* **New defaults** that give the look in the pictures: reflections, bloom and glow on, full texture and model detail, 4x anti-aliasing, 8x anisotropic filtering.
+* **Dirt mapping:** baked contact AO (stored in the lamp masks' alpha channel) for tight corners and ledges, plus large-scale AO with a wider radius and a softer falloff.
+* **Cubemap reflections:** per-floor cubemap probes replace the legacy `tcGen environment` shine stages; glass, metals and polished floors reflect the room, with specular occlusion from baked and live shadows.
+* **PBR pipeline:** `.mtr` materials (roughness/metalness, normal and height maps) feed both the bake and the live shading; normal maps shape the baked lightmaps, parallax only for real height maps.
+* **Sky box sun extraction:** maps without a `q3map_sun` get a sun direction and colour detected from the sky box textures.
+* **Cascaded live sun shadows:** two cascades with full-map shadow views (fixes ffa5's sun camera), and `misc_model_static` geometry casts even outside the player's view frustum.
+* **Low spec character shadows:** soft real-time shadow maps from the sun and nearby light sources over the fully baked lightmaps.
+* **Bake pipeline:** separate high/low spec caches (`<map>_HI_GI.DAT`, `<map>_LO_GI.DAT`), Fast and EQ bake quality, texture-pack hashing with a rebake prompt, levelshot loading screen.
+* **New defaults:** cube mapping, bloom and dynamic glow on, 32-bit textures, full LOD and curve tessellation, 4x MSAA, 8x anisotropic filtering.
 
 | | |
 |---|---|
