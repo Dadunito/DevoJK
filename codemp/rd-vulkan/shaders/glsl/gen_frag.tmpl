@@ -147,9 +147,23 @@ void main() {
 	// texture) look deep: every texture of the stage is read where the view ray meets
 	// the height field (see DevoParallax). Depth: the stage's parallaxDepth or r_baseParallax.
 	vec2 tc0 = frag_tex_coord0;
+	// where on the surface the texture now shows (the parallax shift in the world): the
+	// live light and the shadows of what moves are drawn there, so a shadow lies on the
+	// part of the picture it falls on (it slid under a floor medallion as one came close)
+	vec3 devoParallaxShift = vec3( 0.0 );
 #if defined(PER_PIXEL_LIGHTING)
-	if ( normal_texture_set > -1 && u_global.normalScale.w > 0.0 )
+	if ( normal_texture_set > -1 && u_global.normalScale.w > 0.0 ) {
 		tc0 = DevoParallax( frag_tex_coord0, var_Normal.xyz, var_Tangent, var_ViewDir.xyz, u_global.normalScale.w );
+		vec2 duv = tc0 - frag_tex_coord0;
+		vec3 wp = u_camera.viewOrigin.xyz - var_ViewDir.xyz;
+		vec3 dpx = dFdx( wp ), dpy = dFdy( wp );
+		vec2 dtx = dFdx( frag_tex_coord0 ), dty = dFdy( frag_tex_coord0 );
+		float det = dtx.x * dty.y - dtx.y * dty.x;
+		if ( abs( det ) > 1e-12 ) {
+			vec2 a = vec2( dty.y * duv.x - dty.x * duv.y, dtx.x * duv.y - dtx.y * duv.x ) / det;
+			devoParallaxShift = dpx * a.x + dpy * a.y;
+		}
+	}
 #endif
 
 #ifdef USE_CL0_IDENT
@@ -593,7 +607,7 @@ void main() {
 			#else
 				vec3 devoLitColour = diffuse.rgb;
 			#endif
-			devoDyn = CalcDynamicLightContribution(roughness, N, E, u_camera.viewOrigin.xyz, viewDir, NE, devoLitColour, specular.rgb, var_Normal.xyz,
+			devoDyn = CalcDynamicLightContribution(roughness, N, E, u_camera.viewOrigin.xyz, viewDir - devoParallaxShift, NE, devoLitColour, specular.rgb, var_Normal.xyz,
 				devoSunVis, devoLive && devoAllowed, devoMask, devoMask2, devoMaskMode, devoLowSurface, devoLampsBaked) * devoContact;
 			out_color.rgb += devoDyn;
 			// a mover's shadow subtracts baked lamp light, so stop at black
@@ -624,7 +638,33 @@ void main() {
 				out_color.rgb *= ( white + ( 1.0 - white ) * ( 1.0 - exp( -( screen - white ) / ( 1.0 - white ) ) ) ) / screen;
 		}
 
-		if ( env_texture_set > -1 ) {
+		/*
+		DevoJK glass (reflectance 1.5 and a glassy roughness, see devoGloss in
+		vk_shade_geometry; 1.75: a crystal). Its colour is the room's: what lies behind
+		it, from the cubemap looked through it and softened a little, with a clear mirror
+		image of the room over it - faint face on, strong at grazing angles - drawn at
+		part opacity over whatever is really behind it. A crystal is lit from within: a
+		little brighter, so the glow (bloom) catches it, and a touch more opaque.
+		*/
+		bool devoGlassDone = false;
+		if ( env_texture_set > -1 && u_global.specularScale.y > 1.4 && u_global.specularScale.w < 0.1 ) {
+			vec3 R = reflect( -E, N );
+			R.y *= -1.0;
+			vec3 T = -E;
+			T.y *= -1.0;
+			vec3 behind = textureLod( env_texture, T, 2.0 ).rgb;
+			vec3 mirror = textureLod( env_texture, R, 0.0 ).rgb;
+			float F = 0.04 + 0.96 * pow( 1.0 - clamp( NE, 0.0, 1.0 ), 5.0 );
+			vec3 glassColour = mix( behind, mirror, mix( 0.35, 1.0, F ) );
+			bool crystal = u_global.specularScale.y > 1.7;
+			if ( crystal )
+				glassColour *= 1.4;
+			out_color.rgb = glassColour;
+			diffuse.a = crystal ? mix( 0.55, 0.9, F ) : mix( 0.3, 0.85, F );
+			devoGlassDone = true;
+		}
+
+		if ( env_texture_set > -1 && !devoGlassDone ) {
 			// (an eighth stronger than the plain cubemap: polished floors and metals read as
 			// shiny under the baked light's dimming below)
 			vec3 ibl = CalcIBLContribution( roughness, N, E, NE, specular.rgb * AO ) * 1.125;

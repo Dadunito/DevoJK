@@ -4427,10 +4427,22 @@ shader_t *FinishShader( void )
 			st->bundle[0].rgbGen = shader.lightmapIndex[0] == LIGHTMAP_NONE ? CGEN_LIGHTING_DIFFUSE : CGEN_EXACT_VERTEX;
 			st->physicalMap = NULL;
 			st->vk_pbr_flags &= ~( PBR_HAS_SPECULARMAP | PBR_HAS_PHYSICALMAP );
-			st->devoGloss = 2;
+			/*
+			Drawn over what lies behind it, by its own opacity (see the glass rule in
+			gen_frag): the room's colour through it, a mirror image of the room on it.
+			Added on top (as its old stages were), the reflection of a dim room was all
+			there was of it, and glass doors and crystals vanished. Until the shader says
+			how opaque it is, it is fully clear: without a reflection it stays invisible.
+			*/
+			st->stateBits = ( st->stateBits & ~( GLS_SRCBLEND_BITS | GLS_DSTBLEND_BITS | GLS_DEPTHMASK_TRUE ) )
+				| GLS_SRCBLEND_SRC_ALPHA | GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA;
+			st->bundle[0].alphaGen = AGEN_CONST;
+			st->bundle[0].constantColor[3] = 0;
+			// crystals (a shader named so): glass lit from within, see gen_frag
+			st->devoGloss = Q_stristr( shader.name, "crystal" ) ? 3 : 2;
 		}
 		if ( glass )
-			shader.devoGloss = 2;
+			shader.devoGloss = Q_stristr( shader.name, "crystal" ) ? 3 : 2;
 	}
 
 	//

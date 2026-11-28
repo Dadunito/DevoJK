@@ -2980,10 +2980,11 @@ void RB_StageIteratorGeneric( void )
 				|| pStage->physicalMap == tr.whiteImage ) ) {
 				uniform_global.specularScale[0] = 0.0f;		// not a metal
 				uniform_global.specularScale[2] = 1.0f;		// no occlusion of its own
-				if ( pStage->devoGloss == 2 ) {
-					// glass: smooth, a clear mirror image at grazing angles
+				if ( pStage->devoGloss >= 2 ) {
+					// glass: smooth, a clear mirror image at grazing angles (reflectance 1.5 tells
+					// the shader it is glass, 1.75 a crystal - see the glass rule in gen_frag)
 					uniform_global.specularScale[3] = 0.03f;	// roughness
-					uniform_global.specularScale[1] = 1.5f;		// reflectance
+					uniform_global.specularScale[1] = pStage->devoGloss == 3 ? 1.75f : 1.5f;
 				} else {
 					// once an old environment-map shine stage: polished, so the room's
 					// reflection shows instead of the fixed picture
