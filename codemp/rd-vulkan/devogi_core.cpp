@@ -3165,7 +3165,7 @@ static void gi_calibrate( const giBake &bake, const giLightGrid &grid, const std
 	it, ffa4's glowing columns lost their light to them, and the torches still came
 	out dim. So the other lamps are matched to the original as if the flares weren't
 	there (as before flares gave light), and the flares get a fixed strength on top:
-	4x the map's average lamp (8x, the most a lamp type can get, was far too much).
+	2x the map's average lamp (8x, the most a lamp type can get, and 4x washed rooms out).
 	*/
 	std::vector<char> flareGroup( G, 0 ), flareType( baseGroups, 0 );
 	for ( const devoLight_t &lt : gi_lights ) {
@@ -3271,7 +3271,7 @@ static void gi_calibrate( const giBake &bake, const giLightGrid &grid, const std
 	// the flares' fixed strength (see above)
 	for ( int g = 0; g < baseGroups; g++ )
 		if ( flareType[g] )
-			typeScale[g] = prior * 4.0;
+			typeScale[g] = prior * 2.0;
 
 	// 3b. per lamp: pulled firmly towards its type's strength, within 0.3x to 3x of it
 	std::vector<int> identity( G );
