@@ -81,7 +81,9 @@ These are the defaults, and what DevoJK was tuned with.
 | Ambient occlusion | 1.6, reach 256 | |
 | Sky light | 0.5 (low spec), 6 (high spec) | |
 | Sun shadow detail | 2048 | 4096 for very sharp sun shadows |
-| Near-light shadows | 4, detail 512 | Fewer for more frames per second |
+| Near-light shadows | 4, detail 512, range 4096 | Fewer or a shorter range for more frames per second |
+| Reflections (cube mapping) | On | |
+| Bloom and dynamic glow | On, glow 0.8 | |
 | Anti-aliasing | 4x | 8x is smoother but slower |
 | Anisotropic filtering | 8x | |
 | Supersampling | Off | Very slow |
@@ -128,7 +130,7 @@ For the console or an autoexec.
 | `r_devoGI_sunShadowRange` / `...RangeFar` | 768 / 4096 | Reach of the sharp and the coarse sun shadows |
 | `r_devoGI_lampShadows` | 4 | Lights close to you that throw moving shadows, 0 to 4 |
 | `r_devoGI_lampShadowSize` | 512 | Their shadow detail |
-| `r_devoGI_lampShadowRange` | 1024 | How close a light must be |
+| `r_devoGI_lampShadowRange` | 4096 | How close a light must be |
 | `r_devoGI_itemShadowRange` | 3072 | Pickup items (weapons, medpacks, ammo) throw shadows from lights this far away |
 | `r_resolutionScale` | 100 | With Desktop Resolution: draw at this percent of the desktop resolution, stretched to the screen (below 100 faster, above 100 sharper). In Setup, Video: Resolution Scaling |
 | `r_devoLights` | 0 | Preview the map's lights as plain dynamic lights (for mappers) |

@@ -3,7 +3,43 @@ DevoJK is a Jedi Knight: Jedi Academy multiplayer client by **Devoted**. It's bu
 
 Its heart is **DevoGI**, a new ray-traced lighting system that relights every map in the game. We had two goals: **performance and realism**, both at once.
 
-> **Status:** first beta. Things may still change; feedback is very welcome under [issues](https://github.com/Dadunito/DevoJK/issues).
+> **Status:** beta 0.1.2. Things may still change; feedback is very welcome under [issues](https://github.com/Dadunito/DevoJK/issues).
+
+## What's new in 0.1.2
+* **Darker, richer corners.** A new dirt mapping layer: tight contact shadows in small corners and under ledges, and a gentle large-scale darkening of rooms.
+* **Reflections of the whole room.** Old shine stages, glass and polished floors reflect the room around them, one reflection per floor, fading into the shadows that lie on them.
+* **PBR materials (`.mtr`) and normal maps** shape the baked light as well as the live one.
+* **The sun from the sky box.** Maps without a declared sun still get one, found in the sky box painting.
+* **Live sun shadows** on maps whose sun camera used to land inside the level (ffa5), and from the map's static models, even when they are out of view.
+* **Low spec: soft real-time character shadows** from the sun and the light sources around them.
+* **Live lights that hold steady.** No more light popping in and out as you walk or turn, on maps full of coloured lamps like ffa5.
+* **Wall panels and map models** are lit like the walls around them: no more light from the next room shining through.
+* **Coloured lamps' light bounces**, so a red lamp tints the room it lights.
+* **Better baking:** high and low spec bakes in their own files (`<map>_HI_GI.DAT`, `<map>_LO_GI.DAT`), texture packs detected with a rebake question, and a Loading screen with the level shot.
+* **New defaults** that give the look in the pictures: reflections, bloom and glow on, full texture and model detail, 4x anti-aliasing, 8x anisotropic filtering.
+
+Taspir (ffa5) and an Imperial interior, high spec:
+
+| | |
+|---|---|
+| ![Live sun on the Taspir platform](docs/gallery/v012_01.jpg) | ![The landing pad over the lava](docs/gallery/v012_02.jpg) |
+| Live sun and baked bounce light outside | The landing pad over the lava |
+| ![Lava columns and blue wall lights in the hall](docs/gallery/v012_03.jpg) | ![Daylight through a door](docs/gallery/v012_04.jpg) |
+| The lava columns warm the hall, the wall strips cool it | Daylight falls through a door into the hall |
+| ![Looking down a lava shaft](docs/gallery/v012_05.jpg) | ![Soft sun shadows in an alcove](docs/gallery/v012_06.jpg) |
+| Red light from the lava climbs the walls | Soft sun shadows in an alcove |
+| ![A corridor with blue strip lights](docs/gallery/v012_07.jpg) | ![A pickup throws its shadow](docs/gallery/v012_08.jpg) |
+| Blue strip lights in a quiet corridor | A pickup throws its shadow from the light beside it |
+| ![A control room in red light](docs/gallery/v012_09.jpg) | ![Lava and crates](docs/gallery/v012_10.jpg) |
+| A control room in red light, its panels lit like the walls | Lava, crates and soft corner shadows |
+| ![White strip lights and a character's shadows](docs/gallery/v012_11.jpg) | ![Light on armour](docs/gallery/v012_12.jpg) |
+| White strip lights cast soft character shadows | Light and reflections on armour |
+| ![A console in a dark room](docs/gallery/v012_13.jpg) | ![A lift shaft under a ceiling light](docs/gallery/v012_14.jpg) |
+| A console glowing in a dark room | Ceiling light down a lift shaft |
+| ![A round shaft in red light](docs/gallery/v012_15.jpg) | ![Warm wall lights](docs/gallery/v012_16.jpg) |
+| A round shaft in red light | Warm wall lights, every strip a light source |
+| ![Red and warm light meet](docs/gallery/v012_17.jpg) | ![Glowing strips light the floor](docs/gallery/v012_18.jpg) |
+| Red and warm light meet at a corner | Every glowing strip lights the floor and throws shadows |
 
 ## Gallery
 Ffa3, both performance modes in a visual comparison. **Low spec** GI is fully baked, and heavily optimized for lower spec machines, **high spec** adds the live sun and dynamic lighting with real-time shadows, prebaked Global Illumination style.
