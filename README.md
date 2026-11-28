@@ -12,7 +12,7 @@ Its heart is **DevoGI**, a new ray-traced lighting system.
 * **Sky box sun extraction:** maps without a `q3map_sun` get a sun direction and colour detected from the sky box textures.
 * **Cascaded live sun shadows:** two cascades with full-map shadow views (fixes ffa5's sun camera), and `misc_model_static` geometry casts even outside the player's view frustum.
 * **Low spec character shadows:** soft real-time shadow maps from the sun and nearby light sources over the fully baked lightmaps.
-* **Bake pipeline:** separate high/low spec caches (`<map>_HI_GI.DAT`, `<map>_LO_GI.DAT`), Fast and EQ bake quality, texture-pack hashing with a rebake prompt, levelshot loading screen.
+* **Bake pipeline:** separate high/low spec caches (`<map>_HI_GI.DAT`, `<map>_LO_GI.DAT`), Fast and EQ bake quality, texture-pack hashing with a rebake prompt, levelshot loading screen; the Bake tool keeps the system awake and can suspend it when done (30-second cancellable countdown).
 * **New defaults:** cube mapping, bloom and dynamic glow on, 32-bit textures, full LOD and curve tessellation, 4x MSAA, 8x anisotropic filtering.
 
 | | |
