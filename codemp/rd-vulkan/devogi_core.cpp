@@ -331,7 +331,9 @@ static_assert( sizeof( dsurface_t ) == 148, "dsurface_t must match the BSP file"
 #include <vector>
 
 // Bump this whenever the bake changes in a way that should invalidate old bake files.
-#define DEVOGI_VERSION		45
+#define DEVOGI_VERSION		46
+// how far short of a flare its shadow rays stop (see devoLight_t::clearance)
+#define DEVOGI_FLARE_CLEARANCE	32.0f
 
 #define DEVOGI_BSP_LM_SIZE	128			// lightmap page size stored in every Q3/JA BSP
 #define DEVOGI_LM_SIZE		gi_lmSize	// page size we are baking right now (128 * scale)
@@ -528,6 +530,9 @@ struct devoLight_t {
 	int		shader;		// emitting shader, -1 for light entities
 	int		group;		// calibration group (see above)
 	bool	declared = false;	// its shader says how bright it is (q3map_surfacelight)
+	// how far short of it its shadow rays stop: a flare's light sits inside the glowing
+	// thing it belongs to (a crystal, a lamp's glass), which must not hide it
+	float	clearance = 0;
 	// the glowing patch's real shape, for its shadow rays: a rectangle on the
 	// surface (a long thin strip stays long and thin). halfU 0: not known, use size
 	gvec3	rectCentre;
@@ -2913,7 +2918,7 @@ static void gi_direct_point( const giBake &bake, const giLightGrid &grid, const 
 				// (A lamp without a known shape is sampled on a square 4 units out, whose
 				// own fixture around it must not shadow it.)
 				const bool hasRect = lt.size > 0 && lt.halfU > 0;
-				const float emitterClearance = hasRect ? 0.5f : 4.0f + lt.size * 0.25f;
+				const float emitterClearance = Q_max( lt.clearance, hasRect ? 0.5f : 4.0f + lt.size * 0.25f );
 
 				// one sample: from spot (ux, uy) of the texel to spot (jx, jy) of the lamp
 				// (all -0.5..0.5 each way)
@@ -3221,6 +3226,21 @@ static void gi_calibrate( const giBake &bake, const giLightGrid &grid, const std
 	solve( AtA, Atb, baseGroups, 0.02, std::vector<double>( baseGroups, prior ), std::vector<double>( baseGroups, 0.0 ),
 		std::vector<double>( baseGroups, prior * 8.0 ), typeScale, used );
 
+	/*
+	Flares (see DG_ExtractLights) are a map's torches: the original lit whole rooms with
+	them (ffa4's crystal torches throw bright pools on every wall). The fit can't tell
+	their light well from the other lamps' around them and left them dim, so a flare
+	type is at least 3x the map's average lamp, and each flare at least as bright as
+	its type.
+	*/
+	std::vector<char> flareType( baseGroups, 0 );
+	for ( const devoLight_t &lt : gi_lights )
+		if ( lt.clearance > 0 && lt.shader >= 0 && lt.shader < baseGroups )
+			flareType[lt.shader] = 1;
+	for ( int g = 0; g < baseGroups; g++ )
+		if ( flareType[g] )
+			typeScale[g] = Q_max( typeScale[g], prior * 3.0 );
+
 	// 3b. per lamp: pulled firmly towards its type's strength, within 0.3x to 3x of it
 	std::vector<int> identity( G );
 	for ( int g = 0; g < G; g++ )
@@ -3229,7 +3249,7 @@ static void gi_calibrate( const giBake &bake, const giLightGrid &grid, const std
 	for ( int g = 0; g < G; g++ ) {
 		const double t = typeScale[typeOf[g]];
 		pull[g] = t;
-		lo[g] = g < baseGroups ? t : t * 0.3;
+		lo[g] = g < baseGroups || flareType[typeOf[g]] ? t : t * 0.3;
 		hi[g] = g < baseGroups ? t : t * 3.0;
 	}
 	int usedLamps = 0;
@@ -3820,7 +3840,7 @@ static void gi_direct_gpu( const giBake &bake, const giLightGrid &grid, EMIT emi
 			p.tested++;
 			const float c = lt.photons * cr * ce / Q_max( ds2, 16.0f );
 			p.all += c;
-			const float clearance = hasRect ? 0.5f : 4.0f + lt.size * 0.25f;
+			const float clearance = Q_max( lt.clearance, hasRect ? 0.5f : 4.0f + lt.size * 0.25f );
 			if ( ds - clearance <= DEVOGI_RAY_TMIN ) {
 				p.sum += c;
 				p.vis++;
@@ -5019,7 +5039,10 @@ static void gi_build_lamp_masks( const giBake &bake, dgLiveLighting &live ) {
 					r.tmin = DEVOGI_RAY_TMIN;
 					d = d * ( 1.0f / Q_max( len, 1e-3f ) );
 					r.dir[0] = d.x; r.dir[1] = d.y; r.dir[2] = d.z;
-					r.tmax = Q_max( DEVOGI_RAY_TMIN + 0.01f, len - 0.5f );
+					// (a flare - a light with a shader but no surface - glows inside something:
+					// its rays stop short of it, as in the bake, see devoLight_t::clearance)
+					const float clear = ( !l.rect && live.fixtures[li].shader >= 0 ) ? DEVOGI_FLARE_CLEARANCE : 0.5f;
+					r.tmax = Q_max( DEVOGI_RAY_TMIN + 0.01f, len - clear );
 					rays.push_back( r );
 				}
 			}
@@ -6881,6 +6904,8 @@ void DG_ExtractLights( const char *mapName, const byte *fileBase, const dgSettin
 			// within reach of the others of its kind)
 			lt.shader = sh;
 			lt.group = sh;
+			// the sprite is the light: whatever it glows inside of (ffa4's crystals) lets it out
+			lt.clearance = DEVOGI_FLARE_CLEARANCE;
 			gi_lights.push_back( lt );
 			numFlares++;
 		}
