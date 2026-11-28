@@ -435,6 +435,22 @@ void RB_RenderFlare( flare_t *f ) {
 	if ( radius < 5.0f )
 		radius = 5.0f;
 
+	/*
+	DevoJK: the flare is a flat square facing the camera, and it sits inside whatever
+	glows around it (ffa4's crystals): at some angles the crystal cut through it. So it
+	is drawn a little closer to the camera - up to 32 units, never more than half the way
+	- and smaller by the same share: on screen it looks exactly the same, but now it lies
+	in front of its own crystal. Walls in between still hide it (as the visibility test
+	above already decides whether it shows at all).
+	*/
+	{
+		const float pull = Com_Clamp( 0.0f, 32.0f, dist * 0.5f );
+		if ( pull > 0.0f && dist > 1.0f ) {
+			VectorMA( origin, -pull, dir, origin );
+			radius *= ( dist - pull ) / dist;
+		}
+	}
+
 	VectorScale( backEnd.viewParms.ori.axis[1], radius, left );
 	VectorScale( backEnd.viewParms.ori.axis[2], radius, up );
 	if ( backEnd.viewParms.portalView == PV_MIRROR ) {

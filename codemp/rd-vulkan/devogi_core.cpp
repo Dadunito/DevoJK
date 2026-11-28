@@ -331,7 +331,7 @@ static_assert( sizeof( dsurface_t ) == 148, "dsurface_t must match the BSP file"
 #include <vector>
 
 // Bump this whenever the bake changes in a way that should invalidate old bake files.
-#define DEVOGI_VERSION		46
+#define DEVOGI_VERSION		47
 // how far short of a flare its shadow rays stop (see devoLight_t::clearance)
 #define DEVOGI_FLARE_CLEARANCE	32.0f
 // the size of a flare's light (see devoLight_t::softRadius)
@@ -3637,7 +3637,7 @@ how strongly.
 static void gi_contact_ao( giBake &bake ) {
 	const size_t n = bake.texels.size();
 	bake.contact.assign( n, 1.0f );
-	const float strength = Com_Clamp( 0.0f, 2.0f, g_set.ao ) * 0.455f;	// ao 1.6 (the default): 0.73 (a touch lighter: 70% of the old 0.65)
+	const float strength = Com_Clamp( 0.0f, 2.0f, g_set.ao ) * 0.341f;	// ao 1.6 (the default): 0.55 (a quarter lighter than 0.73, same reach)
 	if ( !n || strength <= 0.0f )
 		return;
 	const float reach = 56.0f;		// game units
