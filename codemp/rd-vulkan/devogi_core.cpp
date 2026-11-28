@@ -3137,6 +3137,25 @@ static void gi_calibrate( const giBake &bake, const giLightGrid &grid, const std
 	const int G = gi_numGroups;
 	groupScale.assign( G, 1.0f );
 
+	/*
+	Flares (see DG_ExtractLights) are a map's torches, and they stay out of the fit:
+	their light entities' light is in the original lightmaps, but so is the glow of
+	the lamps around them, and the fit can't tell the two apart - with the flares in
+	it, ffa4's glowing columns lost their light to them, and the torches still came
+	out dim. So the other lamps are matched to the original as if the flares weren't
+	there (as before flares gave light), and the flares get a fixed strength on top:
+	the highest any lamp type can get (8x the map's average lamp).
+	*/
+	std::vector<char> flareGroup( G, 0 ), flareType( baseGroups, 0 );
+	for ( const devoLight_t &lt : gi_lights ) {
+		if ( lt.clearance <= 0 )
+			continue;
+		if ( lt.group >= 0 && lt.group < G )
+			flareGroup[lt.group] = 1;
+		if ( lt.shader >= 0 && lt.shader < baseGroups )
+			flareType[lt.shader] = 1;
+	}
+
 	// 1. measure: a stable sample of always-on, non-border texels
 	std::vector<int> pick;
 	for ( int i = 0; i < (int)bake.texels.size(); i++ ) {
@@ -3152,6 +3171,8 @@ static void gi_calibrate( const giBake &bake, const giLightGrid &grid, const std
 		cs.target = origLuma[i];
 		gi_direct_point( bake, grid, tx.pos, tx.normal, tx.faceNormal, (uint32_t)i * 2654435761u, 0.0f,
 			[&]( int group, const gvec3 &rgb ) {
+				if ( group >= 0 && group < G && flareGroup[group] )
+					return;		// (flares: not fitted, see above)
 				const float l = gi_luma( rgb );
 				for ( auto &p : cs.parts )
 					if ( p.first == group ) { p.second += l; return; }
@@ -3226,20 +3247,10 @@ static void gi_calibrate( const giBake &bake, const giLightGrid &grid, const std
 	solve( AtA, Atb, baseGroups, 0.02, std::vector<double>( baseGroups, prior ), std::vector<double>( baseGroups, 0.0 ),
 		std::vector<double>( baseGroups, prior * 8.0 ), typeScale, used );
 
-	/*
-	Flares (see DG_ExtractLights) are a map's torches: the original lit whole rooms with
-	them (ffa4's crystal torches throw bright pools on every wall). The fit can't tell
-	their light well from the other lamps' around them and left them dim, so a flare
-	type is at least 3x the map's average lamp, and each flare at least as bright as
-	its type.
-	*/
-	std::vector<char> flareType( baseGroups, 0 );
-	for ( const devoLight_t &lt : gi_lights )
-		if ( lt.clearance > 0 && lt.shader >= 0 && lt.shader < baseGroups )
-			flareType[lt.shader] = 1;
+	// the flares' fixed strength (see above)
 	for ( int g = 0; g < baseGroups; g++ )
 		if ( flareType[g] )
-			typeScale[g] = Q_max( typeScale[g], prior * 3.0 );
+			typeScale[g] = prior * 8.0;
 
 	// 3b. per lamp: pulled firmly towards its type's strength, within 0.3x to 3x of it
 	std::vector<int> identity( G );
@@ -3250,6 +3261,8 @@ static void gi_calibrate( const giBake &bake, const giLightGrid &grid, const std
 		const double t = typeScale[typeOf[g]];
 		pull[g] = t;
 		lo[g] = g < baseGroups || flareType[typeOf[g]] ? t : t * 0.3;
+		if ( flareType[typeOf[g]] )
+			hi[g] = t;		// (each flare as strong as its type)
 		hi[g] = g < baseGroups ? t : t * 3.0;
 	}
 	int usedLamps = 0;
