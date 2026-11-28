@@ -4398,7 +4398,25 @@ shader_t *FinishShader( void )
 	see-through rule in gen_frag and devoGloss 2 in vk_shade_geometry): the clearer the
 	glass, the more the reflection decides how it looks.
 	*/
-	if ( r_cubeMapping && r_cubeMapping->integer && shader.lightmapIndex[0] != LIGHTMAP_2D && !shader.isSky ) {
+	/*
+	Crystals (a shader named so, e.g. ffa4's env_crystal) are not glass: they glow. Their
+	own bright, added picture is what makes them look lit from within, so it stays as
+	the map made it, and it shines into the glow (bloom) too, for the soft halo around
+	them. Turned into glass, they disappeared.
+	*/
+	const bool devoCrystal = Q_stristr( shader.name, "crystal" ) != NULL;
+	if ( devoCrystal && !shader.isSky ) {
+		for ( int s = 0; s < MAX_SHADER_STAGES && stages[s].active; s++ ) {
+			shaderStage_t *st = &stages[s];
+			const uint32_t blend = st->stateBits & ( GLS_SRCBLEND_BITS | GLS_DSTBLEND_BITS );
+			if ( ( blend & GLS_DSTBLEND_BITS ) == GLS_DSTBLEND_ONE && !st->bundle[0].isLightmap ) {
+				st->glow = st->bundle[0].glow = true;	// an added (glowing) layer
+				shader.hasGlow = qtrue;
+			}
+		}
+	}
+
+	if ( r_cubeMapping && r_cubeMapping->integer && shader.lightmapIndex[0] != LIGHTMAP_2D && !shader.isSky && !devoCrystal ) {
 		const int material = shader.surfaceFlags & MATERIAL_MASK;
 		bool glass = material == MATERIAL_GLASS || material == MATERIAL_SHATTERGLASS;
 		if ( !glass ) {
@@ -4438,11 +4456,10 @@ shader_t *FinishShader( void )
 				| GLS_SRCBLEND_SRC_ALPHA | GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA;
 			st->bundle[0].alphaGen = AGEN_CONST;
 			st->bundle[0].constantColor[3] = 0;
-			// crystals (a shader named so): glass lit from within, see gen_frag
-			st->devoGloss = Q_stristr( shader.name, "crystal" ) ? 3 : 2;
+			st->devoGloss = 2;
 		}
 		if ( glass )
-			shader.devoGloss = Q_stristr( shader.name, "crystal" ) ? 3 : 2;
+			shader.devoGloss = 2;
 	}
 
 	//
