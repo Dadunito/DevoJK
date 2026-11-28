@@ -4387,6 +4387,29 @@ shader_t *FinishShader( void )
 			memset( &stages[MAX_SHADER_STAGES - 1], 0, sizeof( shaderStage_t ) );
 			shader.devoGloss = 1;
 		}
+		/*
+		The same shine drawn underneath: a first stage of the fixed "environment"
+		picture, the texture blended over it by its own alpha, then the lightmap as a
+		stage of its own (ffa4's marble: basewall_ornate). That kind never went
+		through the lit stage - no live light on it, no shadow of a player, and with
+		r_lightmap it still showed its texture. The picture stage goes, the texture
+		becomes the surface (solid), merged with the lightmap below like any lit
+		surface, and the room's reflection takes the picture's place.
+		*/
+		if ( lightmapped && stages[0].active && stages[1].active ) {
+			shaderStage_t *env = &stages[0], *tex = &stages[1];
+			const uint32_t texBlend = tex->stateBits & ( GLS_SRCBLEND_BITS | GLS_DSTBLEND_BITS );
+			const bool envUnder = env->bundle[0].tcGen == TCGEN_ENVIRONMENT_MAPPED && !env->bundle[0].isLightmap && !env->glow
+				&& ( env->stateBits & ( GLS_SRCBLEND_BITS | GLS_DSTBLEND_BITS ) ) == 0;
+			const bool texOver = !tex->bundle[0].isLightmap && tex->bundle[0].tcGen != TCGEN_ENVIRONMENT_MAPPED
+				&& texBlend == ( GLS_SRCBLEND_SRC_ALPHA | GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA );
+			if ( envUnder && texOver ) {
+				memmove( &stages[0], &stages[1], sizeof( shaderStage_t ) * ( MAX_SHADER_STAGES - 1 ) );
+				memset( &stages[MAX_SHADER_STAGES - 1], 0, sizeof( shaderStage_t ) );
+				stages[0].stateBits = ( stages[0].stateBits & ~( GLS_SRCBLEND_BITS | GLS_DSTBLEND_BITS ) ) | GLS_DEPTHMASK_TRUE;
+				shader.devoGloss = 1;
+			}
+		}
 	}
 
 	/*
