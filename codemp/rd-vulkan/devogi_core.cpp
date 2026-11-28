@@ -331,7 +331,7 @@ static_assert( sizeof( dsurface_t ) == 148, "dsurface_t must match the BSP file"
 #include <vector>
 
 // Bump this whenever the bake changes in a way that should invalidate old bake files.
-#define DEVOGI_VERSION		44
+#define DEVOGI_VERSION		45
 
 #define DEVOGI_BSP_LM_SIZE	128			// lightmap page size stored in every Q3/JA BSP
 #define DEVOGI_LM_SIZE		gi_lmSize	// page size we are baking right now (128 * scale)
@@ -6826,6 +6826,66 @@ void DG_ExtractLights( const char *mapName, const byte *fileBase, const dgSettin
 			lt.group = gi_entityGroup;
 			gi_lights.push_back( lt );
 		}
+	}
+
+	/*
+	Flares: the glowing sprites q3map2 leaves where a light entity with a flare stood
+	(the crystal torches of ffa4, the red and blue lamps of ffa5). The light entity
+	itself is gone from the BSP, so without this the rooms it lit stayed dark: only
+	the sprite was left. Each flare becomes a point light of its light's colour (the
+	flare keeps it); its strength starts at a typical light entity's (300) and the
+	calibration matches every one of them to the original lightmaps, one group per
+	flare shader and then per lamp - so they light, bounce and shine live like any
+	other lamp, in whatever colour a map gives them.
+	*/
+	{
+		const lump_t &ls = header->lumps[LUMP_SURFACES];
+		const dsurface_t *ds = (const dsurface_t *)( fileBase + ls.fileofs );
+		const int numSurfs = ls.filelen / (int)sizeof( dsurface_t );
+		// a flare that kept no colour takes its shader's other flares' colour
+		std::vector<gvec3> shaderColour( Q_max( 1, numShaders ) );
+		std::vector<int> shaderCount( Q_max( 1, numShaders ), 0 );
+		for ( int s = 0; s < numSurfs; s++ ) {
+			const int sh = LittleLong( ds[s].shaderNum );
+			if ( LittleLong( ds[s].surfaceType ) != MST_FLARE || sh < 0 || sh >= numShaders )
+				continue;
+			const gvec3 c( LittleFloat( ds[s].lightmapVecs[0][0] ), LittleFloat( ds[s].lightmapVecs[0][1] ), LittleFloat( ds[s].lightmapVecs[0][2] ) );
+			const float m = Q_max( c.x, Q_max( c.y, c.z ) );
+			if ( m > 1e-3f ) {
+				shaderColour[sh] += c * ( 1.0f / m );
+				shaderCount[sh]++;
+			}
+		}
+		int numFlares = 0;
+		const float photons = 300.0f * 7500.0f;		// a light entity of 300, as q3map2 counts it
+		for ( int s = 0; s < numSurfs; s++ ) {
+			const int sh = LittleLong( ds[s].shaderNum );
+			if ( LittleLong( ds[s].surfaceType ) != MST_FLARE || sh < 0 || sh >= numShaders )
+				continue;
+			if ( scene.shaders[sh].surfaceFlags & SURF_SKY )
+				continue;
+			gvec3 c( LittleFloat( ds[s].lightmapVecs[0][0] ), LittleFloat( ds[s].lightmapVecs[0][1] ), LittleFloat( ds[s].lightmapVecs[0][2] ) );
+			float m = Q_max( c.x, Q_max( c.y, c.z ) );
+			if ( m <= 1e-3f ) {
+				c = shaderCount[sh] ? shaderColour[sh] * ( 1.0f / shaderCount[sh] ) : gvec3( 1, 1, 1 );
+				m = Q_max( c.x, Q_max( c.y, c.z ) );
+			}
+			devoLight_t lt;
+			lt.origin = gvec3( LittleFloat( ds[s].lightmapOrigin[0] ), LittleFloat( ds[s].lightmapOrigin[1] ), LittleFloat( ds[s].lightmapOrigin[2] ) );
+			lt.normal = gvec3();		// shines all around, like the light entity it stands for
+			lt.color = c * ( 1.0f / Q_max( m, 1e-3f ) );
+			lt.photons = photons;
+			lt.radius = Com_Clamp( 32.0f, 4096.0f, sqrtf( photons ) );
+			lt.size = 0;
+			// (its shader is its lamp type: the calibration measures each flare on its own,
+			// within reach of the others of its kind)
+			lt.shader = sh;
+			lt.group = sh;
+			gi_lights.push_back( lt );
+			numFlares++;
+		}
+		if ( numFlares )
+			dg_print( "DevoLights: %d flares turned into lights\n", numFlares );
 	}
 
 	/*
