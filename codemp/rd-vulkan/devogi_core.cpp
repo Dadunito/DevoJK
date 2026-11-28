@@ -334,6 +334,8 @@ static_assert( sizeof( dsurface_t ) == 148, "dsurface_t must match the BSP file"
 #define DEVOGI_VERSION		46
 // how far short of a flare its shadow rays stop (see devoLight_t::clearance)
 #define DEVOGI_FLARE_CLEARANCE	32.0f
+// the size of a flare's light (see devoLight_t::softRadius)
+#define DEVOGI_FLARE_SOFT		16.0f
 
 #define DEVOGI_BSP_LM_SIZE	128			// lightmap page size stored in every Q3/JA BSP
 #define DEVOGI_LM_SIZE		gi_lmSize	// page size we are baking right now (128 * scale)
@@ -533,6 +535,9 @@ struct devoLight_t {
 	// how far short of it its shadow rays stop: a flare's light sits inside the glowing
 	// thing it belongs to (a crystal, a lamp's glass), which must not hide it
 	float	clearance = 0;
+	// a flare's light has a little size (its glow): its shadows are crisp where they
+	// start and soften the further they fall, as a real lamp's (0: a true point)
+	float	softRadius = 0;
 	// the glowing patch's real shape, for its shadow rays: a rectangle on the
 	// surface (a long thin strip stays long and thin). halfU 0: not known, use size
 	gvec3	rectCentre;
@@ -2832,6 +2837,18 @@ emit( group, rgb ) for every light group that reaches the point. The full bake
 multiplies each group by its calibrated brightness; the calibration step uses
 the per-group numbers to work out those brightnesses in the first place.
 */
+/*
+A soft point light (a flare, see devoLight_t::softRadius): its shadow samples spread
+over a disc of its size, facing the spot it lights. The disc makes a shadow's edge
+soften in proportion to how far it falls behind what casts it - crisp at the foot
+of a pedestal, blurred across the floor further away - like any real lamp.
+*/
+static inline gvec3 gi_soft_point_target( const devoLight_t &lt, const gvec3 &from, float jx, float jy ) {
+	gvec3 et, eb;
+	gi_basis( gnorm( lt.origin - from ), et, eb );
+	return lt.origin + et * ( jx * 2.0f * lt.softRadius ) + eb * ( jy * 2.0f * lt.softRadius );
+}
+
 template<typename EMIT>
 static void gi_direct_point( const giBake &bake, const giLightGrid &grid, const gvec3 &pos, const gvec3 &normal,
 	const gvec3 &faceNormal, uint32_t seed, float footprint, EMIT emit ) {
@@ -2909,6 +2926,8 @@ static void gi_direct_point( const giBake &bake, const giLightGrid &grid, const 
 					if ( d < lt.size * 2.0f || d < 48.0f ) { samples = 36; alwaysFull = true; }
 					else if ( d < lt.size * 4.0f ) samples = 16;
 					else if ( d < lt.size * 8.0f ) samples = 9;
+				} else if ( lt.softRadius > 0 ) {
+					samples = 16;	// (a flare's soft shadow edges)
 				}
 				gvec3 et, eb;
 				if ( lt.size > 0 )
@@ -2928,6 +2947,8 @@ static void gi_direct_point( const giBake &bake, const giLightGrid &grid, const 
 						target = lt.rectCentre + lt.normal * 1.0f + lt.axisU * ( jx * 2.0f * lt.halfU ) + lt.axisV * ( jy * 2.0f * lt.halfV );
 					else if ( lt.size > 0 )
 						target += et * ( jx * lt.size ) + eb * ( jy * lt.size );
+					else if ( lt.softRadius > 0 )
+						target = gi_soft_point_target( lt, o, jx, jy );
 					const gvec3 so = origin( ux, uy );
 					gvec3 Ls = target - so;
 					const float ds2 = gdot( Ls, Ls );
@@ -2958,8 +2979,8 @@ static void gi_direct_point( const giBake &bake, const giLightGrid &grid, const 
 					for ( int s = 0; s < 4; s++, taken++ ) {
 						const float qx = ( ( s & 1 ) + gi_rand( rng ) ) * 0.5f - 0.5f;
 						const float qy = ( ( s >> 1 ) + gi_rand( rng ) ) * 0.5f - 0.5f;
-						const float jx = lt.size > 0 ? ( ( ( s >> 1 ) ^ 1 ) + gi_rand( rng ) ) * 0.5f - 0.5f : 0.0f;
-						const float jy = lt.size > 0 ? ( ( s & 1 ) + gi_rand( rng ) ) * 0.5f - 0.5f : 0.0f;
+						const float jx = ( lt.size > 0 || lt.softRadius > 0 ) ? ( ( ( s >> 1 ) ^ 1 ) + gi_rand( rng ) ) * 0.5f - 0.5f : 0.0f;
+						const float jy = ( lt.size > 0 || lt.softRadius > 0 ) ? ( ( s & 1 ) + gi_rand( rng ) ) * 0.5f - 0.5f : 0.0f;
 						lampSample( qx, qy, jx, jy, sum, all, vis, tested );
 					}
 				}
@@ -2973,8 +2994,8 @@ static void gi_direct_point( const giBake &bake, const giLightGrid &grid, const 
 						const int t = (int)( ( (uint32_t)s * 7u + shuffle ) % (uint32_t)samples );
 						const float ux = ( ( t % strata ) + gi_rand( rng ) ) / strata - 0.5f;
 						const float uy = ( ( ( t / strata ) % strata ) + gi_rand( rng ) ) / strata - 0.5f;
-						const float jx = lt.size > 0 ? ( ( s % strata ) + gi_rand( rng ) ) / strata - 0.5f : 0.0f;
-						const float jy = lt.size > 0 ? ( ( ( s / strata ) % strata ) + gi_rand( rng ) ) / strata - 0.5f : 0.0f;
+						const float jx = ( lt.size > 0 || lt.softRadius > 0 ) ? ( ( s % strata ) + gi_rand( rng ) ) / strata - 0.5f : 0.0f;
+						const float jy = ( lt.size > 0 || lt.softRadius > 0 ) ? ( ( ( s / strata ) % strata ) + gi_rand( rng ) ) / strata - 0.5f : 0.0f;
 						lampSample( ux, uy, jx, jy, sum, all, vis, tested );
 					}
 				}
@@ -3144,7 +3165,7 @@ static void gi_calibrate( const giBake &bake, const giLightGrid &grid, const std
 	it, ffa4's glowing columns lost their light to them, and the torches still came
 	out dim. So the other lamps are matched to the original as if the flares weren't
 	there (as before flares gave light), and the flares get a fixed strength on top:
-	the highest any lamp type can get (8x the map's average lamp).
+	4x the map's average lamp (8x, the most a lamp type can get, was far too much).
 	*/
 	std::vector<char> flareGroup( G, 0 ), flareType( baseGroups, 0 );
 	for ( const devoLight_t &lt : gi_lights ) {
@@ -3250,7 +3271,7 @@ static void gi_calibrate( const giBake &bake, const giLightGrid &grid, const std
 	// the flares' fixed strength (see above)
 	for ( int g = 0; g < baseGroups; g++ )
 		if ( flareType[g] )
-			typeScale[g] = prior * 8.0;
+			typeScale[g] = prior * 4.0;
 
 	// 3b. per lamp: pulled firmly towards its type's strength, within 0.3x to 3x of it
 	std::vector<int> identity( G );
@@ -3838,6 +3859,8 @@ static void gi_direct_gpu( const giBake &bake, const giLightGrid &grid, EMIT emi
 				gvec3 et, eb;
 				gi_basis( lt.normal, et, eb );
 				target += et * ( jx * lt.size ) + eb * ( jy * lt.size );
+			} else if ( lt.softRadius > 0 ) {
+				target = gi_soft_point_target( lt, tx.pos, jx, jy );
 			}
 			const gvec3 &so = startAt( b, p.texel, ux, uy );
 			gvec3 Ls = target - so;
@@ -3880,6 +3903,8 @@ static void gi_direct_gpu( const giBake &bake, const giLightGrid &grid, EMIT emi
 				if ( d < lt.size * 2.0f || d < 48.0f ) samples = 36;
 				else if ( d < lt.size * 4.0f ) samples = 16;
 				else if ( d < lt.size * 8.0f ) samples = 9;
+			} else if ( lt.softRadius > 0 ) {
+				samples = 16;	// (a flare's soft shadow edges)
 			}
 			const int strata = (int)ceilf( sqrtf( (float)samples ) );
 			const uint32_t shuffle = gi_hash( (uint32_t)( b.first + p.texel ) * 2654435761u ^ (uint32_t)p.light );
@@ -3888,8 +3913,8 @@ static void gi_direct_gpu( const giBake &bake, const giLightGrid &grid, EMIT emi
 				const int t = (int)( ( (uint32_t)s * 7u + shuffle ) % (uint32_t)samples );
 				const float ux = ( ( t % strata ) + gi_rand( rng ) ) / strata - 0.5f;
 				const float uy = ( ( ( t / strata ) % strata ) + gi_rand( rng ) ) / strata - 0.5f;
-				const float jx = lt.size > 0 ? ( ( s % strata ) + gi_rand( rng ) ) / strata - 0.5f : 0.0f;
-				const float jy = lt.size > 0 ? ( ( ( s / strata ) % strata ) + gi_rand( rng ) ) / strata - 0.5f : 0.0f;
+				const float jx = ( lt.size > 0 || lt.softRadius > 0 ) ? ( ( s % strata ) + gi_rand( rng ) ) / strata - 0.5f : 0.0f;
+				const float jy = ( lt.size > 0 || lt.softRadius > 0 ) ? ( ( ( s / strata ) % strata ) + gi_rand( rng ) ) / strata - 0.5f : 0.0f;
 				lampSample( b, pi, ux, uy, jx, jy );
 			}
 		};
@@ -3972,8 +3997,8 @@ static void gi_direct_gpu( const giBake &bake, const giLightGrid &grid, EMIT emi
 					for ( int s = 0; s < 4; s++, b.pairs[pi].taken++ ) {
 						const float qx = ( ( s & 1 ) + gi_rand( b.rng[t] ) ) * 0.5f - 0.5f;
 						const float qy = ( ( s >> 1 ) + gi_rand( b.rng[t] ) ) * 0.5f - 0.5f;
-						const float jx = lt.size > 0 ? ( ( ( s >> 1 ) ^ 1 ) + gi_rand( b.rng[t] ) ) * 0.5f - 0.5f : 0.0f;
-						const float jy = lt.size > 0 ? ( ( s & 1 ) + gi_rand( b.rng[t] ) ) * 0.5f - 0.5f : 0.0f;
+						const float jx = ( lt.size > 0 || lt.softRadius > 0 ) ? ( ( ( s >> 1 ) ^ 1 ) + gi_rand( b.rng[t] ) ) * 0.5f - 0.5f : 0.0f;
+						const float jy = ( lt.size > 0 || lt.softRadius > 0 ) ? ( ( s & 1 ) + gi_rand( b.rng[t] ) ) * 0.5f - 0.5f : 0.0f;
 						lampSample( b, pi, qx, qy, jx, jy );
 					}
 				}
@@ -6919,6 +6944,7 @@ void DG_ExtractLights( const char *mapName, const byte *fileBase, const dgSettin
 			lt.group = sh;
 			// the sprite is the light: whatever it glows inside of (ffa4's crystals) lets it out
 			lt.clearance = DEVOGI_FLARE_CLEARANCE;
+			lt.softRadius = DEVOGI_FLARE_SOFT;
 			gi_lights.push_back( lt );
 			numFlares++;
 		}
