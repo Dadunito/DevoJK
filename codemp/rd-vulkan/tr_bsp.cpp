@@ -3121,7 +3121,7 @@ static void R_AssignCubemapsToWorldSurfaces( world_t &worldData )
 	DevoJK: one floor, one reflection. A floor (or wall) is made of many flat pieces, and
 	each piece took the cubemap nearest its own middle - two pieces side by side could
 	reflect two different rooms, a hard straight line across the floor where they meet.
-	Pieces that lie in one plane, share one shader and touch now form one group (up to
+	Pieces that lie in one plane and touch now form one group, whatever their shaders (up to
 	4096 units across), and the whole group takes the cubemap that most of its area is
 	nearest to. (Groups of at most 1536 units split a long floor - a ring corridor - into
 	several, and the lamps in its reflection stopped at a straight line where two met;
@@ -3146,20 +3146,22 @@ static void R_AssignCubemapsToWorldSurfaces( world_t &worldData )
 		auto root = [&]( int a ) { while ( parent[a] != a ) a = parent[a] = parent[parent[a]]; return a; };
 		auto samePlane = [&]( int a, int b ) {
 			const msurface_t *sa = &worldData.surfaces[a], *sb = &worldData.surfaces[b];
-			if ( sa->shader != sb->shader )
-				return false;
+			// (any shaders: a floor of two textures side by side took two cubemaps, and
+			// a straight line ran through its reflection where they met)
 			const cplane_t *pa = &( (const srfSurfaceFace_t *)sa->data )->plane;
 			const cplane_t *pb = &( (const srfSurfaceFace_t *)sb->data )->plane;
 			return DotProduct( pa->normal, pb->normal ) > 0.999f && fabsf( pa->dist - pb->dist ) < 1.0f;
 		};
-		// pieces of one shader next to each other: only those are compared
+		// pieces sorted by their plane's distance from the origin: only those less than a
+		// unit apart can lie in one plane (pieces facing other ways are skipped below)
+		auto planeDist = [&]( int a ) { return ( (const srfSurfaceFace_t *)worldData.surfaces[a].data )->plane.dist; };
 		std::sort( faces.begin(), faces.end(), [&]( int a, int b ) {
-			return worldData.surfaces[a].shader < worldData.surfaces[b].shader || ( worldData.surfaces[a].shader == worldData.surfaces[b].shader && a < b );
+			return planeDist( a ) < planeDist( b ) || ( planeDist( a ) == planeDist( b ) && a < b );
 		} );
 		for ( size_t x = 0; x < faces.size(); x++ ) {
 			for ( size_t y = x + 1; y < faces.size(); y++ ) {
 				const int a = faces[x], b = faces[y];
-				if ( worldData.surfaces[a].shader != worldData.surfaces[b].shader )
+				if ( planeDist( b ) - planeDist( a ) >= 1.0f )
 					break;
 				if ( !samePlane( a, b ) )
 					continue;
