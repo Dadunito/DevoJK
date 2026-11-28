@@ -22,6 +22,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 */
 // tr_map.c
 
+#include <map>
 #include "tr_local.h"
 #include "tr_cache.h"
 #include <vector>
@@ -3121,7 +3122,11 @@ static void R_AssignCubemapsToWorldSurfaces( world_t &worldData )
 	each piece took the cubemap nearest its own middle - two pieces side by side could
 	reflect two different rooms, a hard straight line across the floor where they meet.
 	Pieces that lie in one plane, share one shader and touch now form one group (up to
-	1536 units across), and the whole group takes the cubemap nearest its middle.
+	4096 units across), and the whole group takes the cubemap that most of its area is
+	nearest to. (Groups of at most 1536 units split a long floor - a ring corridor - into
+	several, and the lamps in its reflection stopped at a straight line where two met;
+	the cubemap nearest a group's middle could stand in the next room, the middle of a
+	ring lying inside its core.)
 	*/
 	{
 		const int n = (int)worldData.numsurfaces;
@@ -3174,7 +3179,7 @@ static void R_AssignCubemapsToWorldSurfaces( world_t &worldData )
 				for ( int k = 0; k < 3; k++ ) {
 					merged[k] = Q_min( box[(size_t)ra * 6 + k], box[(size_t)rb * 6 + k] );
 					merged[3 + k] = Q_max( box[(size_t)ra * 6 + 3 + k], box[(size_t)rb * 6 + 3 + k] );
-					fits = fits && merged[3 + k] - merged[k] <= 1536.0f;
+					fits = fits && merged[3 + k] - merged[k] <= 4096.0f;
 				}
 				if ( !fits )
 					continue;
@@ -3185,13 +3190,26 @@ static void R_AssignCubemapsToWorldSurfaces( world_t &worldData )
 		}
 		// note: 'touch' above compares the pieces' own bounds, which the group bounds at
 		// a root overwrite - so a root's piece counts with its whole group's bounds
+		// each piece votes, with its area, for the cubemap nearest its own middle (set
+		// above, per piece); the group takes the one with the most area
+		std::map<std::pair<int, int>, float> votes;		// (group, cubemap) -> area
 		for ( int f : faces ) {
-			const int r = root( f );
-			vec3_t mid;
+			const msurface_t *ms = &worldData.surfaces[f];
+			float e[3];
 			for ( int k = 0; k < 3; k++ )
-				mid[k] = ( box[(size_t)r * 6 + k] + box[(size_t)r * 6 + 3 + k] ) * 0.5f;
-			worldData.surfaces[f].cubemapIndex = R_CubemapForPoint( mid );
+				e[k] = Q_max( 1.0f, ms->cullinfo.bounds[1][k] - ms->cullinfo.bounds[0][k] );
+			// (a flat piece: its two largest extents)
+			const float area = e[0] * e[1] * e[2] / Q_min( e[0], Q_min( e[1], e[2] ) );
+			votes[std::make_pair( root( f ), ms->cubemapIndex )] += area;
 		}
+		std::map<int, std::pair<float, int>> best;		// group -> (area, cubemap)
+		for ( const auto &v : votes ) {
+			auto it = best.find( v.first.first );
+			if ( it == best.end() || v.second > it->second.first )
+				best[v.first.first] = std::make_pair( v.second, v.first.second );
+		}
+		for ( int f : faces )
+			worldData.surfaces[f].cubemapIndex = best[root( f )].second;
 	}
 }
 

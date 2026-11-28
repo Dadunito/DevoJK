@@ -625,7 +625,9 @@ void main() {
 		}
 
 		if ( env_texture_set > -1 ) {
-			vec3 ibl = CalcIBLContribution( roughness, N, E, NE, specular.rgb * AO );
+			// (a quarter stronger than the plain cubemap: polished floors and metals read as
+			// shiny under the baked light's dimming below)
+			vec3 ibl = CalcIBLContribution( roughness, N, E, NE, specular.rgb * AO ) * 1.25;
 			// DevoJK: on the map, the baked light lies over everything, reflections included.
 			// The room's reflection (the cubemap) was taken somewhere else, in other light:
 			// added as it is, a metal floor in deep shadow shone as if lit, with a hard edge
