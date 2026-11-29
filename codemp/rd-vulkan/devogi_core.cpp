@@ -4402,12 +4402,16 @@ static uint64_t gi_bsp_hash( const byte *fileBase, const dheader_t *header ) {
 // 4: the shade test blurred wide (no bright rings).
 // 5: no shade test after all (it inverted the ambient occlusion); the layer 10% dimmer.
 #define DEVOGI_LIVE_REVISION	5
+// The same for low spec (full) bakes alone: high spec bakes stay valid when only low spec
+// changes. 1: low spec is high spec minus the live lights (its bounce light, contact
+// shadows and exposure, with every light source baked on top).
+#define DEVOGI_LOW_REVISION	1
 
 static uint64_t gi_settings_hash_ex( int scale, uint64_t shadersHash ) {
 	char buf[512];
 	Com_sprintf( buf, sizeof( buf ), "aa%g sh%g v%d ex%g r%d b%d i%g s%g ls%g lo%d sb%g e%d ao%g aod%g aor%g sat%g x%d rl%d gl%g lh%llx", g_set.aa, g_set.sheen, DEVOGI_VERSION, g_set.exposure,
 		Com_Clampi( 8, 1024, g_set.rays ), Com_Clampi( 1, 16, g_set.bounces ) * 100 + Com_Clampi( 1, 32, g_set.liveBounces ),
-		g_set.intensity, g_set.sky, g_set.liveSky, g_set.liveOnly ? DEVOGI_LIVE_REVISION : 0, g_set.sunBounceBlur, g_set.entityLights,
+		g_set.intensity, g_set.sky, g_set.liveSky, g_set.liveOnly ? DEVOGI_LIVE_REVISION : DEVOGI_LOW_REVISION, g_set.sunBounceBlur, g_set.entityLights,
 		g_set.ao, g_set.aoDirect, g_set.aoDistance, g_set.saturation, scale,
 		g_set.relight, g_set.glow, (unsigned long long)shadersHash );
 	// added later, so files baked without it (boost 1) keep their hash
@@ -5676,13 +5680,18 @@ bool DG_Bake( const char *mapName, const byte *fileBase, const dgSettings &setti
 		}
 	};
 
+	/*
+	Low spec is high spec minus the live lights: it runs exactly high spec's bounce light
+	(both chains, the same sky, bounces, colour and softening) and the same contact
+	shadows, and then bakes every light source high spec draws live - the sun, white and
+	coloured lamps, fire, flares, glowing strips and panels with their exact rectangles -
+	on top of it, at the same exposure (see lowLikeHigh below). Only a map that can't be
+	relit keeps the old single chain.
+	*/
+	const bool lowLikeHigh = relight && !liveOnly;
 	int done = 0;
-	if ( !liveOnly ) {
-		// low spec: the same stronger sky as high spec's bounce light (r_devoGI_liveSky): a
-		// neutral fill that opens up the shade and softens the contrast
-		gi_sky.scale = fullSkyScale * Q_max( 0.0f, g_set.liveSky );
+	if ( !relight ) {
 		runChain( "Bounce light", bounces, done, bounces );
-		gi_sky.scale = fullSkyScale;
 	} else {
 		// a map without a sun (indoors) has no sun bounce: that chain would bounce nothing
 		const int sunChain = gi_hasSun ? sunBounces : 0;
@@ -5752,8 +5761,10 @@ bool DG_Bake( const char *mapName, const byte *fileBase, const dgSettings &setti
 		// the lamps' direct light (all direct light but the sun's) goes into the live layer
 		// too: lamps far away are drawn from it, with their soft baked shadows. Coloured
 		// lamps stay out: high spec draws them live in full (their bounce light stays baked)
-		bake.liveDirect.assign( bake.texels.size(), gvec3() );
-		for ( size_t i = 0; i < bake.texels.size() && i < sunDirect.size(); i++ ) {
+		// (low spec: all of the direct light is baked into the lightmaps instead, below)
+		if ( !lowLikeHigh )
+			bake.liveDirect.assign( bake.texels.size(), gvec3() );
+		for ( size_t i = 0; i < bake.liveDirect.size() && i < sunDirect.size(); i++ ) {
 			const giTexel &tx = bake.texels[i];
 			if ( tx.styleValue != 0 )
 				continue;
@@ -5786,6 +5797,9 @@ bool DG_Bake( const char *mapName, const byte *fileBase, const dgSettings &setti
 			const size_t c = ( (size_t)ot.page * DEVOGI_LM_SIZE + ot.y ) * DEVOGI_LM_SIZE + ot.x;
 			for ( int k = 0; k < 3; k++ )
 				bake.light[a * 3 + k] = bake.light[c * 3 + k];
+			if ( lowLikeHigh )	// (low spec's lightmaps are put together from it again below)
+				for ( int k = 0; k < 3; k++ )
+					bake.direct[a * 3 + k] = bake.direct[c * 3 + k];
 			for ( int k = 0; k < 4; k++ )
 				bake.indirect[i * 4 + k] = bake.indirect[(size_t)o * 4 + k];
 			if ( !bake.sunVis.empty() )
@@ -5836,6 +5850,30 @@ bool DG_Bake( const char *mapName, const byte *fileBase, const dgSettings &setti
 		}
 		exposure *= lowBright;		// map models' vertex colours below follow the lightmaps
 		dg_print( "DevoGI: exposure x%.2f (match x%.2f, r_devoGI_exposure %.2f)\n", exposure, match, g_set.exposure );
+
+		/*
+		Low spec's lightmaps: what high spec shows, all baked. High spec's bounce light
+		(the live layer, mixed in as gi_build_bounce_maps does) plus every light source's
+		direct light with its soft shadows (what high spec draws live), at the same
+		exposure, and the contact shadows over all of it (high spec puts them on its bounce
+		light and on the live light alike).
+		*/
+		if ( lowLikeHigh ) {
+			for ( size_t i = 0; i < bake.texels.size(); i++ ) {
+				const giTexel &tx = bake.texels[i];
+				if ( tx.styleValue != 0 )
+					continue;
+				const size_t pix = ( (size_t)tx.page * DEVOGI_LM_SIZE + tx.y ) * DEVOGI_LM_SIZE + tx.x;
+				float *px = &bake.light[pix * 3];
+				const float *dr = &bake.direct[pix * 3];
+				const float ao = Com_Clamp( 0.0f, 1.0f, bake.indirect[i * 4 + 3] );
+				const float bounceScale = intensity * gi_ao_factor( ao ) * exposure;
+				const float contact = i < bake.contact.size() ? bake.contact[i] : 1.0f;
+				for ( int k = 0; k < 3; k++ )
+					px[k] = ( dr[k] * exposure + bake.indirect[i * 4 + k] * bounceScale ) * contact;
+			}
+			dg_print( "DevoGI: low spec lightmaps = high spec's bounce light and contact shadows + all light sources baked\n" );
+		}
 	}
 
 	gi_dilate( bake, bake.light );
@@ -7375,7 +7413,7 @@ the GPU can hold it (DG_SetMaxScale).
 static uint64_t gi_extreme_hash( void ) {
 	char buf[96];
 	Com_sprintf( buf, sizeof( buf ), "DevoGI extreme v%d live%d", DEVOGI_VERSION,
-		g_set.liveOnly ? DEVOGI_LIVE_REVISION : 0 );
+		g_set.liveOnly ? DEVOGI_LIVE_REVISION : DEVOGI_LOW_REVISION );
 	return gi_fnv( 1469598103934665603ULL, buf, strlen( buf ) );
 }
 
