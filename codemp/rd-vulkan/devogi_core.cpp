@@ -331,7 +331,7 @@ static_assert( sizeof( dsurface_t ) == 148, "dsurface_t must match the BSP file"
 #include <vector>
 
 // Bump this whenever the bake changes in a way that should invalidate old bake files.
-#define DEVOGI_VERSION		49
+#define DEVOGI_VERSION		50
 // how far short of a flare its shadow rays stop (see devoLight_t::clearance)
 #define DEVOGI_FLARE_CLEARANCE	32.0f
 // the size of a flare's light (see devoLight_t::softRadius)
@@ -6939,6 +6939,117 @@ void DG_ExtractLights( const char *mapName, const byte *fileBase, const dgSettin
 		// the lamp models' glowing triangles (their surfaces numbered after the map's)
 		for ( const giModelTri &m : modelTris )
 			addTri( m.v0, m.e1, m.e2, m.n, (int)scene.surfs.size() + m.key, numShaders + m.shader );
+
+		/*
+		Glowing strips and panels as one light: the shader's light subdivide (q3map2's
+		q3map_lightsubdivide, 60 units for ffa1's red strips) cut a strip into pieces, each
+		a light of its own - right by the strip, on the ceiling just above it, each piece
+		left its own pool of light, a row of spots instead of one even band. Pieces of one
+		shader that lie in one plane, face the same way and touch are joined into one
+		rectangle along their whole length, lit from with its exact shape (see
+		gi_rect_form_factor): an even band, brightest along the strip. Only where they
+		really fill a rectangle (80% or more): an L or a ring keeps its pieces, so no light
+		comes from the empty space between its arms.
+		*/
+		{
+			const int np = (int)patches.size();
+			std::vector<int> parent( np );
+			for ( int i = 0; i < np; i++ )
+				parent[i] = i;
+			std::function<int( int )> root = [&]( int i ) { return parent[i] == i ? i : ( parent[i] = root( parent[i] ) ); };
+			std::vector<gvec3> nrm( np );
+			for ( int i = 0; i < np; i++ )
+				nrm[i] = gnorm( patches[i].n );
+			// (pieces of one shader next to each other in the list: only those are compared)
+			std::vector<int> order( np );
+			for ( int i = 0; i < np; i++ )
+				order[i] = i;
+			std::sort( order.begin(), order.end(), [&]( int a, int b ) { return patches[a].shader < patches[b].shader; } );
+			for ( int x = 0; x < np; x++ ) {
+				const int i = order[x];
+				const accum_t &a = patches[i];
+				const gvec3 ca = a.c * ( 1.0f / Q_max( a.area, 1e-3f ) );
+				for ( int y = x + 1; y < np; y++ ) {
+					const int j = order[y];
+					const accum_t &b = patches[j];
+					if ( b.shader != a.shader )
+						break;
+					if ( gdot( nrm[i], nrm[j] ) < 0.99f )
+						continue;
+					const gvec3 cb = b.c * ( 1.0f / Q_max( b.area, 1e-3f ) );
+					if ( fabsf( gdot( cb - ca, nrm[i] ) ) > 1.0f )
+						continue;	// not in one plane
+					bool touch = true;
+					for ( int k = 0; k < 3 && touch; k++ ) {
+						const float lo1 = k == 0 ? a.mins.x : k == 1 ? a.mins.y : a.mins.z;
+						const float hi1 = k == 0 ? a.maxs.x : k == 1 ? a.maxs.y : a.maxs.z;
+						const float lo2 = k == 0 ? b.mins.x : k == 1 ? b.mins.y : b.mins.z;
+						const float hi2 = k == 0 ? b.maxs.x : k == 1 ? b.maxs.y : b.maxs.z;
+						touch = lo1 <= hi2 + 2.0f && lo2 <= hi1 + 2.0f;
+					}
+					if ( touch )
+						parent[root( i )] = root( j );
+				}
+			}
+			std::vector<std::vector<int>> groups( np );
+			for ( int i = 0; i < np; i++ )
+				groups[root( i )].push_back( i );
+			std::vector<accum_t> joined;
+			int merged = 0, mergedLights = 0;
+			for ( int r = 0; r < np; r++ ) {
+				const std::vector<int> &g = groups[r];
+				if ( g.empty() )
+					continue;
+				if ( g.size() == 1 ) {
+					joined.push_back( patches[g[0]] );
+					continue;
+				}
+				accum_t m = { gvec3(), gvec3(), 0.0f, patches[g[0]].shader, gvec3( 1e30f, 1e30f, 1e30f ), gvec3( -1e30f, -1e30f, -1e30f ) };
+				for ( int i : g ) {
+					m.c += patches[i].c;
+					m.n += patches[i].n;
+					m.area += patches[i].area;
+					m.mins = gmin( m.mins, patches[i].mins );
+					m.maxs = gmax( m.maxs, patches[i].maxs );
+				}
+				// the rectangle the group spans in its plane (the same axes the lights use below)
+				const gvec3 n = gnorm( m.n );
+				gvec3 corner[8];
+				for ( int k = 0; k < 8; k++ )
+					corner[k] = gvec3( ( k & 1 ) ? m.maxs.x : m.mins.x, ( k & 2 ) ? m.maxs.y : m.mins.y, ( k & 4 ) ? m.maxs.z : m.mins.z );
+				const gvec3 world[3] = { gvec3( 1, 0, 0 ), gvec3( 0, 1, 0 ), gvec3( 0, 0, 1 ) };
+				float best = -1, span[2] = { 0, 0 };
+				gvec3 axisU;
+				for ( const gvec3 &e : world ) {
+					const gvec3 pr = e - n * gdot( e, n );
+					if ( gdot( pr, pr ) < 0.1f )
+						continue;
+					const gvec3 u = gnorm( pr );
+					float lo = 1e30f, hi = -1e30f;
+					for ( const gvec3 &c : corner ) { lo = Q_min( lo, gdot( c, u ) ); hi = Q_max( hi, gdot( c, u ) ); }
+					if ( hi - lo > best ) { best = hi - lo; axisU = u; }
+				}
+				if ( best > 0 ) {
+					const gvec3 v = gnorm( gcross( n, axisU ) );
+					float lo = 1e30f, hi = -1e30f;
+					for ( const gvec3 &c : corner ) { lo = Q_min( lo, gdot( c, v ) ); hi = Q_max( hi, gdot( c, v ) ); }
+					span[0] = best;
+					span[1] = hi - lo;
+				}
+				const float rectArea = Q_max( 1.0f, span[0] ) * Q_max( 1.0f, span[1] );
+				if ( best > 0 && m.area >= rectArea * 0.8f ) {
+					joined.push_back( m );
+					merged += (int)g.size();
+					mergedLights++;
+				} else {
+					for ( int i : g )
+						joined.push_back( patches[i] );
+				}
+			}
+			if ( merged )
+				dg_print( "DevoLights: %d pieces of glowing strips and panels joined into %d lights\n", merged, mergedLights );
+			patches.swap( joined );
+		}
 
 		for ( const accum_t &a : patches ) {
 			if ( a.area < 1.0f )
