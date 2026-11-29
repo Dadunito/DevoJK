@@ -331,7 +331,7 @@ static_assert( sizeof( dsurface_t ) == 148, "dsurface_t must match the BSP file"
 #include <vector>
 
 // Bump this whenever the bake changes in a way that should invalidate old bake files.
-#define DEVOGI_VERSION		50
+#define DEVOGI_VERSION		51
 // how far short of a flare its shadow rays stop (see devoLight_t::clearance)
 #define DEVOGI_FLARE_CLEARANCE	32.0f
 // the size of a flare's light (see devoLight_t::softRadius)
@@ -538,6 +538,9 @@ struct devoLight_t {
 	// a flare's light has a little size (its glow): its shadows are crisp where they
 	// start and soften the further they fall, as a real lamp's (0: a true point)
 	float	softRadius = 0;
+	// a soft core (squared, game units): the light eases off near it instead of
+	// shooting up - a fire reaches far without blinding right by the flame
+	float	core2 = 0;
 	// the glowing patch's real shape, for its shadow rays: a rectangle on the
 	// surface (a long thin strip stays long and thin). halfU 0: not known, use size
 	gvec3	rectCentre;
@@ -2963,7 +2966,7 @@ static void gi_direct_point( const giBake &bake, const giLightGrid &grid, const 
 						return;
 					tested++;
 					// each sample has its own distance and angles (a lamp is not one point)
-					const float contrib = lt.photons * cr * ce / Q_max( ds2, 16.0f );
+					const float contrib = lt.photons * cr * ce / ( Q_max( ds2, 16.0f ) + lt.core2 );
 					all += contrib;
 					giHit hit;
 					if ( ds - emitterClearance <= DEVOGI_RAY_TMIN
@@ -3877,7 +3880,7 @@ static void gi_direct_gpu( const giBake &bake, const giLightGrid &grid, EMIT emi
 			if ( cr <= 0 || ce <= 0 )
 				return;
 			p.tested++;
-			const float c = lt.photons * cr * ce / Q_max( ds2, 16.0f );
+			const float c = lt.photons * cr * ce / ( Q_max( ds2, 16.0f ) + lt.core2 );
 			p.all += c;
 			const float clearance = Q_max( lt.clearance, hasRect ? 0.5f : 4.0f + lt.size * 0.25f );
 			if ( ds - clearance <= DEVOGI_RAY_TMIN ) {
@@ -7258,7 +7261,10 @@ void DG_ExtractLights( const char *mapName, const byte *fileBase, const dgSettin
 			lt.origin = gvec3( origin[0], origin[1], origin[2] );
 			lt.normal = gvec3();
 			lt.color = it->second.second;
-			lt.photons = 300.0f * 7500.0f;
+			// three times as strong, with a soft core: about as bright right by the flame as
+			// a plain point light, much further reach (2.4x at 256 units, 2.8x at 512)
+			lt.photons = 3.0f * 300.0f * 7500.0f;
+			lt.core2 = DG_FIRE_CORE * DG_FIRE_CORE;
 			lt.radius = Com_Clamp( 32.0f, 4096.0f, sqrtf( lt.photons ) );
 			lt.size = 0;
 			lt.shader = -1;

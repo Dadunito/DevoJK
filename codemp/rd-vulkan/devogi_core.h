@@ -197,6 +197,10 @@ struct dgLightmapMove {
 	int32_t	scale;			// 1, 2 or 4: more pixels for the same surface
 };
 
+// a fire's soft core (game units): its light eases off near the flame and reaches much
+// further at the same brightness right by it (see the fires in DG_ExtractLights)
+#define DG_FIRE_CORE	128.0f
+
 struct dgResult {
 	int						pageSize = 128;		// pixels per side of each lightmap page
 	std::vector<uint8_t>	lightmaps;			// all pages, RGB: the BSP's pages, then any new ones

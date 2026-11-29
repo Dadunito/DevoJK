@@ -253,6 +253,7 @@ STRUCT (
 	    VEC3				( color )
 	    FLOAT				( radius )
 	    VEC4				( normal )
+	    VEC4				( axis )	// a glowing rectangle: xyz its first edge times half its length, w half its width (0: a point)
     , vkUniformLightEntry_t )
 
     // devo_sun_dir.w = 1 when DevoGI real-time lighting is on (r_devoGI_live):

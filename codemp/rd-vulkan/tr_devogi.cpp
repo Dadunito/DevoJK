@@ -1461,6 +1461,26 @@ void R_DevoGI_FreeLampMasks( void )
 	gi_live.lampMask.shrink_to_fit();
 }
 
+/*
+A live lamp's shape, for the shader: a glowing rectangle gets its edges (axis), so every
+spot is lit by the whole rectangle - a long red strip lights the ceiling along its whole
+length, not from one point in its middle - and a fire gets a soft core: it reaches much
+further, while right at the flame it stays about as bright (see the fires in
+DG_ExtractLights, DEVOGI_FIRE_CORE).
+*/
+static void R_DevoGI_LightShape( const dgFixture &fx, vkUniformLightEntry_t &e )
+{
+	Vector4Set( e.axis, 0.0f, 0.0f, 0.0f, 0.0f );
+	if ( fx.halfU > 0.0f && fx.halfV > 0.0f ) {
+		e.axis[0] = fx.axisU[0] * fx.halfU;
+		e.axis[1] = fx.axisU[1] * fx.halfU;
+		e.axis[2] = fx.axisU[2] * fx.halfU;
+		e.axis[3] = fx.halfV;
+	}
+	if ( fx.shader == -2 )
+		e.normal[3] += DG_FIRE_CORE * DG_FIRE_CORE;
+}
+
 void R_DevoGI_FillLights( const trRefdef_t *refdef, vkUniformLight_t *u )
 {
 	u->devo_sun_dir[3] = 0.0f;
@@ -1592,6 +1612,7 @@ void R_DevoGI_FillLights( const trRefdef_t *refdef, vkUniformLight_t *u )
 			e.radius = fx.reach;
 			VectorCopy( fx.normal, e.normal );
 			e.normal[3] = 16.0f + 4.0f * fx.halfU * fx.halfV / (float)M_PI;
+			R_DevoGI_LightShape( fx, e );
 		};
 		std::vector<char> added( gi_live.fixtures.size(), 0 );
 		for ( int k = 0; k < lampSlots; k++ ) {
@@ -1733,6 +1754,7 @@ void R_DevoGI_FillLights( const trRefdef_t *refdef, vkUniformLight_t *u )
 		// a glowing rectangle seen from close by: its light spreads over its area, like
 		// a disc of the same size (this keeps the light finite right at the lamp)
 		e.normal[3] = 16.0f + 4.0f * fx.halfU * fx.halfV / (float)M_PI;
+		R_DevoGI_LightShape( fx, e );
 	}
 }
 

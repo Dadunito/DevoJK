@@ -406,6 +406,7 @@ static void vk_update_light_constants( const trRefdef_t *refdef ) {
 			VectorCopy(light->origin, uniform.light[i].origin);
 			VectorScale(light->color, light->radius / 25.f, uniform.light[i].color);
 			uniform.light[i].radius = light->radius;
+			Vector4Set( uniform.light[i].axis, 0.0f, 0.0f, 0.0f, 0.0f );	// (a point)
 		}
 
 		// DevoGI live lighting: the map's lamps and the sun join the list

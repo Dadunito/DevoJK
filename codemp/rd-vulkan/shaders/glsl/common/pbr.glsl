@@ -204,6 +204,57 @@
 		}
 
 		/*
+		DevoGI: a glowing rectangle (a light strip, a panel) lights a spot by its whole
+		area - the exact form factor of the rectangle seen from the spot, as the bake
+		lights it (gi_rect_form_factor) - not from one point in its middle: a long strip
+		right under a ceiling lit it in a few round spots. L comes back as the direction to
+		the rectangle's point nearest the spot (for the highlights and the shadows), and the
+		result is scaled so that, times dot( N, L ), it gives the rectangle's light.
+		*/
+		float DevoRectLight( in vkUniformLightEntry_t light, in vec3 position, in vec3 N, in float sqrLightDist, in float radiusSqr, inout vec3 L )
+		{
+			vec3 n = light.normal.xyz;
+			vec3 u = light.axis.xyz;
+			float halfU = length( u );
+			vec3 uDir = u / max( halfU, 1e-4 );
+			vec3 v = normalize( cross( n, uDir ) ) * light.axis.w;
+			vec3 c = light.origin.xyz;
+			// in front of the glowing face only
+			if ( dot( position - c, n ) < 0.5 )
+				return 0.0;
+			vec3 corner[4];
+			corner[0] = c - u - v;
+			corner[1] = c + u - v;
+			corner[2] = c + u + v;
+			corner[3] = c - u + v;
+			float F = 0.0;
+			for ( int k = 0; k < 4; k++ ) {
+				vec3 a = normalize( corner[k] - position );
+				vec3 b = normalize( corner[( k + 1 ) & 3] - position );
+				float cosAB = clamp( dot( a, b ), -1.0, 1.0 );
+				vec3 g = cross( a, b );
+				float gl = length( g );
+				if ( gl > 1e-6 )
+					F += acos( cosAB ) * dot( g / gl, N );
+			}
+			F = abs( F ) * ( 1.0 / 6.2831853 );
+			// the nearest point of the rectangle: the direction of the light
+			vec3 d = position - c;
+			vec3 nearest = c + uDir * clamp( dot( d, uDir ), -halfU, halfU )
+				+ normalize( v ) * clamp( dot( d, normalize( v ) ), -light.axis.w, light.axis.w );
+			vec3 toL = nearest - position;
+			float dl = length( toL );
+			L = dl > 1e-4 ? toL / dl : n;
+			float NL = max( dot( N, L ), 0.05 );
+			float area = 4.0 * halfU * light.axis.w;
+			float fade = 1.0 - ( sqrLightDist * sqrLightDist ) / ( radiusSqr * radiusSqr );
+			// (the lamp's colour holds its strength as the bake counts it: photons over its
+			// area, times pi times the form factor - see gi_direct_point)
+			float irr = 3.14159265 * F / max( area, 1.0 ) * fade * fade;
+			return isnan( irr ) ? 0.0 : irr / NL;
+		}
+
+		/*
 		DevoGI real-time sun shadow: how much sun reaches this spot, 0..1, from the two
 		shadow maps ("cascades") drawn from the sun this frame: a sharp one around the
 		player and a coarse one across the map, side by side in one image. The lookup is
@@ -411,7 +462,11 @@
 				}
 
 				float attenuation;
-				if ( devoLamp ) {
+				// a glowing rectangle (axis.w > 0): lit by its whole area, see DevoRectLight
+				bool devoRect = devoLamp && light.axis.w > 0.0 && dot( light.axis.xyz, light.axis.xyz ) > 0.0;
+				if ( devoRect ) {
+					attenuation = DevoRectLight( light, position, N, sqrLightDist, radiusSqr, L );
+				} else if ( devoLamp ) {
 					attenuation = CalcDevoLampAttenuation( light, L / sqrt(sqrLightDist), sqrLightDist, radiusSqr );
 				} else {
 					attenuation = CalcLightAttenuation(light.radius * light.radius / sqrLightDist);
@@ -426,7 +481,8 @@
 					continue;
 				}
 
-				L /= sqrt(sqrLightDist);
+				if ( !devoRect )
+					L /= sqrt(sqrLightDist);
 
 				// DevoGI near-lamp shadows: the shadows of moving things (see DevoLampShadow)
 				// (faded in by distance - strength 0..1 - so they never pop)
