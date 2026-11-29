@@ -389,7 +389,8 @@
 			in vec4 devoMask2,
 			in bool devoMaskMode,
 			in bool devoLow,
-			in bool devoLampsBaked )
+			in bool devoLampsBaked,
+			in bool devoBakedDir )		// low spec: the baked light's direction draws the relief (DevoBakedLamp)
 		{
 			vec3 outColor = vec3(0.0);
 			vec3 position = viewOrigin - viewDir;
@@ -417,7 +418,13 @@
 				devoTileBits = u_lights.devo_tile_mask[t.y * DEVO_TILE_COLS + t.x];
 			}
 
-			for ( int i = 0; i < u_lights.num_lights; i++ )
+			// a low spec spot looks only at the start of the list: the game's own lights and
+			// the light sources throwing a character's shadow (see devo_far) - in high spec
+			// beyond the circle, the dozens of live lamps after them are never even read
+			int devoCount = int( u_lights.num_lights );
+			if ( devoLow )
+				devoCount = min( devoCount, int( u_lights.devo_far.x ) );
+			for ( int i = 0; i < devoCount; i++ )
 			{
 				if ( ( devoTileBits[i >> 5] & ( 1u << uint( i & 31 ) ) ) == 0u )
 					continue;	// can't reach this tile
@@ -450,6 +457,10 @@
 					if ( channelL < 0.0 )
 						continue;
 					bool shadowSlot = slotL >= 0.0 && slotL < u_lights.devo_lamp_shadow_params.x;
+					// with the baked light's direction, the bumps come from DevoBakedLamp: only
+					// a character's shadow is left to draw here
+					if ( devoBakedDir && !shadowSlot )
+						continue;
 					vec3  Ll = light.origin.xyz - position;
 					float d2 = dot( Ll, Ll );
 					float r2 = light.radius * light.radius;
@@ -469,7 +480,8 @@
 					float NLbump = clamp( dot( N, Ll ), 0.0, 1.0 ) * hsL;
 					// the baked light turned to the normal map: only the difference, so the
 					// brightness stays as baked and the bumps show
-					outColor += light.color * ( att * vis * ( NLbump - NLgeom ) ) * diffuse;
+					if ( !devoBakedDir )
+						outColor += light.color * ( att * vis * ( NLbump - NLgeom ) ) * diffuse;
 					if ( shadowSlot ) {
 						float strength = u_lights.devo_lamp_shadow[int( slotL ) * 2 + 1].w;
 						float blocked = ( 1.0 - DevoLampShadow( int( slotL ), position, vertexNormal, light.origin.xyz ) ) * strength;
@@ -595,15 +607,22 @@
 			// shadow never shows under a roof. The sun's shadow map holds the characters only.
 			// The baked sun is also turned to the normal map per pixel (only the difference),
 			// so sunlit bumps show as in high spec.
-			if ( devoLow && dot( vertexNormal, u_lights.devo_sun_dir.xyz ) > 0.0 && devoSunVis > 0.0 )
+			/*
+			With the baked light's direction (devoBakedDir) the sun's bumps come from
+			DevoBakedLamp, and the sun kept off a spot counts as high spec counts it: all of
+			it, by walls as by characters - indoors, where the whole sun is kept off, the
+			room's reflection dims as it does in high spec (see gen_frag).
+			*/
+			if ( devoLow && dot( vertexNormal, u_lights.devo_sun_dir.xyz ) > ( devoBakedDir ? -0.2 : 0.0 ) && ( devoSunVis > 0.0 || devoBakedDir ) )
 			{
 				vec3  L  = u_lights.devo_sun_dir.xyz;
-				float blockedVis = CalcDevoSunShadow( position, vertexNormal, L, 1.0, false );
+				float blockedVis = devoSunVis > 0.0 ? CalcDevoSunShadow( position, vertexNormal, L, 1.0, false ) : 1.0;
 				float NLgeom = clamp( dot( vertexNormal, L ), 0.0, 1.0 );
 				float NLbump = clamp( dot( N, L ), 0.0, 1.0 ) * DevoHeightShadow( L );
-				outColor += u_lights.devo_sun_color.rgb * diffuse * ( devoSunVis * ( NLbump - NLgeom ) );
+				if ( !devoBakedDir )
+					outColor += u_lights.devo_sun_color.rgb * diffuse * ( devoSunVis * ( NLbump - NLgeom ) );
 				outColor -= u_lights.devo_sun_color.rgb * diffuse * ( NLbump * devoSunVis * ( 1.0 - blockedVis ) );
-				devoBlockedLight += u_lights.devo_sun_color.rgb * ( NLbump * devoSunVis * ( 1.0 - blockedVis ) );
+				devoBlockedLight += u_lights.devo_sun_color.rgb * ( NLbump * ( devoBakedDir ? max( 1.0 - devoSunVis * blockedVis, 0.0 ) : devoSunVis * ( 1.0 - blockedVis ) ) );
 			}
 
 			// DevoGI: the sun, live, with its baked shadow (devoSunVis) until the

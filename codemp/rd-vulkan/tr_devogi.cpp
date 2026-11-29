@@ -1619,6 +1619,9 @@ void R_DevoGI_FillLights( const trRefdef_t *refdef, vkUniformLight_t *u )
 	}
 	u->devo_sun_dir[3] = 0.0f;
 	u->devo_shadow_params[0] = 0.0f;
+	// a low spec spot looks at the game's own lights (already in the list) and, added
+	// below, the light sources throwing a character's shadow: they lead the list
+	u->devo_far[0] = (float)u->num_lights;
 	if ( !( gi_liveActive || gi_lowShadows ) || ( refdef->rdflags & RDF_NOWORLDMODEL ) || !tr.world )
 		return;
 	// the sun's own view only needs depth: no lighting there, and above all the shaders
@@ -1758,8 +1761,9 @@ void R_DevoGI_FillLights( const trRefdef_t *refdef, vkUniformLight_t *u )
 				}
 			}
 		}
-		// the strongest few around the camera, for the normal maps
-		const int bumpLights = 4;
+		// the strongest few around the camera, for the normal maps (a bake with the light's
+		// direction draws the bumps from that, for every light at once: none needed)
+		const int bumpLights = gi_dirBand ? 0 : 4;
 		static std::vector<std::pair<float, int>> closeBy;
 		closeBy.clear();
 		for ( size_t f = 0; f < gi_live.fixtures.size(); f++ ) {
@@ -1779,6 +1783,7 @@ void R_DevoGI_FillLights( const trRefdef_t *refdef, vkUniformLight_t *u )
 		}
 		for ( const auto &n : closeBy )
 			addFixture( gi_live.fixtures[n.second], -1 );
+		u->devo_far[0] = (float)u->num_lights;
 		return;
 	}
 
@@ -1862,6 +1867,10 @@ void R_DevoGI_FillLights( const trRefdef_t *refdef, vkUniformLight_t *u )
 	for ( size_t i = 0; !cubeView && i < numFixtures && (int)cand.size() < room; i++ )
 		if ( !gi_lightPicked[i] && gi_lightFade[i] > 0.0f )
 			cand.push_back( std::make_pair( 0.0f, (int)i ) );
+	// the lamps throwing a character's shadow lead the list (after the game's own lights):
+	// beyond the circle (r_devoGI_blend) the shader looks at no other (see devo_far)
+	std::stable_partition( cand.begin(), cand.end(),
+		[]( const std::pair<float, int> &c ) { return c.first >= 1e29f; } );
 
 	for ( const auto &c : cand ) {
 		const dgFixture &fx = gi_live.fixtures[c.second];
@@ -1880,8 +1889,10 @@ void R_DevoGI_FillLights( const trRefdef_t *refdef, vkUniformLight_t *u )
 			e.origin[3] += 10.0f * ( fx.maskChannel + 1 );
 		// near-lamp shadows: its slot, as + 100 * ( slot + 1 )
 		const int slot = lampSlot( fx.origin );
-		if ( slot >= 0 )
+		if ( slot >= 0 ) {
 			e.origin[3] += 100.0f * ( slot + 1 );
+			u->devo_far[0] = (float)u->num_lights;	// (they come first: all of them so far)
+		}
 		VectorScale( fx.rgb, shift * fade, e.color );
 		e.radius = fx.reach;
 		VectorCopy( fx.normal, e.normal );
