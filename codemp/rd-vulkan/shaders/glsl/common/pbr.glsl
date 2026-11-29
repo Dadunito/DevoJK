@@ -401,6 +401,16 @@
 			full of lamps.
 			*/
 			uvec4 devoTileBits = uvec4( 0xffffffffu );
+			/*
+			Height self-shadowing (DevoHeightShadow) for the lamps whose light here is strong
+			enough to show it - more than 6 lightmap steps - and at most 4 of them per pixel:
+			it costs 9 texture reads per lamp, and with dozens of lamps in reach it made high
+			spec crawl. Every other lamp still lights, shines and turns to the normal map;
+			only the tiny shadows its weak light would leave inside the texture are left
+			out. (The sun always gets it.)
+			*/
+			int devoHeightBudget = 4;
+			float devoHeightMin = 6.0 * max( u_lights.devo_sun_color.w, 1e-5 );
 			if ( u_lights.devo_tile_rect.z > 0.0 && u_lights.devo_tile_rect.w > 0.0 ) {
 				vec2 tuv = ( gl_FragCoord.xy - u_lights.devo_tile_rect.xy ) / u_lights.devo_tile_rect.zw;
 				ivec2 t = clamp( ivec2( floor( tuv * vec2( DEVO_TILE_COLS, DEVO_TILE_ROWS ) ) ), ivec2( 0 ), ivec2( DEVO_TILE_COLS - 1, DEVO_TILE_ROWS - 1 ) );
@@ -451,7 +461,12 @@
 					float c = mod( channelL, 4.0 );
 					float vis = c < 0.5 ? layer.r : ( c < 1.5 ? layer.g : ( c < 2.5 ? layer.b : layer.a ) );
 					float NLgeom = clamp( dot( vertexNormal, Ll ), 0.0, 1.0 );
-					float NLbump = clamp( dot( N, Ll ), 0.0, 1.0 ) * DevoHeightShadow( Ll );
+					float hsL = 1.0;
+					if ( devoHeightOn && devoHeightBudget > 0 && att * max( light.color.r, max( light.color.g, light.color.b ) ) > devoHeightMin ) {
+						hsL = DevoHeightShadow( Ll );
+						devoHeightBudget--;
+					}
+					float NLbump = clamp( dot( N, Ll ), 0.0, 1.0 ) * hsL;
 					// the baked light turned to the normal map: only the difference, so the
 					// brightness stays as baked and the bumps show
 					outColor += light.color * ( att * vis * ( NLbump - NLgeom ) ) * diffuse;
@@ -479,6 +494,12 @@
 				float attenuation;
 				// a glowing rectangle (axis.w > 0): lit by its whole area, see DevoRectLight
 				bool devoRect = devoLamp && light.axis.w > 0.0 && dot( light.axis.xyz, light.axis.xyz ) > 0.0;
+				// (the exact rectangle only near it: from four times its size on, the point
+				// formula gives the same light, for a fraction of the work)
+				if ( devoRect ) {
+					float ext = 4.0 * max( length( light.axis.xyz ), light.axis.w );
+					devoRect = sqrLightDist < ext * ext;
+				}
 				if ( devoRect ) {
 					attenuation = DevoRectLight( light, position, N, sqrLightDist, radiusSqr, L );
 				} else if ( devoLamp ) {
@@ -510,7 +531,12 @@
 				}
 
 				vec3  H  = normalize(L + E);
-				float NL = clamp(dot(N, L), 0.0, 1.0) * DevoHeightShadow( L );
+				float hsLamp = 1.0;
+				if ( devoHeightOn && devoHeightBudget > 0 && arriving > ( devoLamp ? devoHeightMin : 0.05 ) ) {
+					hsLamp = DevoHeightShadow( L );
+					devoHeightBudget--;
+				}
+				float NL = clamp(dot(N, L), 0.0, 1.0) * hsLamp;
 				float LH = clamp(dot(L, H), 0.0, 1.0);
 				float NH = clamp(dot(N, H), 0.0, 1.0);
 				float VH = clamp(dot(E, H), 0.0, 1.0);
