@@ -534,12 +534,14 @@ void main() {
 		lifts it a touch on the tops. The bake's light stays the same on the whole, and the
 		relief shows everywhere, lit or in shade.
 		*/
+		float devoRelief = 1.0;
 		if ( devoHeightOn ) {
 			float h = texture( normal_texture, tc0 ).r;
 			float hMean = textureLod( normal_texture, tc0, 5.0 ).r;
 			float d = h - hMean;
 			float relief = d < 0.0 ? 1.0 + d * 2.2 : 1.0 + d * 0.6;
-			ambientColor *= clamp( relief, 0.45, 1.25 );
+			devoRelief = clamp( relief, 0.45, 1.25 );
+			ambientColor *= devoRelief;
 		}
 
 		vec3  H  = normalize( L + E );
@@ -615,12 +617,36 @@ void main() {
 			// lookup stays half a pixel inside its own half, so the two never blend.
 			vec4 devoMask = vec4( 1.0 ), devoMask2 = vec4( 1.0 );
 			bool devoMaskMode = false;
+			/*
+			High spec near the camera, low spec further out (r_devoGI_blend): how far this
+			spot lies from the camera across the ground (a cylinder seen from above, not a
+			sphere) picks the light - live within devo_blend_r0, the low spec bake (all light
+			baked, the masks' third band) from devo_blend_r1 on, a soft blend between. Out
+			there the live lamps aren't drawn at all.
+			*/
+			float devoFar = 0.0;
+			vec3  devoFarBaked = vec3( 0.0 );
+			#if defined(USE_LIGHTMAP) && defined(USE_TX1)
+				if ( devoLive && u_lights.devo_blend_r1 > 0.0 && u_lights.devo_mask_bands > 2.5 && u_lights.devo_shadow_offset.w > 0.5 )
+					devoFar = smoothstep( u_lights.devo_blend_r0, u_lights.devo_blend_r1, length( viewDir.xy ) );
+			#endif
 			#if defined(USE_LIGHTMAP) && defined(USE_TX1)
 				if ( ( devoLive || devoLow ) && u_lights.devo_shadow_offset.w > 0.5 ) {
-					float half_h = max( float( textureSize( devo_mask_texture, 0 ).y ) * 0.5, 1.0 );
-					float v = clamp( frag_tex_coord1.y, 0.5 / half_h, 1.0 - 0.5 / half_h ) * 0.5;
+					// two bands (the masks' two layers), or three with the low spec lightmaps
+					float bands = u_lights.devo_mask_bands > 2.5 ? 3.0 : 2.0;
+					float band_h = max( float( textureSize( devo_mask_texture, 0 ).y ) / bands, 1.0 );
+					float v = clamp( frag_tex_coord1.y, 0.5 / band_h, 1.0 - 0.5 / band_h ) / bands;
 					devoMask = texture( devo_mask_texture, vec2( frag_tex_coord1.x, v ) );
-					devoMask2 = texture( devo_mask_texture, vec2( frag_tex_coord1.x, v + 0.5 ) );
+					devoMask2 = texture( devo_mask_texture, vec2( frag_tex_coord1.x, v + 1.0 / bands ) );
+					if ( devoFar > 0.0 ) {
+						// the low spec light, lit exactly as low spec lights it: the part
+						// along the light's main direction shades with the normal map, the
+						// rest comes from all around
+						vec3 farLight = texture( devo_mask_texture, vec2( frag_tex_coord1.x, v + 2.0 / bands ) ).rgb * frag_color0.rgb;
+						vec3 farDir = farLight / max( surfNL, 0.25 );
+						vec3 farAmbient = max( farLight - farDir * surfNL, 0.0 ) * AO * devoRelief;
+						devoFarBaked = farDir * M_PI * reflectance * NL + farAmbient * bakedAlbedo;
+					}
 					devoMaskMode = true;
 					// (the masks' channel 3 - the first layer's alpha - holds the contact shadows;
 					// they darken the baked light only, the live light stays as in the beta
@@ -637,9 +663,19 @@ void main() {
 			#else
 				vec3 devoLitColour = diffuse.rgb;
 			#endif
+			// all the way out: lit as low spec lights it (no live lamps, only what moves -
+			// the characters' shadows, sabers and shots - on top of the baked light)
+			bool devoFarOnly = devoFar >= 0.999;
 			devoDyn = CalcDynamicLightContribution(roughness, N, E, u_camera.viewOrigin.xyz, viewDir - devoParallaxShift, NE, devoLitColour, specular.rgb, var_Normal.xyz,
-				devoSunVis, devoLive && devoAllowed, devoMask, devoMask2, devoMaskMode, devoLowSurface, devoLampsBaked) * devoContact;
-			out_color.rgb += devoDyn;
+				devoSunVis, devoLive && devoAllowed && !devoFarOnly, devoMask, devoMask2, devoMaskMode, devoLowSurface || devoFarOnly, devoLampsBaked) * devoContact;
+			if ( devoFarOnly ) {
+				out_color.rgb = devoFarBaked + devoDyn;
+			} else if ( devoFar > 0.0 ) {
+				out_color.rgb = mix( out_color.rgb + devoDyn, devoFarBaked, devoFar );
+				devoDyn *= 1.0 - devoFar;
+			} else {
+				out_color.rgb += devoDyn;
+			}
 			// a mover's shadow subtracts baked lamp light, so stop at black
 			out_color.rgb = max( out_color.rgb, vec3( 0.0 ) );
 		#endif

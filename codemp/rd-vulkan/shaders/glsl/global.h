@@ -264,7 +264,13 @@ STRUCT (
     // lightmaps then hold bounce light only, with the sun's baked shadow in alpha
     STRUCT (  
 	    UINT				( num_lights )
-        PAD3                ( pad0 )
+	    // DevoGI high spec near the camera, low spec further out: live light within
+	    // devo_blend_r0 units (across the ground) of the camera, the low spec bake from
+	    // devo_blend_r1 on, blended softly between (r1 0: live everywhere); devo_mask_bands:
+	    // 3 when the lamp mask image holds the low spec lightmaps as its third band
+	    FLOAT				( devo_blend_r0 )
+	    FLOAT				( devo_blend_r1 )
+	    FLOAT				( devo_mask_bands )
 	    VEC4				( devo_sun_dir )
 	    VEC4				( devo_sun_color )	// rgb: the sun; w: GPU light per lightmap step (for the highlight shoulder)
 	    // DevoGI sun shadow maps (two cascades side by side in one image):
