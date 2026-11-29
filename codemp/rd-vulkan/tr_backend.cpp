@@ -477,6 +477,11 @@ static void vk_update_light_constants( const trRefdef_t *refdef, const viewParms
 		R_DevoGI_TileLights( viewParms, uniform );
 
 		size = offsetof( vkUniformLight_t, light ) + ( i * sizeof(vkUniformLightEntry_t) );
+		// the tile masks lie after the whole light list: uploaded only when this view uses
+		// them (the main view). Every view - the sun's, the near lights' shadow views - sent
+		// the whole table before, half a megabyte a frame, and the frames crawled.
+		if ( uniform.devo_tile_rect[2] > 0.0f )
+			size = sizeof( vkUniformLight_t );
 	} 
 	else 
 	{
