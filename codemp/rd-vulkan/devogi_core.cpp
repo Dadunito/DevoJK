@@ -331,7 +331,7 @@ static_assert( sizeof( dsurface_t ) == 148, "dsurface_t must match the BSP file"
 #include <vector>
 
 // Bump this whenever the bake changes in a way that should invalidate old bake files.
-#define DEVOGI_VERSION		47
+#define DEVOGI_VERSION		48
 // how far short of a flare its shadow rays stop (see devoLight_t::clearance)
 #define DEVOGI_FLARE_CLEARANCE	32.0f
 // the size of a flare's light (see devoLight_t::softRadius)
@@ -553,6 +553,7 @@ static float					gi_sunIntensity;
 static int						gi_numGroups = 2;	// shaders + light entities + sun
 static int						gi_entityGroup = 0;
 static int						gi_sunGroup = 1;
+static int						gi_fireGroup = 2;	// glowing effects (fx_runner), see DG_ExtractLights
 // the map's own shaders come first; shader numbers from here on are the lamp models'
 // (gi_model_lamps)
 static int						gi_numMapShaders = 0;
@@ -3138,7 +3139,7 @@ static void gi_calibrate( const giBake &bake, const giLightGrid &grid, const std
 	(as one group, as before), then per lamp, pulled towards its type's strength and kept
 	within 0.3x to 3x of it.
 	*/
-	const int baseGroups = gi_sunGroup + 1;
+	const int baseGroups = gi_fireGroup + 1;
 	int numLamps = 0;
 	const std::vector<int> lampOf = gi_lamp_clusters( numLamps );
 	std::vector<int> typeOf( baseGroups + numLamps );	// group -> the group of its lamp type
@@ -3174,8 +3175,9 @@ static void gi_calibrate( const giBake &bake, const giLightGrid &grid, const std
 			continue;
 		if ( lt.group >= 0 && lt.group < G )
 			flareGroup[lt.group] = 1;
-		if ( lt.shader >= 0 && lt.shader < baseGroups )
-			flareType[lt.shader] = 1;
+		const int type = lt.shader >= 0 ? lt.shader : lt.group;	// (an effect: its own group)
+		if ( type >= 0 && type < baseGroups )
+			flareType[type] = 1;
 	}
 
 	// 1. measure: a stable sample of always-on, non-border texels
@@ -4811,6 +4813,8 @@ static void gi_build_fixtures( dgLiveLighting &live, float exposure, const std::
 		fx.maskChannel = -1;
 		fx.origin[0] = centre.x; fx.origin[1] = centre.y; fx.origin[2] = centre.z;
 		fx.shader = first.shader;
+		if ( first.shader < 0 && first.clearance > 0 )
+			fx.shader = -2;		// a glowing effect (see DG_ExtractLights): its masks skip its own torch too
 		const gvec3 rgb = first.color * ( photons * strength );
 		fx.rgb[0] = rgb.x; fx.rgb[1] = rgb.y; fx.rgb[2] = rgb.z;
 
@@ -5080,7 +5084,7 @@ static void gi_build_lamp_masks( const giBake &bake, dgLiveLighting &live ) {
 					r.dir[0] = d.x; r.dir[1] = d.y; r.dir[2] = d.z;
 					// (a flare - a light with a shader but no surface - glows inside something:
 					// its rays stop short of it, as in the bake, see devoLight_t::clearance)
-					const float clear = ( !l.rect && live.fixtures[li].shader >= 0 ) ? DEVOGI_FLARE_CLEARANCE : 0.5f;
+					const float clear = ( !l.rect && ( live.fixtures[li].shader >= 0 || live.fixtures[li].shader == -2 ) ) ? DEVOGI_FLARE_CLEARANCE : 0.5f;
 					r.tmax = Q_max( DEVOGI_RAY_TMIN + 0.01f, len - clear );
 					rays.push_back( r );
 				}
@@ -6645,6 +6649,129 @@ static void gi_model_lamps( const byte *fileBase, const dheader_t *header, std::
 		dg_print( "DevoLights: %d lamp models on the map glow with %d shaders\n", placed, (int)shaders.size() );
 }
 
+/*
+A glowing effect's light (fx_runner, see DG_ExtractLights). An effect file
+(effects/<name>.efx) is a list of particles, each with its textures ("shaders [ ... ]")
+and the colour it is tinted with ("rgb { start r g b [r g b] }"). Particles flagged
+"useAlpha" are see-through (smoke); the rest add their light - they glow. The light's
+colour is the glowing particles' textures' colour times their tint, weighted by how
+bright each is: orange for a fire, blue for a plasma glow - from the effect itself, on
+any map. False when the effect has no glowing particle (or can't be read).
+*/
+static bool gi_effect_light_color( const char *fxFile, gvec3 &out ) {
+	if ( !g_host || !g_host->readFile || !g_host->freeFile )
+		return false;
+	char path[MAX_QPATH];
+	Q_strncpyz( path, fxFile, sizeof( path ) );
+	COM_StripExtension( path, path, sizeof( path ) );
+	const std::string name = Q_stricmpn( path, "effects/", 8 ) ? std::string( "effects/" ) + path + ".efx" : std::string( path ) + ".efx";
+	uint8_t *data = NULL;
+	const int len = g_host->readFile( name.c_str(), &data );
+	if ( len <= 0 || !data )
+		return false;
+	std::vector<char> text( (const char *)data, (const char *)data + len );
+	text.push_back( 0 );
+	g_host->freeFile( data );
+
+	gvec3 sum;
+	float weight = 0;
+	const char *p = text.data();
+	while ( 1 ) {
+		const char *token = COM_ParseExt( &p, qtrue );
+		if ( !token[0] )
+			break;
+		if ( Q_stricmp( token, "Particle" ) && Q_stricmp( token, "OrientedParticle" ) && Q_stricmp( token, "Tail" )
+			&& Q_stricmp( token, "Line" ) && Q_stricmp( token, "Light" ) )
+			continue;
+		token = COM_ParseExt( &p, qtrue );
+		if ( token[0] != '{' )
+			continue;
+		bool useAlpha = false;
+		gvec3 tint( 1, 1, 1 );
+		std::vector<std::string> shaders;
+		int depth = 1;
+		while ( depth > 0 ) {
+			token = COM_ParseExt( &p, qtrue );
+			if ( !token[0] )
+				break;
+			if ( token[0] == '{' ) { depth++; continue; }
+			if ( token[0] == '}' ) { depth--; continue; }
+			if ( depth == 1 && !Q_stricmp( token, "flags" ) ) {
+				// the rest of the line: the particle's flags
+				while ( 1 ) {
+					const char *f = COM_ParseExt( &p, qfalse );
+					if ( !f[0] )
+						break;
+					if ( !Q_stricmp( f, "useAlpha" ) )
+						useAlpha = true;
+				}
+			}
+			else if ( depth == 1 && !Q_stricmp( token, "rgb" ) ) {
+				// rgb { start r g b [r2 g2 b2] ... }: the average of the start range
+				token = COM_ParseExt( &p, qtrue );
+				if ( token[0] != '{' )
+					continue;
+				int d2 = 1;
+				while ( d2 > 0 ) {
+					token = COM_ParseExt( &p, qtrue );
+					if ( !token[0] )
+						break;
+					if ( token[0] == '{' ) { d2++; continue; }
+					if ( token[0] == '}' ) { d2--; continue; }
+					if ( !Q_stricmp( token, "start" ) ) {
+						float v[6];
+						int n = 0;
+						while ( n < 6 ) {
+							const char *f = COM_ParseExt( &p, qfalse );
+							if ( !f[0] )
+								break;
+							v[n++] = (float)atof( f );
+						}
+						if ( n >= 6 )
+							tint = gvec3( ( v[0] + v[3] ) * 0.5f, ( v[1] + v[4] ) * 0.5f, ( v[2] + v[5] ) * 0.5f );
+						else if ( n >= 3 )
+							tint = gvec3( v[0], v[1], v[2] );
+					}
+				}
+			}
+			else if ( depth == 1 && !Q_stricmp( token, "shaders" ) ) {
+				token = COM_ParseExt( &p, qtrue );
+				if ( token[0] != '[' )
+					continue;
+				while ( 1 ) {
+					token = COM_ParseExt( &p, qtrue );
+					if ( !token[0] || token[0] == ']' )
+						break;
+					shaders.push_back( token );
+				}
+			}
+		}
+		if ( useAlpha )
+			continue;	// see-through: smoke, dust
+		for ( const std::string &sh : shaders ) {
+			// the shader's texture, or an image of that name
+			char tex[MAX_QPATH];
+			gi_shader_texture( sh.c_str(), tex, sizeof( tex ) );
+			gvec3 c;
+			float brightness = 0;
+			if ( !gi_image_color( tex, c, &brightness ) && !gi_image_color( sh.c_str(), c, &brightness ) )
+				continue;
+			const gvec3 lit( c.x * tint.x, c.y * tint.y, c.z * tint.z );
+			const float w = Q_max( 0.0f, brightness ) * Q_max( tint.x, Q_max( tint.y, tint.z ) );
+			sum += lit * w;
+			weight += w;
+		}
+	}
+	if ( weight <= 1e-4f )
+		return false;
+	gvec3 c = sum * ( 1.0f / weight );
+	const float m = Q_max( c.x, Q_max( c.y, c.z ) );
+	if ( m <= 1e-4f )
+		return false;
+	out = c * ( 1.0f / m );
+	return true;
+}
+
 void DG_ExtractLights( const char *mapName, const byte *fileBase, const dgSettings &settings )
 {
 	g_set = settings;
@@ -6677,10 +6804,11 @@ void DG_ExtractLights( const char *mapName, const byte *fileBase, const dgSettin
 	std::vector<char> emits( Q_max( 1, numAll ), 0 );
 	int numEmitting = 0;
 
-	// calibration groups: one per shader, then light entities, then the sun
+	// calibration groups: one per shader, then light entities, the sun and glowing effects
 	gi_entityGroup = Q_max( 1, numAll );
 	gi_sunGroup = gi_entityGroup + 1;
-	gi_numGroups = gi_sunGroup + 1;
+	gi_fireGroup = gi_sunGroup + 1;
+	gi_numGroups = gi_fireGroup + 1;
 	gi_groupNames.assign( gi_numGroups, std::string() );
 	for ( int i = 0; i < numShaders; i++ )
 		gi_groupNames[i] = in[i].shader;
@@ -6688,6 +6816,7 @@ void DG_ExtractLights( const char *mapName, const byte *fileBase, const dgSettin
 		gi_groupNames[numShaders + k] = modelShaderNames[k] + " (lamp model)";
 	gi_groupNames[gi_entityGroup] = "light entities";
 	gi_groupNames[gi_sunGroup] = "the sun";
+	gi_groupNames[gi_fireGroup] = "glowing effects (fx_runner)";
 
 	giScene scene;
 	scene.shaders.resize( Q_max( 1, numShaders ) );
@@ -6951,6 +7080,85 @@ void DG_ExtractLights( const char *mapName, const byte *fileBase, const dgSettin
 		}
 		if ( numFlares )
 			dg_print( "DevoLights: %d flares turned into lights\n", numFlares );
+	}
+
+	/*
+	Glowing effects: fx_runner entities playing an effect that is a light source - its
+	name says so (fire, flame, torch, glow, light, lamp, plasma, ember, brazier, candle)
+	and it has glowing particles (gi_effect_light_color). Like flares they are often all
+	that is left of the light entities the compiler removed: ffa2 is lit by its torches'
+	fires alone. Each becomes a point light of the effect's own colour, treated as a
+	flare: it shines out of its own torch, its shadows soften with distance, and it has
+	the flares' fixed strength. A coloured one (fire) is drawn live in high spec; low
+	spec bakes it like every other lamp.
+	*/
+	{
+		const lump_t &le = header->lumps[LUMP_ENTITIES];
+		std::vector<char> text( (const char *)( fileBase + le.fileofs ), (const char *)( fileBase + le.fileofs ) + le.filelen );
+		text.push_back( 0 );
+		const char *p = text.data();
+		static const char *const kLightWords[] = { "fire", "flame", "torch", "glow", "light", "lamp", "plasma", "ember", "brazier", "candle" };
+		std::map<std::string, std::pair<bool, gvec3>> colours;	// effect file -> its light, if any
+		int numEffects = 0;
+		while ( 1 ) {
+			const char *token = COM_ParseExt( &p, qtrue );
+			if ( !token[0] )
+				break;
+			if ( token[0] != '{' )
+				continue;
+			char classname[64] = "", fxFile[MAX_QPATH] = "";
+			float origin[3] = { 0, 0, 0 };
+			while ( 1 ) {
+				char key[64];
+				token = COM_ParseExt( &p, qtrue );
+				if ( !token[0] || token[0] == '}' )
+					break;
+				Q_strncpyz( key, token, sizeof( key ) );
+				token = COM_ParseExt( &p, qtrue );
+				if ( !token[0] )
+					break;
+				if ( !Q_stricmp( key, "classname" ) )
+					Q_strncpyz( classname, token, sizeof( classname ) );
+				else if ( !Q_stricmp( key, "fxFile" ) )
+					Q_strncpyz( fxFile, token, sizeof( fxFile ) );
+				else if ( !Q_stricmp( key, "origin" ) )
+					sscanf( token, "%f %f %f", &origin[0], &origin[1], &origin[2] );
+			}
+			if ( Q_stricmp( classname, "fx_runner" ) || !fxFile[0] )
+				continue;
+			char lower[MAX_QPATH];
+			Q_strncpyz( lower, fxFile, sizeof( lower ) );
+			for ( char *c = lower; *c; c++ )
+				*c = (char)tolower( (unsigned char)*c );
+			bool named = false;
+			for ( const char *w : kLightWords )
+				named = named || strstr( lower, w ) != NULL;
+			if ( !named )
+				continue;
+			auto it = colours.find( lower );
+			if ( it == colours.end() ) {
+				gvec3 c;
+				const bool glows = gi_effect_light_color( fxFile, c );
+				it = colours.emplace( lower, std::make_pair( glows, c ) ).first;
+			}
+			if ( !it->second.first )
+				continue;	// nothing in it glows
+			devoLight_t lt;
+			lt.origin = gvec3( origin[0], origin[1], origin[2] );
+			lt.normal = gvec3();
+			lt.color = it->second.second;
+			lt.photons = 300.0f * 7500.0f;
+			lt.radius = Com_Clamp( 32.0f, 4096.0f, sqrtf( lt.photons ) );
+			lt.size = 0;
+			lt.shader = -1;
+			lt.group = gi_fireGroup;
+			lt.clearance = DEVOGI_FLARE_CLEARANCE;
+			lt.softRadius = DEVOGI_FLARE_SOFT;
+			gi_lights.push_back( lt );
+			numEffects++;
+		}
+		if ( numEffects )
+			dg_print( "DevoLights: %d glowing effects turned into lights (%d kinds)\n", numEffects, (int)colours.size() );
 	}
 
 	/*
