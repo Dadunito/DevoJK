@@ -165,6 +165,19 @@ void main() {
 			if ( any( isnan( devoParallaxShift ) ) || any( isinf( devoParallaxShift ) ) )
 				devoParallaxShift = vec3( 0.0 );
 		}
+		// the height field shades its own bumps (DevoHeightShadow): the frame it lies in
+		vec3 hn = normalize( var_Normal.xyz );
+		vec3 ht = var_Tangent.xyz - hn * dot( hn, var_Tangent.xyz );
+		if ( dot( ht, ht ) > 1e-12 && !any( isnan( ht ) ) && !any( isnan( hn ) ) ) {
+			devoHeightT = normalize( ht );
+			devoHeightB = var_Tangent.w * cross( hn, devoHeightT );
+			devoHeightN = hn;
+			devoHeightUV = tc0;
+			devoHeightDx = dFdx( frag_tex_coord0 );
+			devoHeightDy = dFdy( frag_tex_coord0 );
+			devoHeightDepth = u_global.normalScale.w;
+			devoHeightOn = true;
+		}
 	}
 #endif
 
@@ -513,6 +526,21 @@ void main() {
 
 
 		ambientColor *= AO;
+
+		/*
+		DevoJK relief in the baked light: the lightmap is far coarser than a texture's
+		dents and cracks, so a surface with a height map darkens its baked light in its
+		dents - how far the spot lies below the height field's average around it - and
+		lifts it a touch on the tops. The bake's light stays the same on the whole, and the
+		relief shows everywhere, lit or in shade.
+		*/
+		if ( devoHeightOn ) {
+			float h = texture( normal_texture, tc0 ).r;
+			float hMean = textureLod( normal_texture, tc0, 5.0 ).r;
+			float d = h - hMean;
+			float relief = d < 0.0 ? 1.0 + d * 2.2 : 1.0 + d * 0.6;
+			ambientColor *= clamp( relief, 0.45, 1.25 );
+		}
 
 		vec3  H  = normalize( L + E );
 		float NE = abs( dot( N, E ) ) + 1e-5;

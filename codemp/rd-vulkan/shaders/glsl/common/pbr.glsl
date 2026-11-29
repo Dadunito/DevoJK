@@ -20,6 +20,46 @@
 	until it is below the height field, then the last two steps are blended. 'depth' is
 	how deep black is, in texture coordinates (r_baseParallax, or the stage's own).
 	*/
+	/*
+	DevoJK relief: a surface with a height map (the alpha of a _nh texture, see
+	DevoParallax) shades its own bumps. gen_frag fills these in (devoHeightOn) once it
+	knows the surface; every light that reaches the spot - the live lamps and sun, and
+	the baked lamps turned to the normal map - asks DevoHeightShadow how much of it the
+	height field itself keeps off: from the spot, a few steps towards the light through
+	the height field, and where a bump rises above that path the light is (softly) cut.
+	*/
+	bool  devoHeightOn = false;
+	vec2  devoHeightUV, devoHeightDx, devoHeightDy;
+	vec3  devoHeightT, devoHeightB, devoHeightN;
+	float devoHeightDepth = 0.0;
+
+	float DevoHeightShadow( in vec3 L )
+	{
+		if ( !devoHeightOn )
+			return 1.0;
+		vec3 lt = vec3( dot( L, devoHeightT ), dot( L, devoHeightB ), dot( L, devoHeightN ) );
+		if ( lt.z <= 0.02 )
+			return 1.0;		// (the light is behind the surface: NL already says so)
+		vec2 dx = devoHeightDx, dy = devoHeightDy;	// (taken once, outside the light loop)
+		float h0 = textureGrad( normal_texture, devoHeightUV, dx, dy ).r;
+		// up to the top of the height field, in 8 steps
+		const int STEPS = 8;
+		float rise = ( 1.0 - h0 ) / float( STEPS );
+		vec2 stepUV = lt.xy / lt.z * devoHeightDepth * rise;
+		float blocked = 0.0;
+		vec2 uv = devoHeightUV;
+		float rayH = h0;
+		for ( int i = 1; i <= STEPS; i++ ) {
+			uv += stepUV;
+			rayH += rise;
+			float h = textureGrad( normal_texture, uv, dx, dy ).r;
+			// how far the bump rises above the path, closer bumps counting more
+			blocked = max( blocked, ( h - rayH ) * 6.0 * ( 1.0 - float( i - 1 ) / float( STEPS ) ) );
+		}
+		float vis = 1.0 - clamp( blocked, 0.0, 1.0 ) * 0.85;
+		return isnan( vis ) ? 1.0 : vis;
+	}
+
 	vec2 DevoParallax( in vec2 uv, in vec3 vertexNormal, in vec4 vertexTangent, in vec3 viewDir, in float depth )
 	{
 		// (a broken tangent - not a number, as some odd polygons get - must not reach the
@@ -71,7 +111,7 @@
 			vec3 biTangent = vertexTangent.w * cross(vertexNormal, vertexTangent.xyz);
 			vec3 n = texture(normal_texture, frag_tex_coord).agb - vec3(0.5);
 
-			n.xy *= u_global.normalScale.xy;
+			n.xy *= u_global.normalScale.xy * 1.2;	// (a fifth stronger: the relief reads better)
 			n.z = sqrt(clamp((0.25 - n.x * n.x) - n.y * n.y, 0.0, 1.0));
 			n = n.x * vertexTangent.xyz + n.y * biTangent + n.z * vertexNormal;
 
@@ -345,7 +385,7 @@
 					float c = mod( channelL, 4.0 );
 					float vis = c < 0.5 ? layer.r : ( c < 1.5 ? layer.g : ( c < 2.5 ? layer.b : layer.a ) );
 					float NLgeom = clamp( dot( vertexNormal, Ll ), 0.0, 1.0 );
-					float NLbump = clamp( dot( N, Ll ), 0.0, 1.0 );
+					float NLbump = clamp( dot( N, Ll ), 0.0, 1.0 ) * DevoHeightShadow( Ll );
 					// the baked light turned to the normal map: only the difference, so the
 					// brightness stays as baked and the bumps show
 					outColor += light.color * ( att * vis * ( NLbump - NLgeom ) ) * diffuse;
@@ -399,7 +439,7 @@
 				}
 
 				vec3  H  = normalize(L + E);
-				float NL = clamp(dot(N, L), 0.0, 1.0);
+				float NL = clamp(dot(N, L), 0.0, 1.0) * DevoHeightShadow( L );
 				float LH = clamp(dot(L, H), 0.0, 1.0);
 				float NH = clamp(dot(N, H), 0.0, 1.0);
 				float VH = clamp(dot(E, H), 0.0, 1.0);
@@ -437,6 +477,10 @@
 						continue;
 					}
 					outColor += lit * CalcSpecular(specular, NH, NL, NE, LH, VH, roughness) * moverVis;
+					// the baked light turned to the normal map and the height field: only the
+					// difference, so the brightness stays as baked and the relief shows (as in
+					// low spec)
+					outColor += light.color * ( attenuation * vis * ( NL - clamp( dot( vertexNormal, L ), 0.0, 1.0 ) ) ) * diffuse * moverVis;
 					// where a mover blocks the lamp, take its baked light back out
 					// (the same amount, see CalcDevoLampAttenuation): that's the shadow
 					outColor -= lit * diffuse * ( 1.0 - moverVis );
@@ -459,7 +503,7 @@
 				vec3  L  = u_lights.devo_sun_dir.xyz;
 				float blockedVis = CalcDevoSunShadow( position, vertexNormal, L, 1.0, false );
 				float NLgeom = clamp( dot( vertexNormal, L ), 0.0, 1.0 );
-				float NLbump = clamp( dot( N, L ), 0.0, 1.0 );
+				float NLbump = clamp( dot( N, L ), 0.0, 1.0 ) * DevoHeightShadow( L );
 				outColor += u_lights.devo_sun_color.rgb * diffuse * ( devoSunVis * ( NLbump - NLgeom ) );
 				outColor -= u_lights.devo_sun_color.rgb * diffuse * ( NLbump * devoSunVis * ( 1.0 - blockedVis ) );
 				devoBlockedLight += u_lights.devo_sun_color.rgb * ( NLbump * devoSunVis * ( 1.0 - blockedVis ) );
@@ -472,7 +516,7 @@
 				vec3  L  = u_lights.devo_sun_dir.xyz;
 				devoSunVis = CalcDevoSunShadow( position, vertexNormal, L, devoSunVis, devoMaskMode );
 				vec3  H  = normalize(L + E);
-				float NL = clamp(dot(N, L), 0.0, 1.0);
+				float NL = clamp(dot(N, L), 0.0, 1.0) * DevoHeightShadow( L );
 				float LH = clamp(dot(L, H), 0.0, 1.0);
 				float NH = clamp(dot(N, H), 0.0, 1.0);
 				float VH = clamp(dot(E, H), 0.0, 1.0);
