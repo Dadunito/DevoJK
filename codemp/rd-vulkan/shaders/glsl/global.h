@@ -267,7 +267,8 @@ STRUCT (
 	    // DevoGI high spec near the camera, low spec further out: live light within
 	    // devo_blend_r0 units (across the ground) of the camera, the low spec bake from
 	    // devo_blend_r1 on, blended softly between (r1 0: live everywhere); devo_mask_bands:
-	    // 3 when the lamp mask image holds the low spec lightmaps as its third band
+	    // how many bands the lamp mask image has - 2 (the masks' two layers), then in high
+	    // spec the low spec lightmaps (band 2), and last the low spec light directions
 	    FLOAT				( devo_blend_r0 )
 	    FLOAT				( devo_blend_r1 )
 	    FLOAT				( devo_mask_bands )

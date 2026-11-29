@@ -2853,6 +2853,22 @@ static inline gvec3 gi_soft_point_target( const devoLight_t &lt, const gvec3 &fr
 	return lt.origin + et * ( jx * 2.0f * lt.softRadius ) + eb * ( jy * 2.0f * lt.softRadius );
 }
 
+// the direction (unit, towards the light) of the light an emit() call below hands over:
+// set right before each call, on the same thread, for callers that want it (low spec's
+// light directions, see gi_lowDirTexel)
+static thread_local gvec3 gi_emitDir;
+
+// the point of a light closest to 'p': its glowing rectangle's nearest point, or its origin
+static inline gvec3 gi_light_nearest( const devoLight_t &lt, const gvec3 &p ) {
+	if ( lt.size > 0 && lt.halfU > 0 ) {
+		const gvec3 d = p - lt.rectCentre;
+		const float u = Com_Clamp( -lt.halfU, lt.halfU, gdot( d, lt.axisU ) );
+		const float v = Com_Clamp( -lt.halfV, lt.halfV, gdot( d, lt.axisV ) );
+		return lt.rectCentre + lt.axisU * u + lt.axisV * v;
+	}
+	return lt.origin;
+}
+
 template<typename EMIT>
 static void gi_direct_point( const giBake &bake, const giLightGrid &grid, const gvec3 &pos, const gvec3 &normal,
 	const gvec3 &faceNormal, uint32_t seed, float footprint, EMIT emit ) {
@@ -3019,8 +3035,10 @@ static void gi_direct_point( const giBake &bake, const giLightGrid &grid, const 
 						continue;	// behind the glowing surface
 					const float rectArea = 4.0f * lt.halfU * lt.halfV;
 					const float exact = lt.photons * 3.14159265f * gi_rect_form_factor( o, normal, corner ) / rectArea;
+					gi_emitDir = gnorm( gi_light_nearest( lt, o ) - o );
 					emit( lt.group, lt.color * ( exact * Q_min( 1.0f, sum / all ) ) );
 				} else {
+					gi_emitDir = gnorm( gi_light_nearest( lt, o ) - o );
 					emit( lt.group, lt.color * ( sum / (float)Q_max( 1, taken ) ) );
 				}
 			}
@@ -3063,8 +3081,10 @@ static void gi_direct_point( const giBake &bake, const giLightGrid &grid, const 
 					visible += sunVisible( ux, uy, jx, jy ) ? 1 : 0;
 				}
 			}
-			if ( visible )
+			if ( visible ) {
+				gi_emitDir = gi_sunDir;
 				emit( gi_sunGroup, gi_sunColor * ( gi_sunIntensity * cosS * visible / (float)samples ) );
+			}
 		}
 	}
 }
@@ -4089,14 +4109,18 @@ static void gi_direct_gpu( const giBake &bake, const giLightGrid &grid, EMIT emi
 						continue;	// behind the glowing surface
 					const float rectArea = 4.0f * lt.halfU * lt.halfV;
 					const float exact = lt.photons * 3.14159265f * gi_rect_form_factor( o, tx.normal, corner ) / rectArea;
+					gi_emitDir = gnorm( gi_light_nearest( lt, o ) - o );
 					emit( b.first + p.texel, lt.group, lt.color * ( exact * Q_min( 1.0f, p.sum / p.all ) ) );
 				} else {
+					gi_emitDir = gnorm( gi_light_nearest( lt, tx.pos + tx.faceNormal * 1.0f ) - ( tx.pos + tx.faceNormal * 1.0f ) );
 					emit( b.first + p.texel, lt.group, lt.color * ( p.sum / (float)Q_max( 1, p.taken ) ) );
 				}
 			}
 			for ( const sun_t &s : b.suns )
-				if ( s.visible )
+				if ( s.visible ) {
+					gi_emitDir = gi_sunDir;
 					emit( b.first + s.texel, gi_sunGroup, gi_sunColor * ( gi_sunIntensity * s.cosS * s.visible / (float)s.samples ) );
+				}
 		} );
 
 		gi_progress_draw( (float)( chunkFirst + chunkCount ) / numTexels, false );
@@ -4404,8 +4428,9 @@ static uint64_t gi_bsp_hash( const byte *fileBase, const dheader_t *header ) {
 #define DEVOGI_LIVE_REVISION	5
 // The same for low spec (full) bakes alone: high spec bakes stay valid when only low spec
 // changes. 1: low spec is high spec minus the live lights (its bounce light, contact
-// shadows and exposure, with every light source baked on top).
-#define DEVOGI_LOW_REVISION	1
+// shadows and exposure, with every light source baked on top). 2: the direct light's
+// direction for the normal maps (LDIR).
+#define DEVOGI_LOW_REVISION	2
 
 static uint64_t gi_settings_hash_ex( int scale, uint64_t shadersHash ) {
 	char buf[512];
@@ -5164,11 +5189,67 @@ static void gi_bake_unmasked_colored( giBake &bake, dgLiveLighting &live, const 
 	dg_print( "DevoGI: %d coloured lamps without a mask channel baked in (they would shine through walls)\n", (int)reach.size() );
 }
 
+/*
+Low spec's light directions (see dgLiveLighting::lightDir), per texel: x, y, z = the
+direction towards the direct light times how one-sided it is, w = the direct light's
+share of the texel's light. Filled by DG_Bake for low spec bakes only, then stored at
+the bounce maps' size by gi_build_light_dir.
+*/
+static std::vector<float> gi_lowDirTexel;
+
+static void gi_build_light_dir( giBake &bake, dgLiveLighting &live ) {
+	live.lightDir.clear();
+	const int bs = live.bouncePageSize;
+	if ( gi_lowDirTexel.size() != bake.texels.size() * 4 || bs <= 0 )
+		return;
+	std::vector<float> vec( bake.owner.size() * 3, 0.0f ), share( bake.owner.size() * 3, 0.0f );
+	for ( size_t i = 0; i < bake.texels.size(); i++ ) {
+		const giTexel &tx = bake.texels[i];
+		const size_t q = ( (size_t)tx.page * DEVOGI_LM_SIZE + tx.y ) * DEVOGI_LM_SIZE + tx.x;
+		for ( int k = 0; k < 3; k++ )
+			vec[q * 3 + k] = gi_lowDirTexel[i * 4 + k];
+		share[q * 3] = gi_lowDirTexel[i * 4 + 3];
+	}
+	std::vector<char> filled;
+	gi_dilate( bake, vec, &filled );
+	gi_dilate( bake, share );
+	const int f = DEVOGI_LM_SIZE / bs;
+	live.lightDir.assign( (size_t)bake.numPages * bs * bs * 4, 0 );
+	for ( int p = 0; p < bake.numPages; p++ ) {
+		for ( int y = 0; y < bs; y++ ) {
+			for ( int x = 0; x < bs; x++ ) {
+				float s[4] = { 0, 0, 0, 0 };
+				int n = 0;
+				for ( int dy = 0; dy < f; dy++ )
+					for ( int dx = 0; dx < f; dx++ ) {
+						const size_t q = ( (size_t)p * DEVOGI_LM_SIZE + y * f + dy ) * DEVOGI_LM_SIZE + x * f + dx;
+						if ( !filled[q] )
+							continue;
+						s[0] += vec[q * 3]; s[1] += vec[q * 3 + 1]; s[2] += vec[q * 3 + 2]; s[3] += share[q * 3];
+						n++;
+					}
+				uint8_t *o = &live.lightDir[( ( (size_t)p * bs + y ) * bs + x ) * 4];
+				if ( !n ) {
+					o[0] = o[1] = o[2] = 128; o[3] = 0;
+					continue;
+				}
+				for ( int k = 0; k < 3; k++ )
+					o[k] = (uint8_t)Com_Clampi( 0, 255, (int)( ( s[k] / n * 0.5f + 0.5f ) * 255.0f + 0.5f ) );
+				o[3] = (uint8_t)Com_Clampi( 0, 255, (int)( s[3] / n * 255.0f + 0.5f ) );
+			}
+		}
+	}
+	gi_lowDirTexel.clear();
+	gi_lowDirTexel.shrink_to_fit();
+	dg_print( "DevoGI: low spec light directions for the normal maps stored\n" );
+}
+
 static void gi_build_live( giBake &bake, dgLiveLighting &live, const giLightGrid *lightGrid, bool relight, float exposure, float intensity,
 	int rays, const std::vector<float> &groupScale ) {
 	live = dgLiveLighting();
 	live.relit = relight;
 	gi_build_bounce_maps( bake, live, relight, exposure, intensity );
+	gi_build_light_dir( bake, live );
 	if ( relight ) {
 		gi_build_fixtures( live, exposure, groupScale );
 		gi_build_lamp_masks( bake, live );
@@ -5454,6 +5535,11 @@ bool DG_Bake( const char *mapName, const byte *fileBase, const dgSettings &setti
 	std::vector<float> groupScale;		// calibrated strength per light group
 	std::vector<gvec3> sunDirect;		// the sun's share of each texel's direct light (calibrated)
 	std::vector<gvec3> coloredDirect;	// the coloured lamps' share (high spec draws them live)
+	// low spec: where the direct light comes from - each light's direction, weighted by
+	// its brightness (see dgLiveLighting::lightDir)
+	const bool wantDir = g_set.relight && !g_set.liveOnly;
+	std::vector<gvec3> lightDirSum;
+	gi_lowDirTexel.clear();
 	// lampBoost stretches the lamps' reach for this bake only; their own radius comes back after
 	struct radiusRestore_t {
 		std::vector<float> saved;
@@ -5499,6 +5585,8 @@ bool DG_Bake( const char *mapName, const byte *fileBase, const dgSettings &setti
 		std::vector<gvec3> directLight( n );
 		sunDirect.assign( n, gvec3() );
 		coloredDirect.assign( n, gvec3() );
+		if ( wantDir )
+			lightDirSum.assign( n, gvec3() );
 		bake.sunVis.assign( n, 0.0f );
 		// which calibration groups are coloured lamps (every lamp of a group shares a colour)
 		std::vector<char> groupColored( groupScale.size(), 0 );
@@ -5520,6 +5608,8 @@ bool DG_Bake( const char *mapName, const byte *fileBase, const dgSettings &setti
 			std::vector<gvec3> sunRaw( n );
 			gi_direct_gpu( bake, lightGrid, [&]( int i, int group, const gvec3 &rgb ) {
 				directLight[i] += rgb * groupScale[group];
+				if ( wantDir )
+					lightDirSum[i] += gi_emitDir * gi_luma( rgb * groupScale[group] );
 				if ( group == gi_sunGroup )
 					sunRaw[i] += rgb;
 				else if ( groupColored[group] )
@@ -5534,10 +5624,12 @@ bool DG_Bake( const char *mapName, const byte *fileBase, const dgSettings &setti
 				const giTexel &tx = bake.texels[i];
 				if ( tx.styleValue != 0 )
 					return;	// switchable lamps keep their original light
-				gvec3 total, sun, colored;
+				gvec3 total, sun, colored, dsum;
 				gi_direct_point( bake, lightGrid, tx.pos, tx.normal, tx.faceNormal, (uint32_t)i * 2654435761u, tx.size,
 					[&]( int group, const gvec3 &rgb ) {
 						total += rgb * groupScale[group];
+						if ( wantDir )
+							dsum += gi_emitDir * gi_luma( rgb * groupScale[group] );
 						if ( group == gi_sunGroup )
 							sun += rgb;
 						else if ( groupColored[group] )
@@ -5545,6 +5637,8 @@ bool DG_Bake( const char *mapName, const byte *fileBase, const dgSettings &setti
 					} );
 				directLight[i] = total;
 				coloredDirect[i] = colored;
+				if ( wantDir )
+					lightDirSum[i] = dsum;
 				sunDirect[i] = sun * groupScale[gi_sunGroup];
 				bake.sunVis[i] = sunVisOf( i, sun );
 			}, true );
@@ -5559,6 +5653,8 @@ bool DG_Bake( const char *mapName, const byte *fileBase, const dgSettings &setti
 		gi_world_smooth( bake, texelHash, directLight, directRadius );
 		gi_world_smooth( bake, texelHash, sunDirect, directRadius );
 		gi_world_smooth( bake, texelHash, coloredDirect, directRadius );
+		if ( wantDir )
+			gi_world_smooth( bake, texelHash, lightDirSum, directRadius );
 
 		for ( size_t i = 0; i < n; i++ ) {
 			const giTexel &tx = bake.texels[i];
@@ -5797,9 +5893,12 @@ bool DG_Bake( const char *mapName, const byte *fileBase, const dgSettings &setti
 			const size_t c = ( (size_t)ot.page * DEVOGI_LM_SIZE + ot.y ) * DEVOGI_LM_SIZE + ot.x;
 			for ( int k = 0; k < 3; k++ )
 				bake.light[a * 3 + k] = bake.light[c * 3 + k];
-			if ( lowLikeHigh )	// (low spec's lightmaps are put together from it again below)
+			if ( lowLikeHigh ) {	// (low spec's lightmaps are put together from it again below)
 				for ( int k = 0; k < 3; k++ )
 					bake.direct[a * 3 + k] = bake.direct[c * 3 + k];
+				if ( i < lightDirSum.size() && (size_t)o < lightDirSum.size() )
+					lightDirSum[i] = lightDirSum[o];
+			}
 			for ( int k = 0; k < 4; k++ )
 				bake.indirect[i * 4 + k] = bake.indirect[(size_t)o * 4 + k];
 			if ( !bake.sunVis.empty() )
@@ -5873,6 +5972,34 @@ bool DG_Bake( const char *mapName, const byte *fileBase, const dgSettings &setti
 					px[k] = ( dr[k] * exposure + bake.indirect[i * 4 + k] * bounceScale ) * contact;
 			}
 			dg_print( "DevoGI: low spec lightmaps = high spec's bounce light and contact shadows + all light sources baked\n" );
+
+			// where the direct light comes from, and its share of the light (for the normal maps)
+			if ( lightDirSum.size() == bake.texels.size() ) {
+				gi_lowDirTexel.assign( bake.texels.size() * 4, 0.0f );
+				for ( size_t i = 0; i < bake.texels.size(); i++ ) {
+					const giTexel &tx = bake.texels[i];
+					if ( tx.styleValue != 0 )
+						continue;
+					const size_t pix = ( (size_t)tx.page * DEVOGI_LM_SIZE + tx.y ) * DEVOGI_LM_SIZE + tx.x;
+					const gvec3 dr( bake.direct[pix * 3], bake.direct[pix * 3 + 1], bake.direct[pix * 3 + 2] );
+					const float dl = gi_luma( dr );
+					const gvec3 &d = lightDirSum[i];
+					const float len = sqrtf( gdot( d, d ) );
+					if ( dl <= 1e-4f || len <= 1e-6f )
+						continue;
+					// the direction, as long as the light is one-sided (lights from opposite
+					// sides cancel out: that light comes from all around)
+					const float oneSided = Com_Clamp( 0.0f, 1.0f, len / dl );
+					const gvec3 v = d * ( oneSided / len );
+					const float contact = i < bake.contact.size() ? bake.contact[i] : 1.0f;
+					const float all = gi_luma( gvec3( bake.light[pix * 3], bake.light[pix * 3 + 1], bake.light[pix * 3 + 2] ) );
+					const float share = all > 1e-4f ? Com_Clamp( 0.0f, 1.0f, dl * exposure * contact / all ) : 0.0f;
+					gi_lowDirTexel[i * 4 + 0] = v.x;
+					gi_lowDirTexel[i * 4 + 1] = v.y;
+					gi_lowDirTexel[i * 4 + 2] = v.z;
+					gi_lowDirTexel[i * 4 + 3] = share;
+				}
+			}
 		}
 	}
 
@@ -7624,6 +7751,13 @@ std::vector<byte> DG_WriteCache( uint64_t bspHash, uint64_t settingsHash, const 
 	gi_put( file, live.lampMask.data(), live.lampMask.size() );
 	gi_section_end( file, s );
 
+	// low spec: where the direct light comes from (see dgLiveLighting::lightDir)
+	if ( !live.lightDir.empty() ) {
+		s = gi_section_begin( file, "LDIR" );
+		gi_put( file, live.lightDir.data(), live.lightDir.size() );
+		gi_section_end( file, s );
+	}
+
 	// surfaces that got their own lightmap spot (see dgLightmapMove)
 	s = gi_section_begin( file, "MOVE" );
 	gi_put_i32( file, (int32_t)result.lightmapMoves.size() );
@@ -7700,6 +7834,9 @@ static bool gi_read_sections( const byte *p, const byte *end, dgResult &result )
 				return false;
 			live.lampsBaked = baked != 0;
 			live.lampMask.assign( q, qend );
+		}
+		else if ( !memcmp( tag, "LDIR", 4 ) ) {
+			live.lightDir.assign( q, qend );
 		}
 		else if ( !memcmp( tag, "VLMP", 4 ) ) {
 			result.vertexLamps.assign( q, qend );
@@ -7787,6 +7924,8 @@ bool DG_ReadCache( const byte *data, size_t length, const byte *bsp,
 			live.lampMask.resize( layer * dgLiveLighting::maskLayers, 0 );
 		else if ( !live.lampMask.empty() && live.lampMask.size() != layer * dgLiveLighting::maskLayers )
 			live.lampMask.clear();	// some other size: damaged, live lamps stay baked only
+		if ( live.lightDir.size() != layer )
+			live.lightDir.clear();
 	}
 	for ( const dgLightmapMove &m : result.lightmapMoves )
 		if ( m.surf < 0 || m.surf >= numSurfs || m.page < bspPages || m.page >= numPages || m.scale < 1 || m.scale > 8 )

@@ -481,7 +481,7 @@ static	void R_LoadLightmaps( world_t &worldData, lump_t *l, lump_t *surfs ) {
 					va("_devomaskatlas%d", i),
 					NULL,
 					tr.lightmapAtlasSize[0] / maskScale,
-					tr.lightmapAtlasSize[1] / maskScale * ( R_DevoGI_LowBand() ? 3 : 2 ),
+					tr.lightmapAtlasSize[1] / maskScale * R_DevoGI_MaskBands(),
 					DEVO_MASK_FLAGS,
 					0, 0 );
 			}
@@ -722,25 +722,50 @@ static	void R_LoadLightmaps( world_t &worldData, lump_t *l, lump_t *surfs ) {
 							vk_upload_image_data( mask, xoff / maskScale, yoff / maskScale, maskW, maskH, 1, image, layerBytes, qtrue );
 							Com_Memcpy( image, devoMask1, layerBytes );
 							vk_upload_image_data( mask, xoff / maskScale, yoff / maskScale + tr.lightmapAtlasSize[1] / maskScale, maskW, maskH, 1, image, layerBytes, qtrue );
+							int band = 2;
 							if ( R_DevoGI_LowBand() ) {
 								// (white where a page has no low spec light: never happens on a fitting bake)
 								if ( devoLowRGBA )
 									Com_Memcpy( image, devoLowRGBA, layerBytes );
 								else
 									Com_Memset( image, 255, layerBytes );
-								vk_upload_image_data( mask, xoff / maskScale, yoff / maskScale + 2 * ( tr.lightmapAtlasSize[1] / maskScale ), maskW, maskH, 1, image, layerBytes, qtrue );
+								vk_upload_image_data( mask, xoff / maskScale, yoff / maskScale + band * ( tr.lightmapAtlasSize[1] / maskScale ), maskW, maskH, 1, image, layerBytes, qtrue );
+								band++;
+							}
+							if ( band < R_DevoGI_MaskBands() ) {
+								// the low spec light directions (none: no direction, all light from around)
+								const byte *dir = R_DevoGI_LightDirMap( i, maskW );
+								if ( dir )
+									Com_Memcpy( image, dir, layerBytes );
+								else
+									for ( int p = 0; p < maskW * maskH; p++ ) {
+										image[p * 4] = image[p * 4 + 1] = image[p * 4 + 2] = 128; image[p * 4 + 3] = 0;
+									}
+								vk_upload_image_data( mask, xoff / maskScale, yoff / maskScale + band * ( tr.lightmapAtlasSize[1] / maskScale ), maskW, maskH, 1, image, layerBytes, qtrue );
 							}
 						}
 					} else {
-						const int bands = R_DevoGI_LowBand() ? 3 : 2;
+						const int bands = R_DevoGI_MaskBands();
 						byte *both = (byte *)Z_Malloc( layerBytes * bands, TAG_TEMP_WORKSPACE, qfalse );
 						Com_Memcpy( both, devoMask0, layerBytes );
 						Com_Memcpy( both + layerBytes, devoMask1, layerBytes );
-						if ( bands == 3 ) {
+						int band = 2;
+						if ( R_DevoGI_LowBand() ) {
 							if ( devoLowRGBA )
-								Com_Memcpy( both + layerBytes * 2, devoLowRGBA, layerBytes );
+								Com_Memcpy( both + layerBytes * band, devoLowRGBA, layerBytes );
 							else
-								Com_Memset( both + layerBytes * 2, 255, layerBytes );
+								Com_Memset( both + layerBytes * band, 255, layerBytes );
+							band++;
+						}
+						if ( band < bands ) {
+							const byte *dir = R_DevoGI_LightDirMap( i, maskW );
+							byte *d = both + layerBytes * band;
+							if ( dir )
+								Com_Memcpy( d, dir, layerBytes );
+							else
+								for ( int p = 0; p < maskW * maskH; p++ ) {
+									d[p * 4] = d[p * 4 + 1] = d[p * 4 + 2] = 128; d[p * 4 + 3] = 0;
+								}
 						}
 						tr.lightmaps[i]->devoMask = R_CreateImage( va( "*devomask%d", i ), both,
 							maskW, maskH * bands, DEVO_MASK_FLAGS, 0, 0 );

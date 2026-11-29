@@ -466,6 +466,34 @@ static int					gi_livePageSize;
 // lamp masks' third band; and whether that band exists for this map
 static std::vector<byte>	gi_lowLightmaps;
 static bool					gi_lowBand;
+// low spec's light directions (dgLiveLighting::lightDir) at the mask pages' size, for the
+// lamp mask image's last band; and whether that band exists
+static std::vector<byte>	gi_lightDirMap;
+static bool					gi_dirBand;
+
+// a page set (pages x src x src, ch bytes per pixel) scaled to dst x dst: each pixel the
+// average of the ones it covers (or the nearest one, scaling up)
+static void R_DevoGI_ResamplePages( const byte *src, int pages, int srcSize, int ch, int dstSize, std::vector<byte> &out )
+{
+	out.assign( (size_t)pages * dstSize * dstSize * ch, 0 );
+	for ( int p = 0; p < pages; p++ ) {
+		const byte *s = &src[(size_t)p * srcSize * srcSize * ch];
+		byte *d = &out[(size_t)p * dstSize * dstSize * ch];
+		for ( int y = 0; y < dstSize; y++ ) {
+			const int y0 = Q_min( srcSize - 1, y * srcSize / dstSize ), y1 = Q_max( y0 + 1, ( y + 1 ) * srcSize / dstSize );
+			for ( int x = 0; x < dstSize; x++ ) {
+				const int x0 = Q_min( srcSize - 1, x * srcSize / dstSize ), x1 = Q_max( x0 + 1, ( x + 1 ) * srcSize / dstSize );
+				int sum[4] = { 0, 0, 0, 0 }, n = 0;
+				for ( int yy = y0; yy < y1 && yy < srcSize; yy++ )
+					for ( int xx = x0; xx < x1 && xx < srcSize; xx++, n++ )
+						for ( int k = 0; k < ch; k++ )
+							sum[k] += s[( yy * srcSize + xx ) * ch + k];
+				for ( int k = 0; k < ch; k++ )
+					d[( y * dstSize + x ) * ch + k] = (byte)( n ? sum[k] / n : 0 );
+			}
+		}
+	}
+}
 
 /*
 Low spec shadows (r_devoGI_live 0, r_devoGI_lowShadows 1): all light stays baked, and
@@ -557,6 +585,8 @@ byte *R_DevoGI_Process( const char *mapName, const byte *fileBase, const dheader
 	gi_liveAlpha.clear();
 	gi_lowLightmaps.clear();
 	gi_lowBand = false;
+	gi_lightDirMap.clear();
+	gi_dirBand = false;
 	gi_shadowValid[0] = gi_shadowValid[1] = false;
 	gi_numLampShadows = 0;
 	gi_lightFade.clear();		// a new map's lights fade in from dark
@@ -734,26 +764,15 @@ byte *R_DevoGI_Process( const char *mapName, const byte *fileBase, const dheader
 				const bool fits = ok && lps > 0 && DG_NumPages( low ) == numPages && low.lightmapMoves.size() == gi_lightmapMoves.size()
 					&& low.lightmaps.size() == (size_t)numPages * lps * lps * 3;
 				if ( fits ) {
-					gi_lowLightmaps.assign( (size_t)numPages * bs * bs * 3, 0 );
 					// each bounce map pixel: the average of the low spec pixels it covers
-					for ( int p = 0; p < numPages; p++ ) {
-						const byte *src = &low.lightmaps[(size_t)p * lps * lps * 3];
-						byte *dst = &gi_lowLightmaps[(size_t)p * bs * bs * 3];
-						for ( int y = 0; y < bs; y++ ) {
-							const int y0 = y * lps / bs, y1 = Q_max( y0 + 1, ( y + 1 ) * lps / bs );
-							for ( int x = 0; x < bs; x++ ) {
-								const int x0 = x * lps / bs, x1 = Q_max( x0 + 1, ( x + 1 ) * lps / bs );
-								int sum[3] = { 0, 0, 0 }, n = 0;
-								for ( int yy = y0; yy < y1 && yy < lps; yy++ )
-									for ( int xx = x0; xx < x1 && xx < lps; xx++, n++ )
-										for ( int k = 0; k < 3; k++ )
-											sum[k] += src[( yy * lps + xx ) * 3 + k];
-								for ( int k = 0; k < 3; k++ )
-									dst[( y * bs + x ) * 3 + k] = (byte)( n ? sum[k] / n : 0 );
-							}
-						}
-					}
+					R_DevoGI_ResamplePages( low.lightmaps.data(), numPages, lps, 3, bs, gi_lowLightmaps );
 					gi_lowBand = true;
+					// and where low spec's direct light comes from, for the normal maps out there
+					const int lbs = low.live.bouncePageSize;
+					if ( lbs > 0 && low.live.lightDir.size() == (size_t)numPages * lbs * lbs * 4 ) {
+						R_DevoGI_ResamplePages( low.live.lightDir.data(), numPages, lbs, 4, bs, gi_lightDirMap );
+						gi_dirBand = true;
+					}
 					ri.Printf( PRINT_ALL, "DevoGI: live light near the camera, %s further out\n", lowName );
 				} else {
 					ri.Printf( PRINT_ALL, "DevoGI: %s doesn't fit this bake, live light everywhere\n", lowName );
@@ -800,6 +819,12 @@ byte *R_DevoGI_Process( const char *mapName, const byte *fileBase, const dheader
 		gi_maskPageSize = bs;
 		gi_lowShadows = true;
 		gi_lowMasks = !result.live.lampMask.empty();
+		// where the direct light comes from (rides along as the lamp masks' last band)
+		if ( gi_lowMasks && result.live.lightDir.size() == (size_t)numPages * bs * bs * 4 ) {
+			gi_lightDirMap.swap( result.live.lightDir );
+			gi_dirBand = true;
+			ri.Printf( PRINT_ALL, "DevoGI: low spec: the normal maps follow the baked light's direction\n" );
+		}
 		ri.Printf( PRINT_ALL, "DevoGI: low spec: everything baked, characters cast real-time shadows%s\n",
 			result.live.lampMask.empty() ? " from the sun (this bake has no light source masks yet: rebake for those indoors)" : " from the sun and the light sources" );
 	}
@@ -1529,11 +1554,29 @@ void R_DevoGI_FreeLampMasks( void )
 	gi_live.lampMask.shrink_to_fit();
 	gi_lowLightmaps.clear();
 	gi_lowLightmaps.shrink_to_fit();
+	gi_lightDirMap.clear();
+	gi_lightDirMap.shrink_to_fit();
+	gi_live.lightDir.clear();
+	gi_live.lightDir.shrink_to_fit();
 }
 
 qboolean R_DevoGI_LowBand( void )
 {
 	return gi_lowBand ? qtrue : qfalse;
+}
+
+int R_DevoGI_MaskBands( void )
+{
+	return 2 + ( gi_lowBand ? 1 : 0 ) + ( gi_dirBand ? 1 : 0 );
+}
+
+const byte *R_DevoGI_LightDirMap( int page, int size )
+{
+	const int want = gi_lowShadows ? gi_maskPageSize : gi_livePageSize;
+	if ( !gi_dirBand || size != want || page < 0
+		|| (size_t)( page + 1 ) * size * size * 4 > gi_lightDirMap.size() )
+		return NULL;
+	return &gi_lightDirMap[(size_t)page * size * size * 4];
 }
 
 const byte *R_DevoGI_LowLightmap( int page, int size )
@@ -1568,7 +1611,7 @@ void R_DevoGI_FillLights( const trRefdef_t *refdef, vkUniformLight_t *u )
 {
 	// high spec near the camera, low spec further out (see r_devoGI_blend)
 	u->devo_blend_r0 = u->devo_blend_r1 = 0.0f;
-	u->devo_mask_bands = gi_lowBand ? 3.0f : 2.0f;
+	u->devo_mask_bands = (float)R_DevoGI_MaskBands();
 	if ( gi_lowBand && gi_liveActive && r_devoGI_blendRadius->value > 0.0f ) {
 		const float soft = Q_max( 1.0f, r_devoGI_blendSoft->value );
 		u->devo_blend_r0 = Q_max( 0.0f, r_devoGI_blendRadius->value - soft * 0.5f );

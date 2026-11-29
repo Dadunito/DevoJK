@@ -2892,8 +2892,10 @@ void		R_DevoLights_List_f( void );
 float		R_DevoGI_LightmapAlpha( int page, int pixel );
 const byte	*R_DevoGI_LampMask( int page, int size, int layer );	// one RGBA layer of a lightmap page's lamp masks, or NULL
 void		R_DevoGI_FreeLampMasks( void );
+int			R_DevoGI_MaskBands( void );	// bands in the lamp mask image: 2 masks, + low spec lightmaps (high spec), + light directions
 qboolean	R_DevoGI_LowBand( void );	// high spec keeps the low spec lightmaps as the masks' third band
 const byte	*R_DevoGI_LowLightmap( int page, int size );	// one page of them (RGB, size x size), or NULL
+const byte	*R_DevoGI_LightDirMap( int page, int size );	// one page of the low spec light directions (RGBA), or NULL
 qboolean	R_DevoGI_LiveActive( void );
 qboolean	R_DevoGI_MoverLighting( void );
 qboolean	R_DevoGI_EntityLighting( const vec3_t point, vec3_t ambient, vec3_t directed, vec3_t lightDir, float *sunVis );

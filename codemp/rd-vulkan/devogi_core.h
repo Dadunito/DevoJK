@@ -173,6 +173,15 @@ struct dgLiveLighting {
 	*/
 	bool					lampsBaked = false;
 	std::vector<uint8_t>	lampMask;
+	/*
+	Low spec: where each lightmap pixel's direct light comes from (same layout as
+	'bounce'). RGB: the direction towards the light (world space, 0..255 = -1..1),
+	as long as the light is "one-sided" - 1 for a single lamp or the sun, shorter when
+	lights from many sides mix; A: the direct light's share of the pixel's light. The
+	renderer shades the normal map (and the height map's shadows) along it, so baked
+	light shows the relief that live lamps show in high spec. Empty: none (older bakes).
+	*/
+	std::vector<uint8_t>	lightDir;
 	static const int		maskLayers = 2;	// RGBA layers in lampMask (4 channels each)
 	bool					hasSun = false;
 	float					sunDir[3] = { 0, 0, 1 };	// towards the sun
