@@ -331,7 +331,7 @@ static_assert( sizeof( dsurface_t ) == 148, "dsurface_t must match the BSP file"
 #include <vector>
 
 // Bump this whenever the bake changes in a way that should invalidate old bake files.
-#define DEVOGI_VERSION		48
+#define DEVOGI_VERSION		49
 // how far short of a flare its shadow rays stop (see devoLight_t::clearance)
 #define DEVOGI_FLARE_CLEARANCE	32.0f
 // the size of a flare's light (see devoLight_t::softRadius)
@@ -3274,7 +3274,7 @@ static void gi_calibrate( const giBake &bake, const giLightGrid &grid, const std
 	// the flares' fixed strength (see above)
 	for ( int g = 0; g < baseGroups; g++ )
 		if ( flareType[g] )
-			typeScale[g] = prior * 1.0;
+			typeScale[g] = prior * ( g == gi_fireGroup ? 1.3 : 1.0 );	// (fire a touch brighter)
 
 	// 3b. per lamp: pulled firmly towards its type's strength, within 0.3x to 3x of it
 	std::vector<int> identity( G );

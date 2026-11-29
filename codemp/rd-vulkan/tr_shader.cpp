@@ -4428,7 +4428,11 @@ shader_t *FinishShader( void )
 	them. Turned into glass, they disappeared.
 	*/
 	const bool devoCrystal = Q_stristr( shader.name, "crystal" ) != NULL;
-	if ( devoCrystal && !shader.isSky ) {
+	// (and the flames of fire effects: gfx/effects/fire..., flame..., ember... - a soft glow
+	// around the fire, as a real one has)
+	const bool devoFlame = !Q_stricmpn( shader.name, "gfx/effects/", 12 )
+		&& ( Q_stristr( shader.name, "fire" ) || Q_stristr( shader.name, "flame" ) || Q_stristr( shader.name, "ember" ) );
+	if ( ( devoCrystal || devoFlame ) && !shader.isSky ) {
 		for ( int s = 0; s < MAX_SHADER_STAGES && stages[s].active; s++ ) {
 			shaderStage_t *st = &stages[s];
 			const uint32_t blend = st->stateBits & ( GLS_SRCBLEND_BITS | GLS_DSTBLEND_BITS );
