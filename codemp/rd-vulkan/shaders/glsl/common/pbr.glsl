@@ -394,8 +394,23 @@
 			vec3 outColor = vec3(0.0);
 			vec3 position = viewOrigin - viewDir;
 
+			/*
+			Tiled light culling: only the lights that can reach this part of the screen
+			(R_DevoGI_TileLights) are looked at. A light that can't reach a tile adds
+			nothing there anyway, so the picture is the same - with far less work in rooms
+			full of lamps.
+			*/
+			uvec4 devoTileBits = uvec4( 0xffffffffu );
+			if ( u_lights.devo_tile_rect.z > 0.0 && u_lights.devo_tile_rect.w > 0.0 ) {
+				vec2 tuv = ( gl_FragCoord.xy - u_lights.devo_tile_rect.xy ) / u_lights.devo_tile_rect.zw;
+				ivec2 t = clamp( ivec2( floor( tuv * vec2( DEVO_TILE_COLS, DEVO_TILE_ROWS ) ) ), ivec2( 0 ), ivec2( DEVO_TILE_COLS - 1, DEVO_TILE_ROWS - 1 ) );
+				devoTileBits = u_lights.devo_tile_mask[t.y * DEVO_TILE_COLS + t.x];
+			}
+
 			for ( int i = 0; i < u_lights.num_lights; i++ )
 			{
+				if ( ( devoTileBits[i >> 5] & ( 1u << uint( i & 31 ) ) ) == 0u )
+					continue;	// can't reach this tile
 				#if 0
 					if ( ( u_LightMask & ( 1 << i ) ) == 0 ) {
 						continue;

@@ -331,7 +331,7 @@ static_assert( sizeof( dsurface_t ) == 148, "dsurface_t must match the BSP file"
 #include <vector>
 
 // Bump this whenever the bake changes in a way that should invalidate old bake files.
-#define DEVOGI_VERSION		51
+#define DEVOGI_VERSION		52
 // how far short of a flare its shadow rays stop (see devoLight_t::clearance)
 #define DEVOGI_FLARE_CLEARANCE	32.0f
 // the size of a flare's light (see devoLight_t::softRadius)
@@ -5498,10 +5498,9 @@ bool DG_Bake( const char *mapName, const byte *fileBase, const dgSettings &setti
 		bake.sunVis.assign( n, 0.0f );
 		// which calibration groups are coloured lamps (every lamp of a group shares a colour)
 		std::vector<char> groupColored( groupScale.size(), 0 );
-		for ( const devoLight_t &lt : gi_lights )
-			if ( lt.group >= 0 && lt.group < (int)groupColored.size() && lt.group != gi_sunGroup
-				&& gi_is_colored( lt.color.x, lt.color.y, lt.color.z ) )
-				groupColored[lt.group] = 1;
+		// (none any more: high spec bakes coloured lamps and fire like every other lamp, with
+		// their soft shadows, and draws only their highlights live - see DG_FixtureColored)
+		(void)gi_is_colored;
 		// the sun's visibility: what arrived, divided by what would arrive with nothing in
 		// the way (a real-time renderer draws the sun live and uses this as its shadow)
 		auto sunVisOf = [&]( int i, const gvec3 &sun ) {
@@ -5679,7 +5678,11 @@ bool DG_Bake( const char *mapName, const byte *fileBase, const dgSettings &setti
 
 	int done = 0;
 	if ( !liveOnly ) {
+		// low spec: the same stronger sky as high spec's bounce light (r_devoGI_liveSky): a
+		// neutral fill that opens up the shade and softens the contrast
+		gi_sky.scale = fullSkyScale * Q_max( 0.0f, g_set.liveSky );
 		runChain( "Bounce light", bounces, done, bounces );
+		gi_sky.scale = fullSkyScale;
 	} else {
 		// a map without a sun (indoors) has no sun bounce: that chain would bounce nothing
 		const int sunChain = gi_hasSun ? sunBounces : 0;
@@ -5725,6 +5728,19 @@ bool DG_Bake( const char *mapName, const byte *fileBase, const dgSettings &setti
 			liveLayer[i * 4 + 0] = ( liveLayer[i * 4 + 0] + sunBounce[i].x ) * liveTone;
 			liveLayer[i * 4 + 1] = ( liveLayer[i * 4 + 1] + sunBounce[i].y ) * liveTone;
 			liveLayer[i * 4 + 2] = ( liveLayer[i * 4 + 2] + sunBounce[i].z ) * liveTone;
+			/*
+			High spec's bounce light carries the colour of the light that bounced, as strongly
+			as low spec's: its stronger sky fill (liveSky) diluted it to a neutral grey, and
+			the reds and blues of a room were weaker than in low spec. The colour is pushed
+			away from grey by its brightness-keeping share (luma stays the same).
+			*/
+			{
+				float *c = &liveLayer[i * 4];
+				const float l = 0.2126f * c[0] + 0.7152f * c[1] + 0.0722f * c[2];
+				const float k = 1.35f;
+				for ( int ch = 0; ch < 3; ch++ )
+					c[ch] = Q_max( 0.0f, l + ( c[ch] - l ) * k );
+			}
 			bake.indirect[i * 4 + 0] = bake.indirect[i * 4 + 0] * skyBack + sunBounce[i].x;
 			bake.indirect[i * 4 + 1] = bake.indirect[i * 4 + 1] * skyBack + sunBounce[i].y;
 			bake.indirect[i * 4 + 2] = bake.indirect[i * 4 + 2] * skyBack + sunBounce[i].z;
@@ -7668,9 +7684,12 @@ static bool gi_read_sections( const byte *p, const byte *end, dgResult &result )
 // only accepts a file made for exactly this BSP, these settings and this resolution
 bool DG_FixtureColored( const dgFixture &fx )
 {
-	if ( fx.maskChannel == -2 )
-		return false;	// a coloured lamp baked in, like the others (gi_bake_unmasked_colored)
-	return gi_is_colored( fx.rgb[0], fx.rgb[1], fx.rgb[2] );
+	// High spec bakes coloured lamps and fire like every other lamp - their light and
+	// soft shadows in the lightmap, their highlights live - so no lamp is drawn live in
+	// full any more: no lamp is "coloured" for the renderer. (gi_is_colored stays for
+	// nothing else.)
+	(void)fx;
+	return false;
 }
 
 size_t DG_CacheHeaderSize( void )

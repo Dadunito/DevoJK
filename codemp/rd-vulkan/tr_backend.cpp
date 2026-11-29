@@ -386,7 +386,68 @@ static void vk_update_camera_constants( const trRefdef_t *refdef, const viewParm
 	vk.cmd->camera_ubo_offset = vk_append_uniform( &uniform, sizeof(uniform), vk.uniform_camera_item_size );
 }
 
-static void vk_update_light_constants( const trRefdef_t *refdef ) {
+#ifdef VK_DLIGHT_GPU
+/*
+Tiled light culling: which of the view's tiles (DEVO_TILE_COLS x DEVO_TILE_ROWS) each
+light can reach. A light lights nothing beyond its radius, so its sphere is projected
+onto the screen - conservatively: the bounds only ever grow - and the tiles under it get
+its bit, one tile of margin around. A light behind the camera reaches no tile; one around
+the camera, or right in front of it, reaches all of them. Views where the projection to
+render pixels is less certain (mirrors, portals, cubemap captures) keep every light
+everywhere. The shader then looks only at its own tile's lights (see pbr.glsl).
+*/
+static void R_DevoGI_TileLights( const viewParms_t *vp, vkUniformLight_t &u )
+{
+	Vector4Set( u.devo_tile_rect, 0.0f, 0.0f, 0.0f, 0.0f );
+	if ( !vp || vp->portalView != PV_NONE || vp->targetCube || vp->devoShadow || u.num_lights == 0 )
+		return;
+	const float tanX = tanf( DEG2RAD( vp->fovX ) * 0.5f ), tanY = tanf( DEG2RAD( vp->fovY ) * 0.5f );
+	if ( tanX <= 0.0f || tanY <= 0.0f )
+		return;
+	// the view in render pixels, as the renderer sets its viewport (see get_viewport_rect)
+	const float rx = vp->viewportX * vk.renderScaleX;
+	const float ry = (float)vk.renderHeight - ( vp->viewportY + vp->viewportHeight ) * vk.renderScaleY;
+	const float rw = vp->viewportWidth * vk.renderScaleX, rh = vp->viewportHeight * vk.renderScaleY;
+	if ( rw < 1.0f || rh < 1.0f )
+		return;
+	const int cols = DEVO_TILE_COLS, rows = DEVO_TILE_ROWS;
+	Com_Memset( u.devo_tile_mask, 0, sizeof( u.devo_tile_mask ) );
+	for ( uint32_t i = 0; i < u.num_lights && i < 128; i++ ) {
+		const vkUniformLightEntry_t &e = u.light[i];
+		vec3_t d;
+		VectorSubtract( e.origin, vp->ori.origin, d );
+		const float z = DotProduct( d, vp->ori.axis[0] );
+		const float x = -DotProduct( d, vp->ori.axis[1] );	// (axis 1 points left)
+		const float y = DotProduct( d, vp->ori.axis[2] );
+		const float r = e.radius > 0.0f ? e.radius : 1.0f;
+		int c0 = 0, c1 = cols - 1, r0 = 0, r1 = rows - 1;
+		if ( z + r <= 0.0f )
+			continue;	// entirely behind the camera
+		if ( z - r > 4.0f ) {
+			const float zn = z - r, zf = z + r;
+			// the sphere's screen bounds, in tan space: never too small
+			const float xmin = ( x - r ) / ( x - r < 0.0f ? zn : zf ), xmax = ( x + r ) / ( x + r > 0.0f ? zn : zf );
+			const float ymin = ( y - r ) / ( y - r < 0.0f ? zn : zf ), ymax = ( y + r ) / ( y + r > 0.0f ? zn : zf );
+			// to 0..1 across the view (v down)
+			const float u0 = 0.5f + 0.5f * xmin / tanX, u1 = 0.5f + 0.5f * xmax / tanX;
+			const float v0 = 0.5f - 0.5f * ymax / tanY, v1 = 0.5f - 0.5f * ymin / tanY;
+			if ( u1 < 0.0f || u0 > 1.0f || v1 < 0.0f || v0 > 1.0f )
+				continue;	// off the screen
+			c0 = Com_Clampi( 0, cols - 1, (int)floorf( u0 * cols ) - 1 );
+			c1 = Com_Clampi( 0, cols - 1, (int)floorf( u1 * cols ) + 1 );
+			r0 = Com_Clampi( 0, rows - 1, (int)floorf( v0 * rows ) - 1 );
+			r1 = Com_Clampi( 0, rows - 1, (int)floorf( v1 * rows ) + 1 );
+		}
+		const uint32_t word = i >> 5, bit = 1u << ( i & 31 );
+		for ( int ty = r0; ty <= r1; ty++ )
+			for ( int tx = c0; tx <= c1; tx++ )
+				u.devo_tile_mask[ty * cols + tx][word] |= bit;
+	}
+	Vector4Set( u.devo_tile_rect, rx, ry, rw, rh );
+}
+#endif
+
+static void vk_update_light_constants( const trRefdef_t *refdef, const viewParms_t *viewParms ) {
 	vkUniformLight_t uniform = {};
 
 #ifdef VK_DLIGHT_GPU
@@ -412,6 +473,8 @@ static void vk_update_light_constants( const trRefdef_t *refdef ) {
 		// DevoGI live lighting: the map's lamps and the sun join the list
 		R_DevoGI_FillLights( refdef, &uniform );
 		i = uniform.num_lights;
+		// and each tile of the view gets the list of the lights that can reach it
+		R_DevoGI_TileLights( viewParms, uniform );
 
 		size = offsetof( vkUniformLight_t, light ) + ( i * sizeof(vkUniformLightEntry_t) );
 	} 
@@ -547,7 +610,7 @@ static void vk_update_fog_constants(const trRefdef_t* refdef)
 static void RB_UpdateUniformConstants( const trRefdef_t *refdef, const viewParms_t *viewParms ) 
 {
 	vk_update_camera_constants( refdef, viewParms );
-	vk_update_light_constants( refdef );
+	vk_update_light_constants( refdef, viewParms );
 	vk_update_entity_constants( refdef );
 	vk_update_ghoul2_constants( refdef );
 	vk_update_fog_constants( refdef );

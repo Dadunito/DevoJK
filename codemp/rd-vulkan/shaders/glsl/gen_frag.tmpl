@@ -644,6 +644,30 @@ void main() {
 			out_color.rgb = max( out_color.rgb, vec3( 0.0 ) );
 		#endif
 
+		/*
+		DevoGI low spec: everything is baked at full strength, so lamps burned out a little
+		and the shade went quite dark - more contrast than high spec. The darks are lifted a
+		touch (up to 5 lightmap steps at black, nothing from 40 on) and the brights roll off
+		gently from 140 towards white. All three colours are scaled together: the colour of
+		the light - the bounce's reds and blues - stays exactly as baked.
+		*/
+		#if defined(USE_LIGHTMAP) || defined(USE_LIGHT_VERTEX)
+		if ( devoLow && u_lights.devo_sun_color.w > 0.0 ) {
+			vec3 surf = max( bakedAlbedo, vec3( 0.04 ) );
+			float step = u_lights.devo_sun_color.w;
+			float incident = max( out_color.r / surf.r, max( out_color.g / surf.g, out_color.b / surf.b ) ) / step;
+			float lift = 5.0 * clamp( 1.0 - incident / 40.0, 0.0, 1.0 );
+			float target = incident + lift;
+			const float lowKnee = 140.0, lowRoom = 115.0;
+			if ( target > lowKnee )
+				target = lowKnee + lowRoom * ( 1.0 - exp( -( target - lowKnee ) / lowRoom ) );
+			if ( incident > 0.05 )
+				out_color.rgb *= target / incident;
+			else
+				out_color.rgb += surf * ( lift * step );
+		}
+		#endif
+
 		// DevoGI live lighting: live sun and lamps come on top of the baked bounce light, so
 		// bright spots could clip to flat white. Like the bake (gi_shoulder), the light that
 		// reaches the surface is left alone up to 170 lightmap steps and rolls off smoothly

@@ -238,6 +238,10 @@ STRUCT (
     // DevoGI near-lamp shadows: how many lights near the player throw the shadows of
     // moving things at most (each needs up to 6 shadow-map tiles)
     #define DEVO_LAMP_SHADOW_MAX	4
+    // tiled light culling: the view is split into this many tiles, and each tile lists
+    // (as 128 bits) the lights that can reach any pixel in it (see R_DevoGI_TileLights)
+    #define DEVO_TILE_COLS			32
+    #define DEVO_TILE_ROWS			18
     #define LIGHT_ENTRY_T(n) vkUniformLightEntry_t n;
 
     // origin.w is the light type: 0 = the game's dynamic lights (q3 falloff),
@@ -283,6 +287,10 @@ STRUCT (
 	    VEC4				( devo_lamp_shadow_params )
 	    VEC4				( devo_lamp_shadow[DEVO_LAMP_SHADOW_MAX * 2] )
 	    MAT4				( devo_lamp_shadow_mvp[DEVO_LAMP_SHADOW_MAX * 6] )
+	    // tiled light culling: rect = the view in render pixels (x, y, width, height;
+	    // width 0 = no tiles, every light everywhere), mask = per tile, which lights reach it
+	    VEC4				( devo_tile_rect )
+	    UVEC4				( devo_tile_mask[DEVO_TILE_COLS * DEVO_TILE_ROWS] )
 	    LIGHT_ENTRY_T		( light[128] )	// (128: every coloured lamp in view fits, see R_DevoGI_FillLights)
     , vkUniformLight_t )
 
