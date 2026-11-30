@@ -500,6 +500,29 @@
 					continue;	// this surface already has the lamps baked in
 				}
 
+				/*
+				On a map surface, the baked mask says whether a lamp reaches this spot at all - a
+				wall between them leaves it dark. That is read first: a lamp the mask shuts out
+				(most of the many lamps listed in a room are behind walls) is passed over at once,
+				before its distance, its shape, the shadows of what moves and the height field's
+				shadow are worked out only to be thrown away (it added nothing there either way).
+				*/
+				if ( devoLamp && devoMaskMode ) {
+					float channelE = floor( mod( light.origin.w, 100.0 ) / 10.0 ) - 1.0;
+					if ( channelE < 0.0 ) {
+						float slotE = floor( light.origin.w / 100.0 ) - 1.0;
+						bool nearE = slotE >= 0.0 && slotE < u_lights.devo_lamp_shadow_params.x;
+						if ( mod( light.origin.w, 10.0 ) <= 3.5 && !nearE )
+							continue;
+					} else {
+						vec4 layerE = channelE < 3.5 ? devoMask : devoMask2;
+						float cE = mod( channelE, 4.0 );
+						float visE = cE < 0.5 ? layerE.r : ( cE < 1.5 ? layerE.g : ( cE < 2.5 ? layerE.b : layerE.a ) );
+						if ( visE <= 0.0 )
+							continue;
+					}
+				}
+
 				vec3  L  = light.origin.xyz - position;
 				float sqrLightDist = dot(L, L);
 
