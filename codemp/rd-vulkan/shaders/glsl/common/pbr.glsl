@@ -390,7 +390,7 @@
 			in bool devoMaskMode,
 			in bool devoLow,
 			in bool devoLampsBaked,
-			in bool devoBakedDir,		// low spec: the baked light's direction draws the relief (DevoBakedLamp)
+			in bool devoBakedDir,		// the baked light's direction draws the relief (DevoBakedLamp), low spec and high spec alike
 			in bool devoFullBake )		// high spec beyond the circle: all light baked, no light source's
 										// real-time shadow - only the game's own lights (sabers, shots)
 		{
@@ -596,7 +596,10 @@
 					// the baked light turned to the normal map and the height field: only the
 					// difference, so the brightness stays as baked and the relief shows (as in
 					// low spec)
-					outColor += light.color * ( attenuation * vis * ( NL - clamp( dot( vertexNormal, L ), 0.0, 1.0 ) ) ) * diffuse * moverVis;
+					// (with the baked light's direction, DevoBakedLamp turns all of the baked light,
+					// this lamp's too: it isn't turned twice)
+					if ( !devoBakedDir )
+						outColor += light.color * ( attenuation * vis * ( NL - clamp( dot( vertexNormal, L ), 0.0, 1.0 ) ) ) * diffuse * moverVis;
 					// where a mover blocks the lamp, take its baked light back out
 					// (the same amount, see CalcDevoLampAttenuation): that's the shadow
 					outColor -= lit * diffuse * ( 1.0 - moverVis );

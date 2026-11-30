@@ -155,7 +155,7 @@ layout (constant_id = 9) const float identity_color = 1.0;
 	direction (lightmap units), Ld: towards it.
 	*/
 	vec3 DevoBakedLamp( in vec3 Edir, in vec3 Ld, in vec3 N, in vec3 vertexNormal, in vec3 E, in float NE,
-		in vec3 albedo, in vec3 specular, in float roughness )
+		in vec3 albedo, in vec3 specular, in float roughness, in float specScale )
 	{
 		float NLgeom = clamp( dot( vertexNormal, Ld ), 0.0, 1.0 );
 		float NLbump = clamp( dot( N, Ld ), 0.0, 1.0 ) * DevoHeightShadow( Ld );
@@ -164,7 +164,7 @@ layout (constant_id = 9) const float identity_color = 1.0;
 		float LH = clamp( dot( Ld, H ), 0.0, 1.0 );
 		float NH = clamp( dot( N, H ), 0.0, 1.0 );
 		float VH = clamp( dot( E, H ), 0.0, 1.0 );
-		return light * ( NLbump * CalcSpecular( specular, NH, NLbump, NE, LH, VH, roughness ) + ( NLbump - NLgeom ) * albedo );
+		return light * ( specScale * NLbump * CalcSpecular( specular, NH, NLbump, NE, LH, VH, roughness ) + ( NLbump - NLgeom ) * albedo );
 	}
 #endif
 
@@ -474,12 +474,13 @@ void main() {
 					devoFar = smoothstep( u_lights.devo_blend_r0, u_lights.devo_blend_r1, length( var_ViewDir.xy ) );
 					if ( ( int( u_lights.devo_far.z ) & 8 ) != 0 )
 						devoFar = 1.0;
-					if ( devoFar > 0.0 ) {
+					if ( devoFar > 0.0 )
 						devoFarLM = texture( devo_mask_texture, DevoMaskBand( frag_tex_coord1, 2.0 ) ).rgb;
-						if ( u_lights.devo_mask_bands > 3.5 ) {
-							devoDirSample = texture( devo_mask_texture, DevoMaskBand( frag_tex_coord1, 3.0 ) );
-							devoHasDir = true;
-						}
+					// the baked light's direction (from the low spec bake): inside the circle too,
+					// where it turns high spec's baked light to the normal map (see devoInnerDir)
+					if ( u_lights.devo_mask_bands > 3.5 ) {
+						devoDirSample = texture( devo_mask_texture, DevoMaskBand( frag_tex_coord1, 3.0 ) );
+						devoHasDir = true;
 					}
 					devoFarOnly = devoFar >= 0.999;
 					if ( devoFarOnly ) {
@@ -697,11 +698,35 @@ void main() {
 				float oneSided = length( dv );
 				if ( devoHasDir && oneSided > 0.02 && ( int( u_lights.devo_far.z ) & 16 ) == 0 )
 					lamp = DevoBakedLamp( lm * clamp( devoDirSample.a * oneSided, 0.0, 1.0 ), dv / oneSided, N,
-						normalize( var_Normal.xyz ), E, NE, bakedAlbedo, specular.rgb, roughness );
+						normalize( var_Normal.xyz ), E, NE, bakedAlbedo, specular.rgb, roughness, 1.0 );
 				if ( lowHere )
 					out_color.rgb += lamp;
 				else
 					devoFarBaked = lm * AO * devoRelief * bakedAlbedo + lamp;
+			}
+		}
+		#endif
+
+		/*
+		High spec inside the circle: its baked light (bounce light and the lamps' light with
+		their soft shadows) turned to the normal map and the height field by the direction the
+		low spec bake stored for this spot - the same relief the outer circle shows, so a wall
+		is as deep up close as further out. Only the relief: the masked lamps draw their own
+		highlights live (and leave their own relief to this, see devoBakedDir). Where the sun
+		reaches, the stored direction is mostly the sun's, and the sun is drawn live with its
+		own relief, so there it fades out.
+		*/
+		bool devoInnerDir = false;
+		#if defined(USE_LIGHTMAP) && defined(USE_TX1)
+		if ( devoLive && devoHasDir && !devoFarOnly && ( int( u_lights.devo_far.z ) & 16 ) == 0 ) {
+			devoInnerDir = true;
+			vec3 dv = devoDirSample.rgb * 2.0 - vec3( 1.0 );
+			float oneSided = length( dv );
+			if ( oneSided > 0.02 ) {
+				vec3 lm = lightmapColor * frag_color0.rgb;
+				float share = clamp( devoDirSample.a * oneSided, 0.0, 1.0 ) * ( 1.0 - clamp( devoSunVis, 0.0, 1.0 ) );
+				out_color.rgb += DevoBakedLamp( lm * share, dv / oneSided, N, normalize( var_Normal.xyz ), E, NE,
+					bakedAlbedo, specular.rgb, roughness, 0.0 );
 			}
 		}
 		#endif
@@ -745,7 +770,7 @@ void main() {
 			#endif
 			if ( ( int( u_lights.devo_far.z ) & 1 ) == 0 && ( ( int( u_lights.devo_far.z ) & 128 ) == 0 || devoDbgMapSurface ) )
 			devoDyn = CalcDynamicLightContribution(roughness, N, E, u_camera.viewOrigin.xyz, viewDir - devoParallaxShift, NE, devoLitColour, specular.rgb, var_Normal.xyz,
-				devoSunVis, devoLive && devoAllowed, devoMask, devoMask2, devoMaskMode, devoLowSurface, devoLampsBaked, devoLowSurface && devoHasDir,
+				devoSunVis, devoLive && devoAllowed, devoMask, devoMask2, devoMaskMode, devoLowSurface, devoLampsBaked, ( devoLowSurface && devoHasDir ) || devoInnerDir,
 				devoFarOnly) * devoContact;
 			if ( !devoFarOnly && devoFar > 0.0 ) {
 				out_color.rgb = mix( out_color.rgb + devoDyn, devoFarBaked, devoFar );
