@@ -682,6 +682,7 @@ void vk_shutdown( void )
 		vk.pipelineCache = VK_NULL_HANDLE;
 	}
 
+	vk_devo_profile_shutdown();
 	qvkDestroyCommandPool(vk.device, vk.command_pool, NULL);
 
 	qvkDestroyDescriptorPool(vk.device, vk.descriptor_pool, NULL);

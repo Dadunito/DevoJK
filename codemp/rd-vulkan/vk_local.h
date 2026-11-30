@@ -386,6 +386,11 @@ extern PFN_vkCmdEndRenderPass							qvkCmdEndRenderPass;
 extern PFN_vkCmdPipelineBarrier					    	qvkCmdPipelineBarrier;
 extern PFN_vkCmdPushConstants							qvkCmdPushConstants;
 extern PFN_vkCmdSetDepthBias							qvkCmdSetDepthBias;
+extern PFN_vkCreateQueryPool							qvkCreateQueryPool;
+extern PFN_vkDestroyQueryPool							qvkDestroyQueryPool;
+extern PFN_vkCmdResetQueryPool						qvkCmdResetQueryPool;
+extern PFN_vkCmdWriteTimestamp						qvkCmdWriteTimestamp;
+extern PFN_vkGetQueryPoolResults						qvkGetQueryPoolResults;
 extern PFN_vkCmdSetScissor								qvkCmdSetScissor;
 extern PFN_vkCmdSetViewport						    	qvkCmdSetViewport;
 extern PFN_vkCreateBuffer								qvkCreateBuffer;
@@ -1325,6 +1330,25 @@ void		vk_set_viewport_scissor( uint32_t width, uint32_t height );
 void		vk_update_depth_range( Vk_Depth_Range depth_range );
 void		vk_draw_geometry( Vk_Depth_Range depth_range, qboolean indexed );
 void		vk_draw_dot( uint32_t storage_offset );
+
+// DevoJK frame timing (r_devoProfile): how long the GPU spends on each stage of a frame
+enum {
+	DEVO_PROF_OTHER,		// the frame's setup, the 2D screen (HUD, menus), whatever isn't below
+	DEVO_PROF_SUN,			// the sun's shadow maps
+	DEVO_PROF_LAMPS,		// the near-lamp shadow views
+	DEVO_PROF_PREPASS,		// the depth pre-pass of the player's view
+	DEVO_PROF_MAIN,			// the player's view: map, models, effects
+	DEVO_PROF_GLOW,			// dynamic glow
+	DEVO_PROF_VIEWS,		// other views: mirrors, portals, cubemaps, 3D models in the HUD
+	DEVO_PROF_POST,			// bloom and the final gamma pass
+	DEVO_PROF_COUNT
+};
+void		vk_devo_profile_begin( void );
+void		vk_devo_profile_mark( int category );
+int			vk_devo_profile_category( void );
+void		vk_devo_profile_end( void );
+void		vk_devo_profile_shutdown( void );
+void		R_DevoProfileDraw( void );
 void		vk_bind_geometry( uint32_t flags );
 void		vk_bind_geometry_buffer( void );
 void		vk_bind_lighting( int stage, int bundle );

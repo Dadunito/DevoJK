@@ -33,6 +33,9 @@ qboolean vk_bloom( void )
 	if ( backEnd.doneBloom || !backEnd.doneSurfaces )
 		return qfalse;
 
+	const int profPrev = vk_devo_profile_category();
+	vk_devo_profile_mark( DEVO_PROF_POST );
+
 	vk_end_render_pass(); // end main
 
 	// bloom extraction
@@ -108,6 +111,7 @@ qboolean vk_bloom( void )
 	}
 
 	backEnd.doneBloom = qtrue;
+	vk_devo_profile_mark( profPrev );
 
 	return qtrue;
 }

@@ -961,7 +961,10 @@ static void RB_SubmitRenderPass( Pass& renderPass, Allocator& allocator )
 			// the depth written a hair further away than the lit pass's own: the front surface
 			// always passes there (less-or-equal) and writes its exact depth again
 			qvkCmdSetDepthBias( vk.cmd->command_buffer, 2.0f, 0.0f, 1.0f );
+			const int profPrev = vk_devo_profile_category();
+			vk_devo_profile_mark( profPrev == DEVO_PROF_MAIN ? DEVO_PROF_PREPASS : profPrev );
 			RB_DrawItems( renderPass.numDrawItems, renderPass.drawItems, qtrue );
+			vk_devo_profile_mark( profPrev );
 		}
 	}
 	RB_DrawItems ( renderPass.numDrawItems, renderPass.drawItems );
@@ -1507,10 +1510,13 @@ void RB_DrawDevoShadowViews( void )
 		// view's viewport and scissor (they are only re-sent when the depth range changes)
 		vk.cmd->depth_range = DEPTH_RANGE_COUNT;
 		Com_Memset( &vk.cmd->scissor_rect, 0, sizeof( vk.cmd->scissor_rect ) );
+		// (frame timing: the sun's cascades are views 1 and 2, the near lamps' tiles 3 on)
+		vk_devo_profile_mark( backEnd.viewParms.devoShadow >= 3 ? DEVO_PROF_LAMPS : DEVO_PROF_SUN );
 		RB_BeginDrawingView();
 		RB_RenderDrawSurfList( cmd->drawSurfs, cmd->numDrawSurfs );
 		R_DevoGI_SunShadowDrawn( &backEnd.viewParms );
 	}
+	vk_devo_profile_mark( DEVO_PROF_OTHER );
 #ifdef USE_VBO
 	VBO_UnBind();
 #endif
@@ -1530,6 +1536,11 @@ const void	*RB_DrawSurfs( const void *data ) {
 
 	backEnd.refdef = cmd->refdef;
 	backEnd.viewParms = cmd->viewParms;
+
+	// frame timing: the player's view, or another one (mirrors, portals, cubemaps, the HUD's 3D models)
+	const qboolean profMain = ( backEnd.viewParms.portalView == PV_NONE && backEnd.viewParms.targetCube == nullptr
+		&& !( backEnd.refdef.rdflags & RDF_NOWORLDMODEL ) ) ? qtrue : qfalse;
+	vk_devo_profile_mark( profMain ? DEVO_PROF_MAIN : DEVO_PROF_VIEWS );
 
 	backEnd.hasGlowSurfaces = qfalse;
 	backEnd.isGlowPass = qfalse;
@@ -1555,6 +1566,7 @@ const void	*RB_DrawSurfs( const void *data ) {
 		RB_RenderDrawSurfList( cmd->drawSurfs, cmd->numDrawSurfs );
 
 		backEnd.doneSurfaces = qtrue; // for bloom
+		vk_devo_profile_mark( DEVO_PROF_OTHER );
 
 		return (const void*)(cmd + 1);
 	}
@@ -1613,6 +1625,7 @@ const void	*RB_DrawSurfs( const void *data ) {
 	// checked in previous RB_RenderDrawSurfList() if there is at least one glowing surface
 	if ( vk.dglowActive && !( backEnd.refdef.rdflags & RDF_NOWORLDMODEL ) && backEnd.hasGlowSurfaces )
 	{
+		vk_devo_profile_mark( profMain ? DEVO_PROF_GLOW : DEVO_PROF_VIEWS );
 		vk_end_render_pass();
 		
 		backEnd.isGlowPass = qtrue;
@@ -1626,6 +1639,7 @@ const void	*RB_DrawSurfs( const void *data ) {
 	
 	//TODO Maybe check for rdf_noworld stuff but q3mme has full 3d ui
 	backEnd.doneSurfaces = qtrue; // for bloom
+	vk_devo_profile_mark( DEVO_PROF_OTHER );
 
 	return (const void*)(cmd + 1);
 }

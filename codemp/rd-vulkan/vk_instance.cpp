@@ -89,6 +89,11 @@ PFN_vkCmdEndRenderPass							qvkCmdEndRenderPass;
 PFN_vkCmdPipelineBarrier						qvkCmdPipelineBarrier;
 PFN_vkCmdPushConstants							qvkCmdPushConstants;
 PFN_vkCmdSetDepthBias							qvkCmdSetDepthBias;
+PFN_vkCreateQueryPool							qvkCreateQueryPool;
+PFN_vkDestroyQueryPool							qvkDestroyQueryPool;
+PFN_vkCmdResetQueryPool							qvkCmdResetQueryPool;
+PFN_vkCmdWriteTimestamp							qvkCmdWriteTimestamp;
+PFN_vkGetQueryPoolResults						qvkGetQueryPoolResults;
 PFN_vkCmdSetScissor								qvkCmdSetScissor;
 PFN_vkCmdSetViewport							qvkCmdSetViewport;
 PFN_vkCreateBuffer								qvkCreateBuffer;
@@ -1001,6 +1006,11 @@ __initStart:
 	INIT_DEVICE_FUNCTION(vkCmdPipelineBarrier)
 	INIT_DEVICE_FUNCTION(vkCmdPushConstants)
 	INIT_DEVICE_FUNCTION(vkCmdSetDepthBias)
+	INIT_DEVICE_FUNCTION(vkCreateQueryPool)
+	INIT_DEVICE_FUNCTION(vkDestroyQueryPool)
+	INIT_DEVICE_FUNCTION(vkCmdResetQueryPool)
+	INIT_DEVICE_FUNCTION(vkCmdWriteTimestamp)
+	INIT_DEVICE_FUNCTION(vkGetQueryPoolResults)
 	INIT_DEVICE_FUNCTION(vkCmdSetScissor)
 	INIT_DEVICE_FUNCTION(vkCmdSetViewport)
 	INIT_DEVICE_FUNCTION(vkCreateBuffer)
@@ -1143,6 +1153,11 @@ void vk_deinit_library( void )
 	qvkCmdPipelineBarrier = NULL;
 	qvkCmdPushConstants = NULL;
 	qvkCmdSetDepthBias = NULL;
+	qvkCreateQueryPool = NULL;
+	qvkDestroyQueryPool = NULL;
+	qvkCmdResetQueryPool = NULL;
+	qvkCmdWriteTimestamp = NULL;
+	qvkGetQueryPoolResults = NULL;
 	qvkCmdSetScissor = NULL;
 	qvkCmdSetViewport = NULL;
 	qvkCreateBuffer = NULL;

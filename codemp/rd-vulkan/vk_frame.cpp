@@ -539,6 +539,9 @@ _retry:
 
     VK_CHECK( qvkBeginCommandBuffer( vk.cmd->command_buffer, &begin_info ) );
 
+	// DevoJK frame timing (r_devoProfile): the frame's first timestamp
+	vk_devo_profile_begin();
+
 	if ( vk.swapchain_images_inited[ vk.cmd->swapchain_image_index ] == qfalse ) {
 		// perform initial swapchain image layout transition
 		vk.swapchain_images_inited[ vk.cmd->swapchain_image_index ] = qtrue;
@@ -793,6 +796,7 @@ void vk_end_frame( void )
         }
 
         if ( !ri.VK_IsMinimized() && backEnd.viewParms.targetCube == NULL ) {
+            vk_devo_profile_mark( DEVO_PROF_POST );
             vk_end_render_pass();
 
             vk.renderWidth = gls.windowWidth;
@@ -810,6 +814,7 @@ void vk_end_frame( void )
 
     vk_end_render_pass();
 
+    vk_devo_profile_end();
     VK_CHECK( qvkEndCommandBuffer( vk.cmd->command_buffer ) );
 
     // Queue submission and synchronization
@@ -1176,4 +1181,185 @@ void vk_read_pixels( byte *buffer, uint32_t width, uint32_t height )
 
         vk_end_command_buffer( command_buffer, "restore layout" );
     }
+}
+/*
+===========================================================================
+DevoJK frame timing (r_devoProfile 1)
+
+How long the GPU spends on each stage of a frame: a timestamp is written into the
+command buffer wherever one stage ends and the next begins (vk_devo_profile_mark),
+and read back when that command buffer comes round again - its fence has been
+waited on by then, so the results are there without stalling anything. The times
+are averaged over half a second and drawn on screen by R_DevoProfileDraw.
+===========================================================================
+*/
+#define DEVO_PROF_QUERIES	256
+
+static VkQueryPool	devoProfPool[NUM_COMMAND_BUFFERS];
+static int			devoProfCount[NUM_COMMAND_BUFFERS];		// timestamps written there
+static bool			devoProfValid[NUM_COMMAND_BUFFERS];		// that frame was recorded to its end
+static uint8_t		devoProfCat[NUM_COMMAND_BUFFERS][DEVO_PROF_QUERIES];	// the stage that ends at each timestamp
+static int			devoProfSlot = -1;						// the command buffer being recorded (-1: off)
+static int			devoProfCur = DEVO_PROF_OTHER;
+static double		devoProfPeriodNs = 1.0;
+static double		devoProfSum[DEVO_PROF_COUNT], devoProfSumTotal;
+static int			devoProfFrames;
+static int			devoProfLastMs;
+static double		devoProfShown[DEVO_PROF_COUNT], devoProfShownTotal;
+static int			devoProfShownFrames;
+
+static cvar_t *vk_devo_profile_cvar( void )
+{
+	static cvar_t *cv = NULL;
+	if ( !cv )
+		cv = ri.Cvar_Get( "r_devoProfile", "0", CVAR_TEMP, "DevoJK: show how many milliseconds the GPU spends on each stage of a frame (1 = on)" );
+	return cv;
+}
+
+void vk_devo_profile_begin( void )
+{
+	devoProfSlot = -1;
+	if ( !vk_devo_profile_cvar()->integer || !qvkCreateQueryPool || !qvkCmdWriteTimestamp )
+		return;
+	const int slot = (int)( vk.cmd - vk.tess );
+	if ( slot < 0 || slot >= NUM_COMMAND_BUFFERS )
+		return;
+	if ( devoProfPool[slot] == VK_NULL_HANDLE ) {
+		VkPhysicalDeviceProperties props;
+		qvkGetPhysicalDeviceProperties( vk.physical_device, &props );
+		if ( props.limits.timestampPeriod <= 0.0f )
+			return;		// no timestamps on this GPU
+		devoProfPeriodNs = props.limits.timestampPeriod;
+		VkQueryPoolCreateInfo info = {};
+		info.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO;
+		info.queryType = VK_QUERY_TYPE_TIMESTAMP;
+		info.queryCount = DEVO_PROF_QUERIES;
+		if ( qvkCreateQueryPool( vk.device, &info, NULL, &devoProfPool[slot] ) != VK_SUCCESS ) {
+			devoProfPool[slot] = VK_NULL_HANDLE;
+			return;
+		}
+		devoProfCount[slot] = 0;
+		devoProfValid[slot] = false;
+	}
+	// the last frame recorded in this command buffer: its times
+	if ( devoProfValid[slot] && devoProfCount[slot] > 1 ) {
+		uint64_t t[DEVO_PROF_QUERIES];
+		const int n = devoProfCount[slot];
+		if ( qvkGetQueryPoolResults( vk.device, devoProfPool[slot], 0, n, sizeof( uint64_t ) * n, t, sizeof( uint64_t ), VK_QUERY_RESULT_64_BIT ) == VK_SUCCESS ) {
+			for ( int i = 1; i < n; i++ ) {
+				const double ms = ( t[i] >= t[i - 1] ? (double)( t[i] - t[i - 1] ) : 0.0 ) * devoProfPeriodNs * 1e-6;
+				devoProfSum[devoProfCat[slot][i]] += ms;
+			}
+			devoProfSumTotal += ( t[n - 1] >= t[0] ? (double)( t[n - 1] - t[0] ) : 0.0 ) * devoProfPeriodNs * 1e-6;
+			devoProfFrames++;
+		}
+	}
+	devoProfValid[slot] = false;
+	devoProfCount[slot] = 0;
+	// (outside any render pass: the frame's first pass begins after this)
+	qvkCmdResetQueryPool( vk.cmd->command_buffer, devoProfPool[slot], 0, DEVO_PROF_QUERIES );
+	devoProfSlot = slot;
+	devoProfCur = DEVO_PROF_OTHER;
+	vk_devo_profile_mark( DEVO_PROF_OTHER );
+}
+
+// from here on the GPU's work belongs to 'category'
+void vk_devo_profile_mark( int category )
+{
+	const int slot = devoProfSlot;
+	if ( slot < 0 || devoProfCount[slot] >= DEVO_PROF_QUERIES - 1 ) {
+		devoProfCur = category;
+		return;
+	}
+	const int q = devoProfCount[slot]++;
+	qvkCmdWriteTimestamp( vk.cmd->command_buffer, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, devoProfPool[slot], q );
+	devoProfCat[slot][q] = (uint8_t)devoProfCur;
+	devoProfCur = Com_Clampi( 0, DEVO_PROF_COUNT - 1, category );
+}
+
+int vk_devo_profile_category( void )
+{
+	return devoProfCur;
+}
+
+// the frame was recorded to its end: its times may be read when it comes round again
+void vk_devo_profile_end( void )
+{
+	const int slot = devoProfSlot;
+	if ( slot < 0 )
+		return;
+	vk_devo_profile_mark( DEVO_PROF_OTHER );
+	devoProfValid[slot] = true;
+	devoProfSlot = -1;
+}
+
+void vk_devo_profile_shutdown( void )
+{
+	for ( int i = 0; i < NUM_COMMAND_BUFFERS; i++ ) {
+		if ( devoProfPool[i] != VK_NULL_HANDLE && qvkDestroyQueryPool )
+			qvkDestroyQueryPool( vk.device, devoProfPool[i], NULL );
+		devoProfPool[i] = VK_NULL_HANDLE;
+		devoProfCount[i] = 0;
+		devoProfValid[i] = false;
+	}
+	devoProfSlot = -1;
+}
+
+/*
+The numbers on screen, in the game's 640x480 virtual screen, below the HUD's top left.
+Called by the front end at the end of each frame, before the frame's commands go out.
+*/
+void R_DevoProfileDraw( void )
+{
+	if ( !vk_devo_profile_cvar()->integer ) {
+		devoProfFrames = 0;
+		devoProfSumTotal = 0.0;
+		Com_Memset( devoProfSum, 0, sizeof( devoProfSum ) );
+		devoProfShownFrames = 0;
+		return;
+	}
+	const int now = ri.Milliseconds();
+	if ( now - devoProfLastMs >= 500 && devoProfFrames > 0 ) {
+		for ( int c = 0; c < DEVO_PROF_COUNT; c++ )
+			devoProfShown[c] = devoProfSum[c] / devoProfFrames;
+		devoProfShownTotal = devoProfSumTotal / devoProfFrames;
+		devoProfShownFrames = devoProfFrames;
+		devoProfFrames = 0;
+		devoProfSumTotal = 0.0;
+		Com_Memset( devoProfSum, 0, sizeof( devoProfSum ) );
+		devoProfLastMs = now;
+	}
+	static int font = 0;
+	if ( !font )
+		font = RE_RegisterFont( "ocr_a" );
+	if ( !font || !tr.whiteShader )
+		return;
+	static const char *names[DEVO_PROF_COUNT] = {
+		"2D screen and the rest", "Sun shadows", "Near-lamp shadows", "Depth pre-pass",
+		"Player's view", "Glow", "Other views", "Bloom and gamma"
+	};
+	static const int order[DEVO_PROF_COUNT] = {
+		DEVO_PROF_SUN, DEVO_PROF_LAMPS, DEVO_PROF_PREPASS, DEVO_PROF_MAIN,
+		DEVO_PROF_GLOW, DEVO_PROF_VIEWS, DEVO_PROF_POST, DEVO_PROF_OTHER
+	};
+	const float shade[4] = { 0.0f, 0.0f, 0.0f, 0.6f };
+	const float white[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
+	const float grey[4] = { 0.75f, 0.75f, 0.75f, 1.0f };
+	const float gold[4] = { 0.95f, 0.75f, 0.35f, 1.0f };
+	const float x = 8.0f, y0 = 140.0f, line = 13.0f, w = 236.0f;
+	RE_SetColor( shade );
+	RE_StretchPic( x - 4.0f, y0 - 4.0f, w, line * ( DEVO_PROF_COUNT + 2 ) + 6.0f, 0, 0, 1, 1, tr.whiteShader->index );
+	RE_SetColor( NULL );
+	RE_Font_DrawString( (int)x, (int)y0, va( "GPU per frame (%d frames)", devoProfShownFrames ), gold, font, -1, 0.45f );
+	float y = y0 + line;
+	for ( int k = 0; k < DEVO_PROF_COUNT; k++ ) {
+		const int c = order[k];
+		const double ms = devoProfShown[c];
+		const double share = devoProfShownTotal > 0.0 ? 100.0 * ms / devoProfShownTotal : 0.0;
+		RE_Font_DrawString( (int)x, (int)y, names[c], grey, font, -1, 0.4f );
+		RE_Font_DrawString( (int)( x + 140.0f ), (int)y, va( "%6.2f ms %3.0f%%", ms, share ), white, font, -1, 0.4f );
+		y += line;
+	}
+	RE_Font_DrawString( (int)x, (int)y, "All", gold, font, -1, 0.4f );
+	RE_Font_DrawString( (int)( x + 140.0f ), (int)y, va( "%6.2f ms", devoProfShownTotal ), gold, font, -1, 0.4f );
 }
