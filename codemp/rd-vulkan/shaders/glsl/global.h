@@ -310,6 +310,9 @@ STRUCT (
 	    // spec beyond r_devoGI_blendRadius looks at: out there everything else is baked
 	    VEC4				( devo_far )
 	    VEC4				( devo_view_fwd )	// the view's forward axis (xyz) and the camera's distance along it (w), for the slices
+	    // the lights of each baked mask channel (0-7), and [8] the ones drawn regardless of the
+	    // masks (the game's own lights, coloured lamps without a channel, near-lamp shadows)
+	    UVEC4				( devo_chan_mask[9] )
 	    LIGHT_ENTRY_T		( light[128] )
 	    UVEC4				( devo_tile_mask[DEVO_TILE_COLS * DEVO_TILE_ROWS] )	// (128: every coloured lamp in view fits, see R_DevoGI_FillLights)
 	    UVEC4				( devo_slice_mask[DEVO_SLICES] )	// the lights reaching each distance slice

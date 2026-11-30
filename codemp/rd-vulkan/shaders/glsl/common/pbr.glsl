@@ -435,15 +435,39 @@
 				devoCount = 0;		// (test switch: no light list)
 			if ( devoFullBake )
 				devoCount = min( devoCount, int( u_lights.devo_far.y ) );
-			for ( int i = 0; i < devoCount; i++ )
+
+			/*
+			High spec, on a map surface: of the lamps in reach, the baked masks let through only
+			the ones whose mask channel lights this spot (a lamp behind a wall is dark here).
+			Each channel's lamps are listed (devo_chan_mask, see R_DevoGI_TileLights), so the
+			spot keeps only the lamps of its lit channels - plus the ones drawn regardless (the
+			game's own lights, coloured lamps without a mask, the lamps throwing the shadows of
+			what moves). A room lists dozens of lamps; a spot is reached by a few, and now
+			walks only those. The same lamps as the mask check in the loop lets through, so
+			the picture is the same.
+			*/
+			if ( devoMaskMode && !devoLow && devoAllowed && !devoLampsBaked ) {
+				uvec4 rel = u_lights.devo_chan_mask[8];
+				for ( int c = 0; c < 8; c++ ) {
+					vec4 layerC = c < 4 ? devoMask : devoMask2;
+					int k = c & 3;
+					float visC = k == 0 ? layerC.r : ( k == 1 ? layerC.g : ( k == 2 ? layerC.b : layerC.a ) );
+					if ( visC > 0.0 )
+						rel |= u_lights.devo_chan_mask[c];
+				}
+				devoTileBits &= rel;
+			}
+
+			// only the lights still set: each word's bits, lowest first
+			for ( int w = 0; w < 4; w++ )
 			{
-				if ( ( devoTileBits[i >> 5] & ( 1u << uint( i & 31 ) ) ) == 0u )
-					continue;	// can't reach this tile
-				#if 0
-					if ( ( u_LightMask & ( 1 << i ) ) == 0 ) {
-						continue;
-					}
-				#endif
+			uint devoWord = devoTileBits[w];
+			while ( devoWord != 0u )
+			{
+				int i = w * 32 + findLSB( devoWord );
+				devoWord &= devoWord - 1u;
+				if ( i >= devoCount )
+					break;
 
 				vkUniformLightEntry_t light = u_lights.light[i];
 				// origin.w = type + 10 * ( mask channel + 1 ) + 100 * ( shadow slot + 1 )
@@ -638,6 +662,7 @@
 
 				outColor += light.color * reflectance * attenuation * NL * moverVis;
 				devoBlockedLight += light.color * ( attenuation * NL * ( 1.0 - moverVis ) );
+			}
 			}
 
 			// DevoGI low spec: where a character blocks the sun, the sun's baked light comes
