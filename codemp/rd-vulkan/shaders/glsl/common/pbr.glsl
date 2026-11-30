@@ -422,7 +422,8 @@
 				// a lamp in the next room far behind leaves a near wall's pixels alone
 				float zView = dot( position, u_lights.devo_view_fwd.xyz ) - u_lights.devo_view_fwd.w;
 				int slice = int( floor( log2( max( zView, DEVO_SLICE_NEAR ) / DEVO_SLICE_NEAR ) * DEVO_SLICES_PER_OCTAVE ) );
-				devoTileBits &= u_lights.devo_slice_mask[clamp( slice, 0, DEVO_SLICES - 1 )];
+				if ( ( int( u_lights.devo_far.z ) & 2048 ) == 0 )	// (test switch 2048: no distance slices)
+					devoTileBits &= u_lights.devo_slice_mask[clamp( slice, 0, DEVO_SLICES - 1 )];
 			}
 
 			// a low spec spot looks only at the start of the list: the game's own lights and
@@ -446,7 +447,7 @@
 			walks only those. The same lamps as the mask check in the loop lets through, so
 			the picture is the same.
 			*/
-			if ( devoMaskMode && !devoLow && devoAllowed && !devoLampsBaked ) {
+			if ( devoMaskMode && !devoLow && devoAllowed && !devoLampsBaked && ( int( u_lights.devo_far.z ) & 4096 ) == 0 ) {	// (test switch 4096: no channel lists)
 				uvec4 rel = u_lights.devo_chan_mask[8];
 				for ( int c = 0; c < 8; c++ ) {
 					vec4 layerC = c < 4 ? devoMask : devoMask2;
