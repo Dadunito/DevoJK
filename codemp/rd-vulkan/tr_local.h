@@ -308,6 +308,7 @@ typedef struct image_s {
 	uint32_t				mipLevels;		// gl texture binding
 	VkSamplerAddressMode	wrapClampMode;	
 	struct image_s			*devoMask;		// DevoJK: a lightmap's DevoGI lamp shadow masks (live lighting), or NULL
+	struct image_s			*devoLampIds;	// DevoJK: high spec, which lamps each block of it draws fully live, or NULL
 } image_t;
 
 typedef struct cubemap_s {
@@ -2893,7 +2894,9 @@ void		R_DevoLights_List_f( void );
 float		R_DevoGI_LightmapAlpha( int page, int pixel );
 const byte	*R_DevoGI_LampMask( int page, int size, int layer );	// one RGBA layer of a lightmap page's lamp masks, or NULL
 void		R_DevoGI_FreeLampMasks( void );
-int			R_DevoGI_MaskBands( void );	// bands in the lamp mask image: 2 masks, + low spec lightmaps (high spec), + light directions
+int			R_DevoGI_MaskBands( void );
+int			R_DevoGI_LampIdBlock( void );	// high spec: lamps drawn fully live - mask pixels per block of the table, 0 none
+const byte	*R_DevoGI_LampIdMap( int page, int maskSize, int layer );	// one page of that table (RGBA: low / high bytes of 4 indices)	// bands in the lamp mask image: 2 masks, + low spec lightmaps (high spec), + light directions
 qboolean	R_DevoGI_LowBand( void );	// high spec keeps the low spec lightmaps as the masks' third band
 const byte	*R_DevoGI_LowLightmap( int page, int size );	// one page of them (RGB, size x size), or NULL
 const byte	*R_DevoGI_LightDirMap( int page, int size );	// one page of the low spec light directions (RGBA), or NULL

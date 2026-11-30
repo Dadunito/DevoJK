@@ -3017,6 +3017,11 @@ void RB_StageIteratorGeneric( void )
 		
 			if ( def.vk_light_flags & LIGHTDEF_USE_LIGHTMAP && def.vk_pbr_flags & PBR_HAS_DELUXEMAP )
 				vk_update_descriptor(  VK_DESC_PBR_DELUXE, pStage->bundle[1].deluxeMap->descriptor_set );
+			// DevoGI high spec (maps have no deluxemaps then): the slot holds which lamps each
+			// block of the lightmap draws fully live (see R_DevoGI_LampIdMap)
+			else if ( def.vk_light_flags & LIGHTDEF_USE_LIGHTMAP && pStage->bundle[1].image[0]
+				&& pStage->bundle[1].image[0]->devoLampIds )
+				vk_update_descriptor(  VK_DESC_PBR_DELUXE, pStage->bundle[1].image[0]->devoLampIds->descriptor_set );
 			else
 				vk_update_descriptor(  VK_DESC_PBR_DELUXE, tr.whiteImage->descriptor_set );
 

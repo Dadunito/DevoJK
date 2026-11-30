@@ -134,6 +134,12 @@ layout (constant_id = 9) const float identity_color = 1.0;
 	layout (set = VK_DESC_DEVO_MASK,	binding = 0) uniform sampler2D devo_mask_texture;	// DevoGI lamp shadow masks
 
 	//layout(set = 10, binding = 0) uniform samplerCube irradiance_texture;
+	#ifdef VK_DLIGHT_GPU
+		// DevoGI high spec: every light source of the map (see R_DevoGI_UploadFixtures)
+		layout( std430, set = VK_DESC_UNIFORM, binding = VK_DESC_UNIFORM_DEVO_FIXTURE_BINDING ) readonly buffer DevoFixtures {
+			vkUniformLightEntry_t devo_fixture[];
+		};
+	#endif
 	#include "common/pbr.glsl"
 
 	// DevoGI: where one band of the lamp mask image (see R_DevoGI_MaskBands) holds lightmap
@@ -166,6 +172,94 @@ layout (constant_id = 9) const float identity_color = 1.0;
 		float VH = clamp( dot( E, H ), 0.0, 1.0 );
 		return light * ( NLbump * CalcSpecular( specular, NH, NLbump, NE, LH, VH, roughness ) + ( NLbump - NLgeom ) * albedo );
 	}
+
+	#ifdef VK_DLIGHT_GPU
+	// DevoGI high spec: the lamps this spot draws fully live - four indices into the lamp
+	// table, from the lightmap's lamp table image (the deluxemap slot; 65535: none)
+	uvec4 DevoLampIdsAt( in vec2 uv )
+	{
+		ivec2 size = textureSize( deluxe_texture, 0 );
+		int h = size.y / 2;
+		if ( h < 1 || size.x < 1 )
+			return uvec4( 65535u );
+		ivec2 t = clamp( ivec2( floor( uv * vec2( float( size.x ), float( h ) ) ) ), ivec2( 0 ), ivec2( size.x - 1, h - 1 ) );
+		vec4 lo = texelFetch( deluxe_texture, t, 0 );
+		vec4 hi = texelFetch( deluxe_texture, t + ivec2( 0, h ), 0 );
+		return uvec4( round( lo * 255.0 ) ) + uvec4( round( hi * 255.0 ) ) * 256u;
+	}
+
+	/*
+	DevoGI high spec: the light sources drawn fully live - their whole light, not only a
+	highlight on baked light: the bake left it out here (see dgLiveLighting::lampIds).
+	Each lamp lights the spot by its exact shape (a glowing rectangle by its area), as
+	far as its baked mask says the spot sees it - its soft shadows on the walls - turned
+	to the normal map and the height field, with its highlight, and darkened where
+	something that moves blocks it (its near-lamp shadow view, if it has one).
+	*/
+	vec3 DevoLiveLamps( in uvec4 ids, in vec3 position, in vec3 N, in vec3 vertexNormal, in vec3 E, in float NE,
+		in vec3 albedo, in vec3 specular, in float roughness, in vec4 mask, in vec4 mask2 )
+	{
+		vec3 outColor = vec3( 0.0 );
+		int budget = 4;
+		float heightMin = 6.0 * max( u_lights.devo_sun_color.w, 1e-5 );
+		for ( int k = 0; k < 4; k++ ) {
+			uint id = ids[k];
+			if ( id >= uint( DEVO_FIXTURE_MAX ) )
+				continue;
+			vkUniformLightEntry_t light = devo_fixture[id];
+			float channel = floor( mod( light.origin.w, 100.0 ) / 10.0 ) - 1.0;
+			if ( channel < 0.0 )
+				continue;
+			vec4 layer = channel < 3.5 ? mask : mask2;
+			float c = mod( channel, 4.0 );
+			float vis = c < 0.5 ? layer.r : ( c < 1.5 ? layer.g : ( c < 2.5 ? layer.b : layer.a ) );
+			if ( vis <= 0.0 )
+				continue;
+			vec3  L = light.origin.xyz - position;
+			float d2 = dot( L, L );
+			float r2 = light.radius * light.radius;
+			if ( d2 > r2 )
+				continue;
+			float attenuation;
+			bool rect = light.axis.w > 0.0 && dot( light.axis.xyz, light.axis.xyz ) > 0.0;
+			if ( rect ) {
+				float ext = 4.0 * max( length( light.axis.xyz ), light.axis.w );
+				rect = d2 < ext * ext;
+			}
+			if ( rect ) {
+				attenuation = DevoRectLight( light, position, N, d2, r2, L );
+			} else {
+				attenuation = CalcDevoLampAttenuation( light, L / sqrt( d2 ), d2, r2 );
+				L /= sqrt( d2 );
+			}
+			float arriving = attenuation * max( light.color.r, max( light.color.g, light.color.b ) );
+			if ( arriving < 0.001 )
+				continue;
+			float hs = 1.0;
+			if ( devoHeightOn && budget > 0 && arriving > heightMin && ( int( u_lights.devo_far.z ) & 256 ) == 0 ) {
+				hs = DevoHeightShadow( L );
+				budget--;
+			}
+			vec3  H  = normalize( L + E );
+			float NL = clamp( dot( N, L ), 0.0, 1.0 ) * hs;
+			float LH = clamp( dot( L, H ), 0.0, 1.0 );
+			float NH = clamp( dot( N, H ), 0.0, 1.0 );
+			float VH = clamp( dot( E, H ), 0.0, 1.0 );
+			// what moves keeps this lamp off: its near-lamp shadow, if it has a slot
+			float moverVis = 1.0;
+			for ( int s = 0; s < 4; s++ ) {
+				if ( float( s ) < u_lights.devo_lamp_shadow_params.x && abs( u_lights.devo_slot_fixture[s] - float( id ) ) < 0.5 ) {
+					float strength = u_lights.devo_lamp_shadow[s * 2 + 1].w;
+					moverVis = mix( 1.0, DevoLampShadow( s, position, vertexNormal, light.origin.xyz ), strength );
+				}
+			}
+			vec3 lit = light.color * ( attenuation * NL * vis );
+			outColor += lit * ( albedo + CalcSpecular( specular, NH, NL, NE, LH, VH, roughness ) ) * moverVis;
+			devoBlockedLight += lit * ( 1.0 - moverVis );
+		}
+		return outColor;
+	}
+	#endif
 #endif
 
 void main() {
@@ -739,14 +833,25 @@ void main() {
 			#endif
 			// (a spot all the way out is lit as low spec lights it: no live lamps, only what
 			// moves - the characters' shadows, sabers and shots - on top of the baked light)
+			// high spec with the lamps drawn fully live: this spot's own lamps come from its lamp
+			// table (DevoLiveLamps), the light list adds only the game's own lights (sabers, shots)
+			bool devoLampsLiveHere = false;
+			#if defined(USE_LIGHTMAP) && defined(USE_TX1)
+				devoLampsLiveHere = devoLive && devoMaskMode && u_lights.devo_far.w > 0.5;
+			#endif
 			bool devoDbgMapSurface = false;	// (test switch 128: only map surfaces get the live light)
 			#if defined(USE_LIGHTMAP) && defined(USE_TX1)
 				devoDbgMapSurface = true;
 			#endif
 			if ( ( int( u_lights.devo_far.z ) & 1 ) == 0 && ( ( int( u_lights.devo_far.z ) & 128 ) == 0 || devoDbgMapSurface ) )
 			devoDyn = CalcDynamicLightContribution(roughness, N, E, u_camera.viewOrigin.xyz, viewDir - devoParallaxShift, NE, devoLitColour, specular.rgb, var_Normal.xyz,
-				devoSunVis, devoLive && devoAllowed, devoMask, devoMask2, devoMaskMode, devoLowSurface, devoLampsBaked, devoLowSurface && devoHasDir,
-				devoFarOnly) * devoContact;
+				devoSunVis, devoLive && devoAllowed, devoMask, devoMask2, devoMaskMode, devoLowSurface, devoLampsBaked || devoLampsLiveHere, devoLowSurface && devoHasDir,
+				devoFarOnly || devoLampsLiveHere) * devoContact;
+			#if defined(USE_LIGHTMAP) && defined(USE_TX1)
+			if ( devoLampsLiveHere && ( int( u_lights.devo_far.z ) & 33 ) == 0 )
+				devoDyn += DevoLiveLamps( DevoLampIdsAt( frag_tex_coord1 ), u_camera.viewOrigin.xyz - ( viewDir - devoParallaxShift ), N,
+					normalize( var_Normal.xyz ), E, NE, devoLitColour, specular.rgb, roughness, devoMask, devoMask2 ) * devoContact;
+			#endif
 			if ( !devoFarOnly && devoFar > 0.0 ) {
 				out_color.rgb = mix( out_color.rgb + devoDyn, devoFarBaked, devoFar );
 				devoDyn *= 1.0 - devoFar;

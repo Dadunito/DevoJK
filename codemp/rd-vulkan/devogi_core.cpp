@@ -2853,6 +2853,12 @@ static inline gvec3 gi_soft_point_target( const devoLight_t &lt, const gvec3 &fr
 	return lt.origin + et * ( jx * 2.0f * lt.softRadius ) + eb * ( jy * 2.0f * lt.softRadius );
 }
 
+// which fixture (live.fixtures, see gi_build_fixtures) each light belongs to, and - set
+// on one thread for one gi_direct_point call - up to four fixtures whose light to leave
+// out (high spec: the lamps drawn fully live there, see gi_build_live)
+static std::vector<int> gi_lightFixture;
+static thread_local const uint16_t *gi_directSkip;
+
 // the direction (unit, towards the light) of the light an emit() call below hands over:
 // set right before each call, on the same thread, for callers that want it (low spec's
 // light directions, see gi_lowDirTexel)
@@ -2915,6 +2921,11 @@ static void gi_direct_point( const giBake &bake, const giLightGrid &grid, const 
 		if ( cx >= 0 && cy >= 0 && cz >= 0 && cx < grid.nx && cy < grid.ny && cz < grid.nz ) {
 			for ( int li : grid.cells[( (size_t)cz * grid.ny + cy ) * grid.nx + cx] ) {
 				const devoLight_t &lt = gi_lights[li];
+				if ( gi_directSkip && li < (int)gi_lightFixture.size() ) {
+					const int fxi = gi_lightFixture[li];
+					if ( fxi >= 0 && ( gi_directSkip[0] == fxi || gi_directSkip[1] == fxi || gi_directSkip[2] == fxi || gi_directSkip[3] == fxi ) )
+						continue;	// drawn live here
+				}
 				gvec3 L = lt.origin - o;
 				const float d2 = gdot( L, L );
 				if ( d2 > lt.radius * lt.radius || d2 < 1e-4f )
@@ -4425,7 +4436,8 @@ static uint64_t gi_bsp_hash( const byte *fileBase, const dheader_t *header ) {
 // 3: not even their bounce light; the strong live sky only in the shade; softer masks.
 // 4: the shade test blurred wide (no bright rings).
 // 5: no shade test after all (it inverted the ambient occlusion); the layer 10% dimmer.
-#define DEVOGI_LIVE_REVISION	5
+// 6: the lamps drawn fully live leave the baked light (LIDS, see dgLiveLighting::lampIds).
+#define DEVOGI_LIVE_REVISION	6
 // The same for low spec (full) bakes alone: high spec bakes stay valid when only low spec
 // changes. 1: low spec is high spec minus the live lights (its bounce light, contact
 // shadows and exposure, with every light source baked on top). 2: the direct light's
@@ -4823,10 +4835,13 @@ static void gi_build_fixtures( dgLiveLighting &live, float exposure, const std::
 
 	live.fixtures.clear();
 	gi_fixtureGroup.clear();
+	gi_lightFixture.assign( n, -1 );
 	for ( int r = 0; r < n; r++ ) {
 		const std::vector<int> &m = members[r];
 		if ( m.empty() )
 			continue;
+		for ( int li : m )
+			gi_lightFixture[li] = (int)live.fixtures.size();
 		const devoLight_t &first = gi_lights[m[0]];
 		const float strength = scaleOf( first.group ) * exposure;
 		float photons = 0;
@@ -5053,6 +5068,77 @@ static void gi_build_lamp_masks( const giBake &bake, dgLiveLighting &live ) {
 		}
 	}
 
+	/*
+	High spec: which lamps are drawn fully live, per block of B x B mask pixels (see
+	dgLiveLighting::lampIds): the four that light the block most, summed over its pixels,
+	each on a channel of its own (a weaker one on a channel already taken stays baked).
+	A block, not each pixel, so the renderer's table of them stays small; every pixel of
+	the block gets these lamps' masks.
+	*/
+	const bool liveIds = g_set.liveOnly != 0;
+	const int B = 4;
+	const int bw = ( bs + B - 1 ) / B;
+	std::vector<int16_t> blockLamps;
+	if ( liveIds ) {
+		const size_t nblk = (size_t)bake.numPages * bw * bw;
+		blockLamps.assign( nblk * 4, -1 );
+		gi_parallel_for( (int)nblk, [&]( int blk ) {
+			const int p = blk / ( bw * bw ), rest = blk % ( bw * bw );
+			const int by = rest / bw, bx = rest % bw;
+			int ids[64];
+			float sum[64];
+			int cnt = 0;
+			for ( int y = by * B; y < Q_min( bs, by * B + B ); y++ ) {
+				for ( int x = bx * B; x < Q_min( bs, bx * B + B ); x++ ) {
+					const size_t q = ( (size_t)p * bs + y ) * bs + x;
+					for ( int k = 0; k < 4; k++ ) {
+						const int li = top[q * 4 + k];
+						if ( li < 0 )
+							continue;
+						int j = 0;
+						while ( j < cnt && ids[j] != li )
+							j++;
+						if ( j == cnt ) {
+							if ( cnt == 64 )
+								continue;
+							ids[cnt] = li;
+							sum[cnt] = 0.0f;
+							cnt++;
+						}
+						sum[j] += topE[q * 4 + k];
+					}
+				}
+			}
+			bool used[dgLiveLighting::maskLayers * 4] = {};
+			int16_t *out = &blockLamps[(size_t)blk * 4];
+			int nout = 0;
+			while ( nout < 4 ) {
+				int best = -1;
+				for ( int j = 0; j < cnt; j++ )
+					if ( ids[j] >= 0 && ( best < 0 || sum[j] > sum[best] ) )
+						best = j;
+				if ( best < 0 )
+					break;
+				const int li = ids[best];
+				ids[best] = -1;
+				const int c = live.fixtures[li].maskChannel;
+				if ( c < 0 || used[c] )
+					continue;
+				used[c] = true;
+				out[nout++] = (int16_t)li;
+			}
+		} );
+		live.lampIdBlock = B;
+		live.lampIds.assign( nblk * 4, 0xFFFF );
+		int liveCount = 0;
+		for ( size_t i = 0; i < nblk * 4; i++ )
+			if ( blockLamps[i] >= 0 ) {
+				live.lampIds[i] = (uint16_t)blockLamps[i];
+				liveCount++;
+			}
+		dg_print( "DevoGI: lamps drawn fully live: %d lamp places in %d blocks\n", liveCount, (int)nblk );
+	}
+
 	// 3. how much of each lamp a pixel sees: rays to points spread over the lamp
 	live.lampMask.assign( npix * 4 * dgLiveLighting::maskLayers, 0 );
 	// 4 x 4 points over the rectangle (one for a point light), each traced from a different
@@ -5088,7 +5174,13 @@ static void gi_build_lamp_masks( const giBake &bake, dgLiveLighting &live ) {
 			}
 			bool written[dgLiveLighting::maskLayers * 4] = {};
 			for ( int k = 0; k < 4; k++ ) {
-				const int li = top[q * 4 + k];
+				int li = top[q * 4 + k];
+				if ( liveIds ) {
+					// (high spec: the block's live lamps)
+					const size_t page = q / ( (size_t)bs * bs ), rest = q % ( (size_t)bs * bs );
+					const int yy = (int)( rest / bs ), xx = (int)( rest % bs );
+					li = blockLamps[( ( page * bw + yy / B ) * bw + xx / B ) * 4 + k];
+				}
 				if ( li < 0 || live.fixtures[li].maskChannel < 0 )
 					continue;
 				// two lamps on one channel here (a faint overlap): the stronger one, first
@@ -5253,6 +5345,52 @@ static void gi_build_live( giBake &bake, dgLiveLighting &live, const giLightGrid
 	if ( relight ) {
 		gi_build_fixtures( live, exposure, groupScale );
 		gi_build_lamp_masks( bake, live );
+		/*
+		High spec: the lamps drawn fully live (see dgLiveLighting::lampIds) leave the baked
+		light. The lamps' direct light is traced once more, each texel leaving out its
+		block's live lamps; what is left - the lamps that can't be drawn live there - is
+		the lamps' light the bounce maps keep. The live ones the renderer draws whole.
+		*/
+		if ( !live.lampIds.empty() && lightGrid && live.lampIdBlock > 0 && live.bouncePageSize > 0 ) {
+			const int bs = live.bouncePageSize, f = Q_max( 1, DEVOGI_LM_SIZE / bs ), B = live.lampIdBlock, bw = ( bs + B - 1 ) / B;
+			const size_t n = bake.texels.size();
+			gi_progress_stage( "Lamps drawn live", 0.93f, 0.02f );
+			const int start = dg_ms();
+			std::vector<gvec3> ld( n );
+			gi_parallel_for( (int)n, [&]( int i ) {
+				const giTexel &tx = bake.texels[i];
+				if ( tx.styleValue != 0 )
+					return;
+				const int mx = Q_min( bs - 1, tx.x / f ), my = Q_min( bs - 1, tx.y / f );
+				gi_directSkip = &live.lampIds[( ( (size_t)tx.page * bw + my / B ) * bw + mx / B ) * 4];
+				gvec3 sum;
+				gi_direct_point( bake, *lightGrid, tx.pos, tx.normal, tx.faceNormal, (uint32_t)i * 2654435761u, tx.size,
+					[&]( int group, const gvec3 &rgb ) {
+						if ( group != gi_sunGroup && group >= 0 && group < (int)groupScale.size() )
+							sum += rgb * groupScale[group];
+					} );
+				gi_directSkip = NULL;
+				ld[i] = sum;
+			}, true );
+			// smoothed like the full direct light, and the buried texels take their neighbour's
+			std::vector<gvec3> pos( n );
+			std::vector<int> all( n );
+			for ( size_t i = 0; i < n; i++ ) {
+				pos[i] = bake.texels[i].pos;
+				all[i] = (int)i;
+			}
+			const float radius = bake.texelSize * ( 1.0f + Com_Clamp( 0.25f, 4.0f, g_set.aa ) );
+			giSpatialHash hash;
+			hash.build( pos, all, radius );
+			gi_world_smooth( bake, hash, ld, radius );
+			const std::vector<int> src = gi_buried_sources( bake );
+			for ( size_t i = 0; i < n; i++ )
+				if ( src[i] >= 0 )
+					ld[i] = ld[src[i]];
+			bake.liveDirect.swap( ld );
+			gi_build_bounce_maps( bake, live, relight, exposure, intensity );
+			dg_print( "DevoGI: the lamps drawn live left the baked light (%.1fs)\n", ( dg_ms() - start ) / 1000.0f );
+		}
 		// (coloured lamps left without a mask channel stay live, as before - see
 		// gi_bake_unmasked_colored, not used)
 		// the masks' channel 3 (the first layer's alpha): the contact shadows (1 = open) -
@@ -7751,6 +7889,14 @@ std::vector<byte> DG_WriteCache( uint64_t bspHash, uint64_t settingsHash, const 
 	gi_put( file, live.lampMask.data(), live.lampMask.size() );
 	gi_section_end( file, s );
 
+	// high spec: the lamps drawn fully live (see dgLiveLighting::lampIds)
+	if ( !live.lampIds.empty() ) {
+		s = gi_section_begin( file, "LIDS" );
+		gi_put_i32( file, live.lampIdBlock );
+		gi_put( file, live.lampIds.data(), live.lampIds.size() * 2 );
+		gi_section_end( file, s );
+	}
+
 	// low spec: where the direct light comes from (see dgLiveLighting::lightDir)
 	if ( !live.lightDir.empty() ) {
 		s = gi_section_begin( file, "LDIR" );
@@ -7837,6 +7983,14 @@ static bool gi_read_sections( const byte *p, const byte *end, dgResult &result )
 		}
 		else if ( !memcmp( tag, "LDIR", 4 ) ) {
 			live.lightDir.assign( q, qend );
+		}
+		else if ( !memcmp( tag, "LIDS", 4 ) ) {
+			int32_t block = 0;
+			if ( !get( &block, 4 ) )
+				return false;
+			live.lampIdBlock = block;
+			live.lampIds.resize( ( qend - q ) / 2 );
+			get( live.lampIds.data(), live.lampIds.size() * 2 );
 		}
 		else if ( !memcmp( tag, "VLMP", 4 ) ) {
 			result.vertexLamps.assign( q, qend );
@@ -7926,6 +8080,16 @@ bool DG_ReadCache( const byte *data, size_t length, const byte *bsp,
 			live.lampMask.clear();	// some other size: damaged, live lamps stay baked only
 		if ( live.lightDir.size() != layer )
 			live.lightDir.clear();
+		// the live lamps' table must fit the bounce maps' pages (else: lamps baked, as before)
+		{
+			const int bs = live.bouncePageSize, B = live.lampIdBlock;
+			const size_t pages = bs > 0 ? layer / 4 / ( (size_t)bs * bs ) : 0;
+			const int bw = B > 0 ? ( bs + B - 1 ) / B : 0;
+			if ( B <= 0 || live.lampIds.size() != pages * bw * bw * 4 ) {
+				live.lampIds.clear();
+				live.lampIdBlock = 0;
+			}
+		}
 	}
 	for ( const dgLightmapMove &m : result.lightmapMoves )
 		if ( m.surf < 0 || m.surf >= numSurfs || m.page < bspPages || m.page >= numPages || m.scale < 1 || m.scale > 8 )
