@@ -30,6 +30,8 @@ This file is part of DevoJK by Devoted, licensed under GPLv2.
 #include "devogi_core.h"
 
 #include <algorithm>
+#include <array>
+#include <cstdio>
 #include <string>
 #include <vector>
 
@@ -1826,6 +1828,63 @@ void R_DevoGI_FillLights( const trRefdef_t *refdef, vkUniformLight_t *u )
 			gi_lightFade[i] = gi_lightPicked[i] ? Q_min( 1.0f, gi_lightFade[i] + dt / fadeTime )
 				: Q_max( 0.0f, gi_lightFade[i] - dt / fadeTime );
 	}
+	/*
+	r_devoGI_lampLog 1: writes devogi_lamps.log (next to the game) - every lamp that joins
+	or leaves the live list, and every change of the lamps throwing the shadows of what
+	moves, with where the camera was. To find a lamp that switches on and off.
+	*/
+	{
+		static cvar_t *lampLog = ri.Cvar_Get( "r_devoGI_lampLog", "0", CVAR_TEMP, "DevoGI: log the lamps joining and leaving the live list and the near-lamp shadow slots to devogi_lamps.log (1 = on)" );
+		static std::vector<char> loggedPicked;
+		static std::vector<std::array<float, 4>> loggedSlots;
+		if ( lampLog->integer && backEnd.viewParms.portalView == PV_NONE && !cubeView ) {
+			FILE *lf = fopen( "devogi_lamps.log", "a" );
+			if ( lf ) {
+				const float *cam = refdef->vieworg;
+				if ( loggedPicked.size() != numFixtures ) {
+					loggedPicked.assign( numFixtures, 0 );
+					fprintf( lf, "---- log start: %d lamps on the map, list room %d, %d candidates in vis\n", (int)numFixtures, room, (int)cand.size() );
+				}
+				for ( size_t i = 0; i < numFixtures; i++ ) {
+					if ( loggedPicked[i] == gi_lightPicked[i] )
+						continue;
+					const dgFixture &fx = gi_live.fixtures[i];
+					const bool vis = DG_FixtureInPVS( cam, fx );
+					fprintf( lf, "%8d cam %6.0f %6.0f %6.0f  lamp %4d %s  at %6.0f %6.0f %6.0f  dist %5.0f  rgb %.3g %.3g %.3g  reach %.0f  size %.0fx%.0f  channel %d  shader %d  %s\n",
+						ri.Milliseconds(), cam[0], cam[1], cam[2], (int)i, gi_lightPicked[i] ? "JOINS" : "LEAVES",
+						fx.origin[0], fx.origin[1], fx.origin[2], Distance( fx.origin, cam ), fx.rgb[0], fx.rgb[1], fx.rgb[2], fx.reach,
+						2.0f * fx.halfU, 2.0f * fx.halfV, fx.maskChannel, fx.shader,
+						gi_lightPicked[i] ? "" : ( vis ? "(still in vis: ranked out)" : "(out of vis)" ) );
+					loggedPicked[i] = gi_lightPicked[i];
+				}
+				// the shadow slots
+				std::vector<std::array<float, 4>> slots;
+				for ( int k = 0; k < lampSlots; k++ )
+					slots.push_back( { gi_lampShadow[k].origin[0], gi_lampShadow[k].origin[1], gi_lampShadow[k].origin[2], 0.0f } );
+				bool changed = slots.size() != loggedSlots.size();
+				for ( size_t k = 0; !changed && k < slots.size(); k++ )
+					changed = slots[k][0] != loggedSlots[k][0] || slots[k][1] != loggedSlots[k][1] || slots[k][2] != loggedSlots[k][2];
+				if ( changed ) {
+					fprintf( lf, "%8d cam %6.0f %6.0f %6.0f  shadow slots now:", ri.Milliseconds(), cam[0], cam[1], cam[2] );
+					for ( int k = 0; k < lampSlots; k++ ) {
+						int idx = -1;
+						for ( size_t f = 0; f < numFixtures && idx < 0; f++ )
+							if ( DistanceSquared( gi_live.fixtures[f].origin, gi_lampShadow[k].origin ) < 0.01f )
+								idx = (int)f;
+						const int ch = idx >= 0 ? gi_live.fixtures[idx].maskChannel : -2;
+						fprintf( lf, "  [lamp %d channel %d strength %.2f]", idx, ch, gi_lampShadow[k].strength );
+					}
+					fprintf( lf, "\n" );
+					loggedSlots = slots;
+				}
+				fclose( lf );
+			}
+		} else if ( !lampLog->integer && !loggedPicked.empty() ) {
+			loggedPicked.clear();
+			loggedSlots.clear();
+		}
+	}
+
 	// the ones fading out keep their place while there is room
 	for ( size_t i = 0; !cubeView && i < numFixtures && (int)cand.size() < room; i++ )
 		if ( !gi_lightPicked[i] && gi_lightFade[i] > 0.0f )
