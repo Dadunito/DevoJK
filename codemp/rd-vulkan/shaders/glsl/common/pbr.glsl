@@ -426,6 +426,8 @@
 			int devoCount = int( u_lights.num_lights );
 			if ( devoLow )
 				devoCount = min( devoCount, int( u_lights.devo_far.x ) );
+			if ( ( int( u_lights.devo_far.z ) & 32 ) != 0 )
+				devoCount = 0;		// (test switch: no light list)
 			if ( devoFullBake )
 				devoCount = min( devoCount, int( u_lights.devo_far.y ) );
 			for ( int i = 0; i < devoCount; i++ )
@@ -617,7 +619,7 @@
 			it, by walls as by characters - indoors, where the whole sun is kept off, the
 			room's reflection dims as it does in high spec (see gen_frag).
 			*/
-			if ( devoLow && dot( vertexNormal, u_lights.devo_sun_dir.xyz ) > ( devoBakedDir ? -0.2 : 0.0 ) && ( devoSunVis > 0.0 || devoBakedDir ) )
+			if ( ( int( u_lights.devo_far.z ) & 64 ) == 0 && devoLow && dot( vertexNormal, u_lights.devo_sun_dir.xyz ) > ( devoBakedDir ? -0.2 : 0.0 ) && ( devoSunVis > 0.0 || devoBakedDir ) )
 			{
 				vec3  L  = u_lights.devo_sun_dir.xyz;
 				float blockedVis = ( devoSunVis > 0.0 && !devoFullBake ) ? CalcDevoSunShadow( position, vertexNormal, L, 1.0, false ) : 1.0;
@@ -631,7 +633,7 @@
 
 			// DevoGI: the sun, live, with its baked shadow (devoSunVis) until the
 			// renderer draws its own sun shadows
-			if ( devoAllowed && u_lights.devo_sun_dir.w > 0.5 && u_lights.devo_sun_dir.w < 1.5 && dot( vertexNormal, u_lights.devo_sun_dir.xyz ) > -0.2 )
+			if ( ( int( u_lights.devo_far.z ) & 64 ) == 0 && devoAllowed && u_lights.devo_sun_dir.w > 0.5 && u_lights.devo_sun_dir.w < 1.5 && dot( vertexNormal, u_lights.devo_sun_dir.xyz ) > -0.2 )
 			{
 				vec3  L  = u_lights.devo_sun_dir.xyz;
 				devoSunVis = CalcDevoSunShadow( position, vertexNormal, L, devoSunVis, devoMaskMode );

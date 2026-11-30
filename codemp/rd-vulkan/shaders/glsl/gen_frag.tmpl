@@ -739,7 +739,11 @@ void main() {
 			#endif
 			// (a spot all the way out is lit as low spec lights it: no live lamps, only what
 			// moves - the characters' shadows, sabers and shots - on top of the baked light)
-			if ( ( int( u_lights.devo_far.z ) & 1 ) == 0 )
+			bool devoDbgMapSurface = false;	// (test switch 128: only map surfaces get the live light)
+			#if defined(USE_LIGHTMAP) && defined(USE_TX1)
+				devoDbgMapSurface = true;
+			#endif
+			if ( ( int( u_lights.devo_far.z ) & 1 ) == 0 && ( ( int( u_lights.devo_far.z ) & 128 ) == 0 || devoDbgMapSurface ) )
 			devoDyn = CalcDynamicLightContribution(roughness, N, E, u_camera.viewOrigin.xyz, viewDir - devoParallaxShift, NE, devoLitColour, specular.rgb, var_Normal.xyz,
 				devoSunVis, devoLive && devoAllowed, devoMask, devoMask2, devoMaskMode, devoLowSurface, devoLampsBaked, devoLowSurface && devoHasDir,
 				devoFarOnly) * devoContact;
