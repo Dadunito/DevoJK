@@ -774,11 +774,19 @@ pixel as before (the pre-pass depth lies a hair further away, so the front surfa
 passes). Only the map's own solid, opaque surfaces take part; glass, alpha-tested leaves
 and grates, decals, the sky, models and the first-person weapon are drawn as before.
 */
-static uint32_t devoDepthPipe[MAX_VK_PIPELINES];	// a pipeline's depth-only twin
+/*
+The same depth-only programs draw the shadow maps (the sun's two views and the views of
+the lamps throwing the shadows of what moves): a shadow map keeps only depth, but every
+surface was drawn into it with its full lit program - the light list, the sun, the
+reflections - for every texel, and the colour thrown away. Solid surfaces now write their
+depth and nothing else; alpha-tested ones (grates, leaves) keep their program, which cuts
+their holes. The shadows are the same.
+*/
+static uint32_t devoDepthPipe[2][MAX_VK_PIPELINES];	// a pipeline's depth-only twins (pre-pass, shadow map)
 
-static qboolean RB_DevoPrepassItem( const DrawItem &item )
+static qboolean RB_DevoPrepassItem( const DrawItem &item, qboolean worldOnly = qtrue )
 {
-	if ( !item.vbo_world_index || item.ibo != nullptr || item.indexedIndirect )
+	if ( worldOnly && ( !item.vbo_world_index || item.ibo != nullptr || item.indexedIndirect ) )
 		return qfalse;		// the map's own surfaces only
 	if ( item.depthRange != DEPTH_RANGE_NORMAL || item.polygonOffset || item.pipeline >= vk.pipelines_count )
 		return qfalse;
@@ -794,19 +802,24 @@ static qboolean RB_DevoPrepassItem( const DrawItem &item )
 	return qtrue;
 }
 
-static uint32_t RB_DevoDepthPipeline( uint32_t pipeline )
+// kind 1: the pre-pass (a hair further away), 2: a shadow map (exact depth)
+static uint32_t RB_DevoDepthPipeline( uint32_t pipeline, int kind )
 {
 	Vk_Pipeline_Def def = vk.pipelines[pipeline].def;
-	def.devo_depth_only = 1;
-	const uint32_t cached = devoDepthPipe[pipeline];
+	def.devo_depth_only = kind;
+	uint32_t &cached = devoDepthPipe[kind - 1][pipeline];
 	if ( cached < vk.pipelines_count && memcmp( &vk.pipelines[cached].def, &def, sizeof( def ) ) == 0 )
 		return cached;
-	devoDepthPipe[pipeline] = vk_find_pipeline_ext( 0, &def, qfalse );
-	return devoDepthPipe[pipeline];
+	cached = vk_find_pipeline_ext( 0, &def, qfalse );
+	return cached;
 }
 
 static void RB_DrawItems( int numDrawItems, const DrawItem *drawItems, qboolean depthOnly = qfalse ) 
 {
+	// a shadow map: solid surfaces with the depth-only program, the rest as they are
+	static cvar_t *shadowDepth = ri.Cvar_Get( "r_devoShadowDepthOnly", "1", CVAR_ARCHIVE, "DevoJK: draw solid surfaces into the shadow maps with a depth-only program (same shadows, faster)\n 0: off\n 1: on" );
+	const qboolean shadowMap = ( vk.renderPassIndex == RENDER_PASS_DEVO_SHADOW && shadowDepth->integer ) ? qtrue : qfalse;
+
 	uint32_t i;
 	VkViewport viewport;
 	VkRect2D scissor_rect;
@@ -820,8 +833,14 @@ static void RB_DrawItems( int numDrawItems, const DrawItem *drawItems, qboolean 
 		RB_BindDescriptorSets( drawItem );
 
 		const qboolean draw = depthOnly ? RB_DevoPrepassItem( drawItem ) : qtrue;
-		if ( draw )
-			vk_bind_pipeline( depthOnly ? RB_DevoDepthPipeline( drawItem.pipeline ) : drawItem.pipeline );
+		if ( draw ) {
+			if ( depthOnly )
+				vk_bind_pipeline( RB_DevoDepthPipeline( drawItem.pipeline, 1 ) );
+			else if ( shadowMap && RB_DevoPrepassItem( drawItem, qfalse ) )
+				vk_bind_pipeline( RB_DevoDepthPipeline( drawItem.pipeline, 2 ) );
+			else
+				vk_bind_pipeline( drawItem.pipeline );
+		}
 
 		if( drawItem.bind_count )
 			qvkCmdBindVertexBuffers( vk.cmd->command_buffer, 

@@ -1326,7 +1326,7 @@ VkPipeline vk_create_pipeline( const Vk_Pipeline_Def *def, renderPass_t renderPa
     else
         rasterization_state.lineWidth = 1.0f;
 
-    if ( def->polygon_offset || def->devo_depth_only ) {	// (pre-pass: a hair further away, see RB_DevoDepthPrepass)
+    if ( def->polygon_offset || def->devo_depth_only == 1 ) {	// (pre-pass: a hair further away, see RB_DevoDepthPrepass)
         rasterization_state.depthBiasEnable = VK_TRUE;
         rasterization_state.depthBiasClamp = 0.0f; // dynamic depth bias state
 #ifdef USE_REVERSED_DEPTH
