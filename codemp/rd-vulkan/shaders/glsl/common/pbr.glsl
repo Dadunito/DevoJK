@@ -516,7 +516,7 @@
 				// formula gives the same light, for a fraction of the work)
 				if ( devoRect ) {
 					float ext = 4.0 * max( length( light.axis.xyz ), light.axis.w );
-					devoRect = sqrLightDist < ext * ext;
+					devoRect = sqrLightDist < ext * ext && ( int( u_lights.devo_far.z ) & 512 ) == 0;	// (test switch 512)
 				}
 				if ( devoRect ) {
 					attenuation = DevoRectLight( light, position, N, sqrLightDist, radiusSqr, L );
@@ -550,7 +550,7 @@
 
 				vec3  H  = normalize(L + E);
 				float hsLamp = 1.0;
-				if ( devoHeightOn && devoHeightBudget > 0 && arriving > ( devoLamp ? devoHeightMin : 0.05 ) ) {
+				if ( devoHeightOn && devoHeightBudget > 0 && arriving > ( devoLamp ? devoHeightMin : 0.05 ) && ( int( u_lights.devo_far.z ) & 256 ) == 0 ) {
 					hsLamp = DevoHeightShadow( L );
 					devoHeightBudget--;
 				}
@@ -591,6 +591,7 @@
 						outColor += lit * ( diffuse + CalcSpecular(specular, NH, NL, NE, LH, VH, roughness) ) * moverVis;
 						continue;
 					}
+					if ( ( int( u_lights.devo_far.z ) & 1024 ) == 0 )	// (test switch 1024)
 					outColor += lit * CalcSpecular(specular, NH, NL, NE, LH, VH, roughness) * moverVis;
 					// the baked light turned to the normal map and the height field: only the
 					// difference, so the brightness stays as baked and the relief shows (as in
