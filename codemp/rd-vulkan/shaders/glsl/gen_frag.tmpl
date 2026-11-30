@@ -498,7 +498,12 @@ void main() {
 			lightColor = u_entity.directedLight.rgb;
 			ambientColor = u_entity.ambientLight.rgb;
 			devoSunVis = u_entity.ambientLight.w;	// from the light probes
-			devoAllowed = true;
+			// (above 1.5: high spec beyond the circle - the probes hold all the light, as in
+			// low spec, and nothing is drawn live: see R_DevoGI_BeyondCircle)
+			bool devoEntityBaked = devoSunVis > 1.5;
+			if ( devoEntityBaked )
+				devoSunVis -= 2.0;
+			devoAllowed = !devoEntityBaked;
 			diffuse = base;
 			attenuation = 1.0;
 		#elif defined(USE_LIGHT_VERTEX)
@@ -732,7 +737,8 @@ void main() {
 			// (a spot all the way out is lit as low spec lights it: no live lamps, only what
 			// moves - the characters' shadows, sabers and shots - on top of the baked light)
 			devoDyn = CalcDynamicLightContribution(roughness, N, E, u_camera.viewOrigin.xyz, viewDir - devoParallaxShift, NE, devoLitColour, specular.rgb, var_Normal.xyz,
-				devoSunVis, devoLive && devoAllowed, devoMask, devoMask2, devoMaskMode, devoLowSurface, devoLampsBaked, devoLowSurface && devoHasDir) * devoContact;
+				devoSunVis, devoLive && devoAllowed, devoMask, devoMask2, devoMaskMode, devoLowSurface, devoLampsBaked, devoLowSurface && devoHasDir,
+				devoFarOnly) * devoContact;
 			if ( !devoFarOnly && devoFar > 0.0 ) {
 				out_color.rgb = mix( out_color.rgb + devoDyn, devoFarBaked, devoFar );
 				devoDyn *= 1.0 - devoFar;

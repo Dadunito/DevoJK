@@ -981,9 +981,24 @@ static bool R_DevoGI_ProbeCube( const vec3_t point, bool withDirect, float cube[
 	return true;
 }
 
-qboolean R_DevoGI_EntityLighting( const vec3_t point, vec3_t ambient, vec3_t directed, vec3_t lightDir, float *sunVis )
+/*
+High spec near the camera, low spec further out (r_devoGI_blend): a model - a player, an
+item - is a whole, so it is on one side or the other: beyond the middle of the circle's
+soft edge (across the ground, as the map's surfaces measure it) it is lit all baked.
+*/
+qboolean R_DevoGI_BeyondCircle( const vec3_t point )
 {
-	const bool withDirect = !gi_liveActive && gi_live.probesDirect.size() == gi_live.probes.size();
+	if ( !gi_liveActive || !gi_lowBand || r_devoGI_blendRadius->value <= 0.0f )
+		return qfalse;
+	const float dx = point[0] - tr.refdef.vieworg[0], dy = point[1] - tr.refdef.vieworg[1];
+	const float r = r_devoGI_blendRadius->value;
+	return dx * dx + dy * dy > r * r ? qtrue : qfalse;
+}
+
+qboolean R_DevoGI_EntityLighting( const vec3_t point, vec3_t ambient, vec3_t directed, vec3_t lightDir, float *sunVis, qboolean baked )
+{
+	// (baked: high spec beyond the circle - all the light from the probes, as low spec has it)
+	const bool withDirect = ( !gi_liveActive || baked ) && gi_live.probesDirect.size() == gi_live.probes.size();
 	float cube[6][3];
 	if ( !R_DevoGI_ProbeCube( point, withDirect, cube, sunVis ) )
 		return qfalse;
@@ -1622,6 +1637,7 @@ void R_DevoGI_FillLights( const trRefdef_t *refdef, vkUniformLight_t *u )
 	// a low spec spot looks at the game's own lights (already in the list) and, added
 	// below, the light sources throwing a character's shadow: they lead the list
 	u->devo_far[0] = (float)u->num_lights;
+	u->devo_far[1] = (float)u->num_lights;	// (the game's own lights: all there is so far)
 	if ( !( gi_liveActive || gi_lowShadows ) || ( refdef->rdflags & RDF_NOWORLDMODEL ) || !tr.world )
 		return;
 	// the sun's own view only needs depth: no lighting there, and above all the shaders

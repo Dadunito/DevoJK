@@ -299,8 +299,9 @@ STRUCT (
 	    // only a view that uses them uploads them (see vk_update_light_constants)
 	    VEC4				( devo_tile_rect )
 	    // x: how many lights at the start of the list a low spec pixel looks at (the game's
-	    // own lights and the light sources throwing a character's shadow come first; high
-	    // spec beyond r_devoGI_blendRadius needs no others)
+	    // own lights and the light sources throwing a character's shadow come first);
+	    // y: how many of them are the game's own lights (sabers, shots) - all that high
+	    // spec beyond r_devoGI_blendRadius looks at: out there everything else is baked
 	    VEC4				( devo_far )
 	    LIGHT_ENTRY_T		( light[128] )
 	    UVEC4				( devo_tile_mask[DEVO_TILE_COLS * DEVO_TILE_ROWS] )	// (128: every coloured lamp in view fits, see R_DevoGI_FillLights)

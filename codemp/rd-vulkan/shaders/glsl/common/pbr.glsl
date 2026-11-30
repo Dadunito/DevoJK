@@ -390,7 +390,9 @@
 			in bool devoMaskMode,
 			in bool devoLow,
 			in bool devoLampsBaked,
-			in bool devoBakedDir )		// low spec: the baked light's direction draws the relief (DevoBakedLamp)
+			in bool devoBakedDir,		// low spec: the baked light's direction draws the relief (DevoBakedLamp)
+			in bool devoFullBake )		// high spec beyond the circle: all light baked, no light source's
+										// real-time shadow - only the game's own lights (sabers, shots)
 		{
 			vec3 outColor = vec3(0.0);
 			vec3 position = viewOrigin - viewDir;
@@ -424,6 +426,8 @@
 			int devoCount = int( u_lights.num_lights );
 			if ( devoLow )
 				devoCount = min( devoCount, int( u_lights.devo_far.x ) );
+			if ( devoFullBake )
+				devoCount = min( devoCount, int( u_lights.devo_far.y ) );
 			for ( int i = 0; i < devoCount; i++ )
 			{
 				if ( ( devoTileBits[i >> 5] & ( 1u << uint( i & 31 ) ) ) == 0u )
@@ -616,7 +620,7 @@
 			if ( devoLow && dot( vertexNormal, u_lights.devo_sun_dir.xyz ) > ( devoBakedDir ? -0.2 : 0.0 ) && ( devoSunVis > 0.0 || devoBakedDir ) )
 			{
 				vec3  L  = u_lights.devo_sun_dir.xyz;
-				float blockedVis = devoSunVis > 0.0 ? CalcDevoSunShadow( position, vertexNormal, L, 1.0, false ) : 1.0;
+				float blockedVis = ( devoSunVis > 0.0 && !devoFullBake ) ? CalcDevoSunShadow( position, vertexNormal, L, 1.0, false ) : 1.0;
 				float NLgeom = clamp( dot( vertexNormal, L ), 0.0, 1.0 );
 				float NLbump = clamp( dot( N, L ), 0.0, 1.0 ) * DevoHeightShadow( L );
 				if ( !devoBakedDir )

@@ -224,6 +224,7 @@ typedef struct trRefEntity_s {
 	int			ambientLightInt;	// 32 bit rgba packed
 	vec3_t		directedLight;
 	float		devoSunVis;		// DevoGI live lighting: how much of the sun the model sees, 0..1
+	qboolean	devoBaked;		// DevoGI high spec: beyond the circle (r_devoGI_blend) - lit all baked, as in low spec
 
 #ifdef USE_PMLIGHT
 	vec3_t		shadowLightDir;	// normalized direction towards light
@@ -2898,7 +2899,8 @@ const byte	*R_DevoGI_LowLightmap( int page, int size );	// one page of them (RGB
 const byte	*R_DevoGI_LightDirMap( int page, int size );	// one page of the low spec light directions (RGBA), or NULL
 qboolean	R_DevoGI_LiveActive( void );
 qboolean	R_DevoGI_MoverLighting( void );
-qboolean	R_DevoGI_EntityLighting( const vec3_t point, vec3_t ambient, vec3_t directed, vec3_t lightDir, float *sunVis );
+qboolean	R_DevoGI_EntityLighting( const vec3_t point, vec3_t ambient, vec3_t directed, vec3_t lightDir, float *sunVis, qboolean baked = qfalse );
+qboolean	R_DevoGI_BeyondCircle( const vec3_t point );	// high spec: out where everything is baked (r_devoGI_blend)
 void		R_DevoGI_FillLights( const trRefdef_t *refdef, vkUniformLight_t *uniform );
 qboolean	R_DevoGI_SunShadowView( const viewParms_t *mainView, viewParms_t *out, int cascade );
 void		R_DevoGI_SunShadowDrawn( const viewParms_t *view );
