@@ -463,6 +463,7 @@ static int					gi_livePageSize;
 // lamp mask image's last band; and whether that band exists
 static std::vector<byte>	gi_lightDirMap;
 static bool					gi_dirBand;
+static int					gi_maskLayers;		// layers in the lamp mask image (four channels each)
 
 // a page set (pages x src x src, ch bytes per pixel) scaled to dst x dst: each pixel the
 // average of the ones it covers (or the nearest one, scaling up)
@@ -578,6 +579,7 @@ byte *R_DevoGI_Process( const char *mapName, const byte *fileBase, const dheader
 	gi_liveAlpha.clear();
 	gi_lightDirMap.clear();
 	gi_dirBand = false;
+	gi_maskLayers = 0;
 	gi_shadowValid[0] = gi_shadowValid[1] = false;
 	gi_numLampShadows = 0;
 	gi_lightFade.clear();		// a new map's lights fade in from dark
@@ -723,6 +725,7 @@ byte *R_DevoGI_Process( const char *mapName, const byte *fileBase, const dheader
 			out[i * 3 + 2] = result.live.bounce[i * 4 + 2];
 			gi_liveAlpha[i] = result.live.bounce[i * 4 + 3];
 		}
+		gi_maskLayers = result.live.MaskLayers();
 		result.live.bounce.clear();
 		result.live.bounce.shrink_to_fit();
 		gi_live = std::move( result.live );
@@ -812,6 +815,7 @@ byte *R_DevoGI_Process( const char *mapName, const byte *fileBase, const dheader
 		ri.Printf( PRINT_ALL, "DevoGI: low spec: everything baked, characters cast real-time shadows%s\n",
 			result.live.lampMask.empty() ? " from the sun (this bake has no light source masks yet: rebake for those indoors)" : " from the sun and the light sources" );
 	}
+	gi_maskLayers = result.live.MaskLayers();
 	result.live.bounce.clear();
 	result.live.bounce.shrink_to_fit();
 	gi_live = std::move( result.live );
@@ -1523,10 +1527,10 @@ const byte *R_DevoGI_LampMask( int page, int size, int layer )
 	const bool liveMasks = gi_liveActive && gi_live.lampsBaked && size == gi_livePageSize;
 	const bool lowMasks = gi_lowShadows && size == gi_maskPageSize;
 	if ( !( liveMasks || lowMasks ) || gi_live.lampMask.empty() || page < 0 || size <= 0
-		|| layer < 0 || layer >= dgLiveLighting::maskLayers )
+		|| layer < 0 || layer >= gi_maskLayers )
 		return NULL;
 	const size_t pageBytes = (size_t)size * size * 4;
-	const size_t layerBytes = gi_live.lampMask.size() / dgLiveLighting::maskLayers;
+	const size_t layerBytes = gi_live.lampMask.size() / gi_maskLayers;
 	if ( (size_t)( page + 1 ) * pageBytes > layerBytes )
 		return NULL;
 	return &gi_live.lampMask[layer * layerBytes + (size_t)page * pageBytes];
@@ -1542,9 +1546,14 @@ void R_DevoGI_FreeLampMasks( void )
 	gi_live.lightDir.shrink_to_fit();
 }
 
+int R_DevoGI_MaskLayers( void )
+{
+	return Com_Clampi( dgLiveLighting::maskLayersMin, dgLiveLighting::maskLayersMax, gi_maskLayers );
+}
+
 int R_DevoGI_MaskBands( void )
 {
-	return 2 + ( gi_dirBand ? 1 : 0 );
+	return R_DevoGI_MaskLayers() + ( gi_dirBand ? 1 : 0 );
 }
 
 const byte *R_DevoGI_LightDirMap( int page, int size )
@@ -1578,7 +1587,8 @@ static void R_DevoGI_LightShape( const dgFixture &fx, vkUniformLightEntry_t &e )
 
 void R_DevoGI_FillLights( const trRefdef_t *refdef, vkUniformLight_t *u )
 {
-	u->devo_blend_r0 = u->devo_blend_r1 = 0.0f;	// (unused)
+	u->devo_blend_r1 = 0.0f;	// (unused)
+	u->devo_mask_layers = (float)R_DevoGI_MaskLayers();
 	u->devo_mask_bands = (float)R_DevoGI_MaskBands();
 	u->devo_sun_dir[3] = 0.0f;
 	u->devo_shadow_params[0] = 0.0f;
@@ -1673,7 +1683,7 @@ void R_DevoGI_FillLights( const trRefdef_t *refdef, vkUniformLight_t *u )
 	for ( uint32_t i = 0; i < u->num_lights; i++ ) {
 		const int k = lampSlot( u->light[i].origin );
 		if ( k >= 0 )
-			u->light[i].origin[3] = 100.0f * ( k + 1 );
+			u->light[i].origin[3] = 1000.0f * ( k + 1 );
 	}
 
 	// the sun's real-time shadow maps, when both cascades have been drawn
@@ -1704,12 +1714,12 @@ void R_DevoGI_FillLights( const trRefdef_t *refdef, vkUniformLight_t *u )
 		if ( !gi_lowMasks )
 			return;
 		auto addFixture = [&]( const dgFixture &fx, int slot ) {
-			if ( fx.maskChannel < 0 || fx.maskChannel >= dgLiveLighting::maskLayers * 4 || (int)u->num_lights >= maxLights )
+			if ( fx.maskChannel < 0 || fx.maskChannel >= R_DevoGI_MaskLayers() * 4 || (int)u->num_lights >= maxLights )
 				return;
 			vkUniformLightEntry_t &e = u->light[u->num_lights++];
 			VectorCopy( fx.origin, e.origin );
 			const bool area = fx.halfU > 0 || fx.halfV > 0;
-			e.origin[3] = ( area ? 1.0f : 2.0f ) + 10.0f * ( fx.maskChannel + 1 ) + ( slot >= 0 ? 100.0f * ( slot + 1 ) : 0.0f );
+			e.origin[3] = ( area ? 1.0f : 2.0f ) + 10.0f * ( fx.maskChannel + 1 ) + ( slot >= 0 ? 1000.0f * ( slot + 1 ) : 0.0f );
 			VectorScale( fx.rgb, shift, e.color );
 			e.radius = fx.reach;
 			VectorCopy( fx.normal, e.normal );
@@ -1906,12 +1916,12 @@ void R_DevoGI_FillLights( const trRefdef_t *refdef, vkUniformLight_t *u )
 		if ( gi_live.lampsBaked && DG_FixtureColored( fx ) )
 			e.origin[3] += 3.0f;
 		// lamp tiers: its channel in the baked lamp shadow masks, as type + 10 * ( channel + 1 )
-		if ( gi_live.lampsBaked && fx.maskChannel >= 0 && fx.maskChannel < dgLiveLighting::maskLayers * 4 )
+		if ( gi_live.lampsBaked && fx.maskChannel >= 0 && fx.maskChannel < R_DevoGI_MaskLayers() * 4 )
 			e.origin[3] += 10.0f * ( fx.maskChannel + 1 );
-		// near-lamp shadows: its slot, as + 100 * ( slot + 1 )
+		// near-lamp shadows: its slot, as + 1000 * ( slot + 1 )
 		const int slot = lampSlot( fx.origin );
 		if ( slot >= 0 ) {
-			e.origin[3] += 100.0f * ( slot + 1 );
+			e.origin[3] += 1000.0f * ( slot + 1 );
 			u->devo_far[0] = (float)u->num_lights;	// (they come first: all of them so far)
 		}
 		VectorScale( fx.rgb, shift * fade, e.color );

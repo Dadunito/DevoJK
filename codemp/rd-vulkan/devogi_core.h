@@ -167,12 +167,18 @@ struct dgLiveLighting {
 	the live layer above (lampsBaked), so lamps never leak through walls or pop. A lamp
 	drawn live then adds only what the bake can't: its highlights, kept out of
 	shadow by lampMask - for every bounce-lightmap pixel (same layout as 'bounce'),
-	how much of each of up to four lamps it sees, 0..255. There are 8 channels in two
-	RGBA layers: all pages of layer 0 (channels 0-3) first, then all pages of layer 1
-	(channels 4-7). Each lamp's channel is dgFixture::maskChannel.
+	how much of each of up to four lamps it sees, 0..255. Four channels per RGBA layer,
+	as many layers as the map's lamps need (2 to maskLayersMax, see MaskLayers): all
+	pages of layer 0 (channels 0-3) first, then all pages of layer 1 (channels 4-7), and
+	so on. Each lamp's channel is dgFixture::maskChannel; channel 3 holds the contact
+	shadows.
 	*/
 	bool					lampsBaked = false;
 	std::vector<uint8_t>	lampMask;
+	// the layers lampMask holds (0: none)
+	int						MaskLayers() const {
+		return bounce.empty() ? 0 : (int)( lampMask.size() / bounce.size() );
+	}
 	/*
 	Low spec: where each lightmap pixel's direct light comes from (same layout as
 	'bounce'). RGB: the direction towards the light (world space, 0..255 = -1..1),
@@ -182,7 +188,8 @@ struct dgLiveLighting {
 	light shows the relief that live lamps show in high spec. Empty: none (older bakes).
 	*/
 	std::vector<uint8_t>	lightDir;
-	static const int		maskLayers = 2;	// RGBA layers in lampMask (4 channels each)
+	static const int		maskLayersMin = 2;	// RGBA layers in lampMask (4 channels each): at least
+	static const int		maskLayersMax = 4;	// and at most (15 lamp channels; every lamp gets one)
 	bool					hasSun = false;
 	float					sunDir[3] = { 0, 0, 1 };	// towards the sun
 	float					sunRgb[3] = { 0, 0, 0 };	// calibrated: light = sunRgb * cosR when lit

@@ -460,7 +460,7 @@ void main() {
 			devoAllowed = true;
 			// the baked light's direction (stored by the low spec bake), the lamp masks' last
 			// band: low spec and high spec turn their baked light to the normal map by it
-			if ( u_lights.devo_shadow_offset.w > 0.5 && ( devoLive || devoLow ) && u_lights.devo_mask_bands > 2.5 ) {
+			if ( u_lights.devo_shadow_offset.w > 0.5 && ( devoLive || devoLow ) && u_lights.devo_mask_bands > u_lights.devo_mask_layers + 0.5 ) {
 				devoDirSample = texture( devo_mask_texture, DevoMaskBand( frag_tex_coord1, u_lights.devo_mask_bands - 1.0 ) );
 				devoHasDir = true;
 			}
@@ -690,15 +690,18 @@ void main() {
 		#ifdef VK_DLIGHT_GPU
 			// lamp tiers: on lightmapped surfaces the lamps' light is baked; live lamps add
 			// their highlights inside the baked lamp shadow masks (their own descriptor set).
-			// The mask image holds two layers of four channels, one above the other: each
-			// lookup stays half a pixel inside its own half, so the two never blend.
-			vec4 devoMask = vec4( 1.0 ), devoMask2 = vec4( 1.0 );
+			// The mask image holds its layers of four channels one above the other: each
+			// lookup stays half a pixel inside its own band, so they never blend.
+			vec4 devoMasks[DEVO_MASK_LAYERS_MAX];
+			for ( int l = 0; l < DEVO_MASK_LAYERS_MAX; l++ )
+				devoMasks[l] = vec4( 1.0 );
 			bool devoMaskMode = false;
 			#if defined(USE_LIGHTMAP) && defined(USE_TX1)
 				if ( ( devoLive || devoLow ) && u_lights.devo_shadow_offset.w > 0.5 ) {
-					// the masks' two layers: the first two bands
-					devoMask = texture( devo_mask_texture, DevoMaskBand( frag_tex_coord1, 0.0 ) );
-					devoMask2 = texture( devo_mask_texture, DevoMaskBand( frag_tex_coord1, 1.0 ) );
+					// the masks' layers: the first bands
+					int devoLayers = min( int( u_lights.devo_mask_layers + 0.5 ), DEVO_MASK_LAYERS_MAX );
+					for ( int l = 0; l < devoLayers; l++ )
+						devoMasks[l] = texture( devo_mask_texture, DevoMaskBand( frag_tex_coord1, float( l ) ) );
 					devoMaskMode = true;
 					// (the masks' channel 3 - the first layer's alpha - holds the contact shadows;
 					// they darken the baked light only, the live light stays as in the beta
@@ -723,7 +726,7 @@ void main() {
 			#endif
 			if ( ( int( u_lights.devo_far.z ) & 1 ) == 0 && ( ( int( u_lights.devo_far.z ) & 128 ) == 0 || devoDbgMapSurface ) )
 			devoDyn = CalcDynamicLightContribution(roughness, N, E, u_camera.viewOrigin.xyz, viewDir - devoParallaxShift, NE, devoLitColour, specular.rgb, var_Normal.xyz,
-				devoSunVis, devoLive && devoAllowed, devoMask, devoMask2, devoMaskMode, devoLowSurface, devoLampsBaked, ( devoLowSurface && devoHasDir ) || devoInnerDir,
+				devoSunVis, devoLive && devoAllowed, devoMasks, devoMaskMode, devoLowSurface, devoLampsBaked, ( devoLowSurface && devoHasDir ) || devoInnerDir,
 				false) * devoContact;
 			out_color.rgb += devoDyn;
 			// a mover's shadow subtracts baked lamp light, so stop at black

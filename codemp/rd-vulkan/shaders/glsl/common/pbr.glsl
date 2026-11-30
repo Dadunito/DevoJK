@@ -373,6 +373,13 @@
 		// light units - the reflections are dimmed by the same share (see gen_frag)
 		vec3 devoBlockedLight = vec3( 0.0 );
 
+		// how much of a lamp a spot sees, from the baked masks: its channel's value
+		float DevoMaskVis( in vec4 devoMasks[DEVO_MASK_LAYERS_MAX], in float channel )
+		{
+			int c = clamp( int( channel + 0.5 ), 0, DEVO_MASK_LAYERS_MAX * 4 - 1 );
+			return devoMasks[c >> 2][c & 3];
+		}
+
 		vec3 CalcDynamicLightContribution(
 			in float roughness,
 			in vec3 N,
@@ -385,8 +392,7 @@
 			in vec3 vertexNormal,
 			in float devoSunVis,
 			in bool devoAllowed,
-			in vec4 devoMask,
-			in vec4 devoMask2,
+			in vec4 devoMasks[DEVO_MASK_LAYERS_MAX],
 			in bool devoMaskMode,
 			in bool devoLow,
 			in bool devoLampsBaked,
@@ -448,12 +454,10 @@
 			the picture is the same.
 			*/
 			if ( devoMaskMode && !devoLow && devoAllowed && !devoLampsBaked && ( int( u_lights.devo_far.z ) & 4096 ) == 0 ) {	// (test switch 4096: no channel lists)
-				uvec4 rel = u_lights.devo_chan_mask[8];
-				for ( int c = 0; c < 8; c++ ) {
-					vec4 layerC = c < 4 ? devoMask : devoMask2;
-					int k = c & 3;
-					float visC = k == 0 ? layerC.r : ( k == 1 ? layerC.g : ( k == 2 ? layerC.b : layerC.a ) );
-					if ( visC > 0.0 )
+				uvec4 rel = u_lights.devo_chan_mask[DEVO_MASK_CHANNELS];
+				int devoChannels = min( int( u_lights.devo_mask_layers + 0.5 ), DEVO_MASK_LAYERS_MAX ) * 4;
+				for ( int c = 0; c < devoChannels; c++ ) {
+					if ( c != 3 && devoMasks[c >> 2][c & 3] > 0.0 )		// (channel 3: the contact shadows)
 						rel |= u_lights.devo_chan_mask[c];
 				}
 				devoTileBits &= rel;
@@ -471,7 +475,7 @@
 					break;
 
 				vkUniformLightEntry_t light = u_lights.light[i];
-				// origin.w = type + 10 * ( mask channel + 1 ) + 100 * ( shadow slot + 1 )
+				// origin.w = type + 10 * ( mask channel + 1 ) + 1000 * ( shadow slot + 1 )
 				bool devoLamp = mod( light.origin.w, 10.0 ) > 0.5;
 				// a vertex-lit map model whose vertex colours hold the light sources' baked light,
 				// soft shadows and all: drawn live as well, a lamp lit it again, through walls
@@ -488,8 +492,8 @@
 				if ( devoLow && devoLamp ) {	// (the game's own lights - sabers, shots - stay as they are)
 					if ( !devoMaskMode )
 						continue;
-					float slotL = floor( light.origin.w / 100.0 ) - 1.0;
-					float channelL = floor( mod( light.origin.w, 100.0 ) / 10.0 ) - 1.0;
+					float slotL = floor( light.origin.w / 1000.0 ) - 1.0;
+					float channelL = floor( mod( light.origin.w, 1000.0 ) / 10.0 ) - 1.0;
 					if ( channelL < 0.0 )
 						continue;
 					bool shadowSlot = slotL >= 0.0 && slotL < u_lights.devo_lamp_shadow_params.x;
@@ -504,9 +508,7 @@
 						continue;
 					float att = CalcDevoLampAttenuation( light, Ll / sqrt( d2 ), d2, r2 );
 					Ll /= sqrt( d2 );
-					vec4 layer = channelL < 3.5 ? devoMask : devoMask2;
-					float c = mod( channelL, 4.0 );
-					float vis = c < 0.5 ? layer.r : ( c < 1.5 ? layer.g : ( c < 2.5 ? layer.b : layer.a ) );
+					float vis = DevoMaskVis( devoMasks, channelL );
 					float NLgeom = clamp( dot( vertexNormal, Ll ), 0.0, 1.0 );
 					float hsL = 1.0;
 					if ( devoHeightOn && devoHeightBudget > 0 && att * max( light.color.r, max( light.color.g, light.color.b ) ) > devoHeightMin ) {
@@ -538,16 +540,14 @@
 				shadow are worked out only to be thrown away (it added nothing there either way).
 				*/
 				if ( devoLamp && devoMaskMode ) {
-					float channelE = floor( mod( light.origin.w, 100.0 ) / 10.0 ) - 1.0;
+					float channelE = floor( mod( light.origin.w, 1000.0 ) / 10.0 ) - 1.0;
 					if ( channelE < 0.0 ) {
-						float slotE = floor( light.origin.w / 100.0 ) - 1.0;
+						float slotE = floor( light.origin.w / 1000.0 ) - 1.0;
 						bool nearE = slotE >= 0.0 && slotE < u_lights.devo_lamp_shadow_params.x;
 						if ( mod( light.origin.w, 10.0 ) <= 3.5 && !nearE )
 							continue;
 					} else {
-						vec4 layerE = channelE < 3.5 ? devoMask : devoMask2;
-						float cE = mod( channelE, 4.0 );
-						float visE = cE < 0.5 ? layerE.r : ( cE < 1.5 ? layerE.g : ( cE < 2.5 ? layerE.b : layerE.a ) );
+						float visE = DevoMaskVis( devoMasks, channelE );
 						if ( visE <= 0.0 )
 							continue;
 					}
@@ -594,7 +594,7 @@
 				// DevoGI near-lamp shadows: the shadows of moving things (see DevoLampShadow)
 				// (faded in by distance - strength 0..1 - so they never pop)
 				float moverVis = 1.0, nearStrength = 0.0;
-				float slot = floor( light.origin.w / 100.0 ) - 1.0;
+				float slot = floor( light.origin.w / 1000.0 ) - 1.0;
 				bool nearLamp = slot >= 0.0 && slot < u_lights.devo_lamp_shadow_params.x;
 				if ( nearLamp ) {
 					nearStrength = u_lights.devo_lamp_shadow[int( slot ) * 2 + 1].w;
@@ -618,7 +618,7 @@
 				// unless it is one of the near lamps: up close it is drawn live too, taken as
 				// seen from everywhere it reaches, fading in with its strength.
 				if ( devoLamp && devoMaskMode ) {
-					float channel = floor( mod( light.origin.w, 100.0 ) / 10.0 ) - 1.0;
+					float channel = floor( mod( light.origin.w, 1000.0 ) / 10.0 ) - 1.0;
 					float vis;
 					bool colored = mod( light.origin.w, 10.0 ) > 3.5;
 					if ( channel < 0.0 ) {
@@ -629,10 +629,8 @@
 						else
 							vis = nearStrength;
 					} else {
-						// channels 0-3 are the mask's first layer, 4-7 its second
-						vec4 layer = channel < 3.5 ? devoMask : devoMask2;
-						float c = mod( channel, 4.0 );
-						vis = c < 0.5 ? layer.r : ( c < 1.5 ? layer.g : ( c < 2.5 ? layer.b : layer.a ) );
+						// channels 0-3 are the mask's first layer, 4-7 its second, and so on
+						vis = DevoMaskVis( devoMasks, channel );
 					}
 					if ( vis <= 0.0 )
 						continue;

@@ -470,8 +470,8 @@ static	void R_LoadLightmaps( world_t &worldData, lump_t *l, lump_t *surfs ) {
 			}
 
 			// DevoGI live lighting: the lamps' shadow masks, laid out exactly like the
-			// lightmap atlas - twice: channels 0-3 on top, channels 4-7 below (filled
-			// page by page below)
+			// lightmap atlas - once per layer: channels 0-3 on top, channels 4-7 below, and
+			// so on (filled page by page below)
 			// (low spec: the masks are half the lightmaps' size, so is their atlas - each
 			// page keeps the same relative place, which is all the shader looks at)
 			const int maskScale = R_DevoGI_LampMaskScale( lightmapSize );
@@ -695,50 +695,50 @@ static	void R_LoadLightmaps( world_t &worldData, lump_t *l, lump_t *surfs ) {
 						textureInternalFormat, 0 );
 
 				// DevoGI live lighting: this page's lamp shadow masks (the same size and place
-				// as the lightmap), two RGBA layers of four channels: layer 0 goes on top,
-				// layer 1 right below it (in the atlas: one atlas height lower)
+				// as the lightmap), as many RGBA layers of four channels as the bake holds:
+				// layer 0 goes on top, each next one right below (in the atlas: one atlas
+				// height lower), then the light directions
 				const int maskScale = R_DevoGI_LampMaskScale( lightmapWidth );
 				const int maskW = lightmapWidth / maskScale, maskH = lightmapHeight / maskScale;
-				const byte *devoMask0 = R_DevoGI_LampMask( i, maskW, 0 );
-				const byte *devoMask1 = R_DevoGI_LampMask( i, maskW, 1 );
-				if ( devoMask0 && devoMask1 ) {
+				const int maskLayers = R_DevoGI_MaskLayers();
+				const byte *devoMasks[8] = {};
+				bool haveMasks = maskLayers <= 8;
+				for ( int l = 0; l < maskLayers && haveMasks; l++ ) {
+					devoMasks[l] = R_DevoGI_LampMask( i, maskW, l );
+					haveMasks = devoMasks[l] != NULL;
+				}
+				if ( haveMasks ) {
 					const int layerBytes = maskW * maskH * 4;
+					// the light directions' band (none: no direction, all light from around)
+					auto fillDir = [&]( byte *d ) {
+						const byte *dir = R_DevoGI_LightDirMap( i, maskW );
+						if ( dir )
+							Com_Memcpy( d, dir, layerBytes );
+						else
+							for ( int p = 0; p < maskW * maskH; p++ ) {
+								d[p * 4] = d[p * 4 + 1] = d[p * 4 + 2] = 128; d[p * 4 + 3] = 0;
+							}
+					};
 					if ( tr.worldInternalLightmapping ) {
 						image_t *mask = tr.lightmaps[lightmapnum]->devoMask;
 						if ( mask && layerBytes <= imageSize ) {
-							Com_Memcpy( image, devoMask0, layerBytes );
-							vk_upload_image_data( mask, xoff / maskScale, yoff / maskScale, maskW, maskH, 1, image, layerBytes, qtrue );
-							Com_Memcpy( image, devoMask1, layerBytes );
-							vk_upload_image_data( mask, xoff / maskScale, yoff / maskScale + tr.lightmapAtlasSize[1] / maskScale, maskW, maskH, 1, image, layerBytes, qtrue );
-							const int band = 2;
+							for ( int l = 0; l < maskLayers; l++ ) {
+								Com_Memcpy( image, devoMasks[l], layerBytes );
+								vk_upload_image_data( mask, xoff / maskScale, yoff / maskScale + l * ( tr.lightmapAtlasSize[1] / maskScale ), maskW, maskH, 1, image, layerBytes, qtrue );
+							}
+							const int band = maskLayers;
 							if ( band < R_DevoGI_MaskBands() ) {
-								// the low spec light directions (none: no direction, all light from around)
-								const byte *dir = R_DevoGI_LightDirMap( i, maskW );
-								if ( dir )
-									Com_Memcpy( image, dir, layerBytes );
-								else
-									for ( int p = 0; p < maskW * maskH; p++ ) {
-										image[p * 4] = image[p * 4 + 1] = image[p * 4 + 2] = 128; image[p * 4 + 3] = 0;
-									}
+								fillDir( image );
 								vk_upload_image_data( mask, xoff / maskScale, yoff / maskScale + band * ( tr.lightmapAtlasSize[1] / maskScale ), maskW, maskH, 1, image, layerBytes, qtrue );
 							}
 						}
 					} else {
 						const int bands = R_DevoGI_MaskBands();
 						byte *both = (byte *)Z_Malloc( layerBytes * bands, TAG_TEMP_WORKSPACE, qfalse );
-						Com_Memcpy( both, devoMask0, layerBytes );
-						Com_Memcpy( both + layerBytes, devoMask1, layerBytes );
-						const int band = 2;
-						if ( band < bands ) {
-							const byte *dir = R_DevoGI_LightDirMap( i, maskW );
-							byte *d = both + layerBytes * band;
-							if ( dir )
-								Com_Memcpy( d, dir, layerBytes );
-							else
-								for ( int p = 0; p < maskW * maskH; p++ ) {
-									d[p * 4] = d[p * 4 + 1] = d[p * 4 + 2] = 128; d[p * 4 + 3] = 0;
-								}
-						}
+						for ( int l = 0; l < maskLayers; l++ )
+							Com_Memcpy( both + layerBytes * l, devoMasks[l], layerBytes );
+						if ( maskLayers < bands )
+							fillDir( both + layerBytes * maskLayers );
 						tr.lightmaps[i]->devoMask = R_CreateImage( va( "*devomask%d", i ), both,
 							maskW, maskH * bands, DEVO_MASK_FLAGS, 0, 0 );
 						Z_Free( both );

@@ -248,6 +248,10 @@ STRUCT (
     #define DEVO_SLICES				32
     #define DEVO_SLICE_NEAR			16.0
     #define DEVO_SLICES_PER_OCTAVE	4.0
+    // the baked lamp shadow masks: up to this many RGBA layers of four channels each
+    // (channel 3 holds the contact shadows), see dgLiveLighting::lampMask
+    #define DEVO_MASK_LAYERS_MAX	4
+    #define DEVO_MASK_CHANNELS		16
     #define LIGHT_ENTRY_T(n) vkUniformLightEntry_t n;
 
     // origin.w is the light type: 0 = the game's dynamic lights (q3 falloff),
@@ -256,7 +260,7 @@ STRUCT (
     // live in full instead of baking them. For DevoGI lamps normal.w softens the light
     // right at the lamp (its area), and the light fades out smoothly before radius.
     // origin.w carries more, packed as type + 10 * ( mask channel + 1 ) +
-    // 100 * ( shadow slot + 1 ): the lamp's channel in the baked lamp shadow masks and
+    // 1000 * ( shadow slot + 1 ): the lamp's channel in the baked lamp shadow masks and
     // its near-lamp shadow slot (devo_lamp_shadow), each 0 when it has none.
     STRUCT (  
 	    VEC4				( origin )
@@ -270,13 +274,11 @@ STRUCT (
     // lightmaps then hold bounce light only, with the sun's baked shadow in alpha
     STRUCT (  
 	    UINT				( num_lights )
-	    // DevoGI high spec near the camera, low spec further out: live light within
-	    // devo_blend_r0 units (across the ground) of the camera, the low spec bake from
-	    // devo_blend_r1 on, blended softly between (r1 0: live everywhere); devo_mask_bands:
-	    // how many bands the lamp mask image has - 2 (the masks' two layers), then in high
-	    // spec the low spec lightmaps (band 2), and last the low spec light directions
-	    FLOAT				( devo_blend_r0 )
-	    FLOAT				( devo_blend_r1 )
+	    // devo_mask_layers: how many layers the lamp masks have (2 to DEVO_MASK_LAYERS_MAX);
+	    // devo_mask_bands: how many bands the lamp mask image has - the masks' layers, then
+	    // the low spec light directions when there are any
+	    FLOAT				( devo_mask_layers )
+	    FLOAT				( devo_blend_r1 )	// (unused)
 	    FLOAT				( devo_mask_bands )
 	    VEC4				( devo_sun_dir )
 	    VEC4				( devo_sun_color )	// rgb: the sun; w: GPU light per lightmap step (for the highlight shoulder)
@@ -310,9 +312,9 @@ STRUCT (
 	    // spec beyond r_devoGI_blendRadius looks at: out there everything else is baked
 	    VEC4				( devo_far )
 	    VEC4				( devo_view_fwd )	// the view's forward axis (xyz) and the camera's distance along it (w), for the slices
-	    // the lights of each baked mask channel (0-7), and [8] the ones drawn regardless of the
-	    // masks (the game's own lights, coloured lamps without a channel, near-lamp shadows)
-	    UVEC4				( devo_chan_mask[9] )
+	    // the lights of each baked mask channel, and [DEVO_MASK_CHANNELS] the ones drawn
+	    // regardless of the masks (the game's own lights, lamps without a channel, near-lamp shadows)
+	    UVEC4				( devo_chan_mask[DEVO_MASK_CHANNELS + 1] )
 	    LIGHT_ENTRY_T		( light[128] )
 	    UVEC4				( devo_tile_mask[DEVO_TILE_COLS * DEVO_TILE_ROWS] )	// (128: every coloured lamp in view fits, see R_DevoGI_FillLights)
 	    UVEC4				( devo_slice_mask[DEVO_SLICES] )	// the lights reaching each distance slice

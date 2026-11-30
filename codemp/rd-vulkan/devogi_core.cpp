@@ -331,7 +331,7 @@ static_assert( sizeof( dsurface_t ) == 148, "dsurface_t must match the BSP file"
 #include <vector>
 
 // Bump this whenever the bake changes in a way that should invalidate old bake files.
-#define DEVOGI_VERSION		52
+#define DEVOGI_VERSION		53
 // how far short of a flare its shadow rays stop (see devoLight_t::clearance)
 #define DEVOGI_FLARE_CLEARANCE	32.0f
 // the size of a flare's light (see devoLight_t::softRadius)
@@ -4890,11 +4890,9 @@ static void gi_build_fixtures( dgLiveLighting &live, float exposure, const std::
 Lamp shadow masks (live bake, see dgLiveLighting::lampsBaked). For every pixel of
 the live layer: which lamps light it most (up to four), and how much of each it
 sees - traced from the pixel to points spread over the lamp's glowing rectangle,
-so the masks are as soft as the baked shadows. Each lamp gets one of eight channels
-(two RGBA layers); two lamps that light the same pixels never share one (the most
-powerful lamps choose first). Rows of strip lights overlap a lot, which is why four
-weren't enough. A lamp left without a channel is never drawn live: its light stays
-the baked one.
+so the masks are as soft as the baked shadows. Every lamp gets one of up to 15
+channels (four RGBA layers, as many as the map needs); two lamps that light the same
+pixels share one only when there are no more channels (see step 2).
 */
 static void gi_build_lamp_masks( const giBake &bake, dgLiveLighting &live ) {
 	const int bs = live.bouncePageSize;
@@ -4988,11 +4986,17 @@ static void gi_build_lamp_masks( const giBake &bake, dgLiveLighting &live ) {
 	*/
 	const float shareFrac = 0.15f;
 	std::vector<char> shares( (size_t)nf * nf, 0 );
+	// and how much light the weaker of two lamps would lose to the other in all the pixels
+	// they share, should they end up on one channel (see below)
+	std::vector<float> overlap( (size_t)nf * nf, 0.0f );
 	for ( size_t q = 0; q < npix; q++ ) {
 		const int16_t *t = &top[q * 4];
 		const float *e = &topE[q * 4];
 		for ( int a = 0; a < 4 && t[a] >= 0; a++ )
 			for ( int b = a + 1; b < 4 && t[b] >= 0; b++ ) {
+				const float lost = Q_min( e[a], e[b] );
+				overlap[(size_t)t[a] * nf + t[b]] += lost;
+				overlap[(size_t)t[b] * nf + t[a]] += lost;
 				if ( e[b] < e[a] * shareFrac )
 					continue;	// a faint overlap: they may share
 				shares[(size_t)t[a] * nf + t[b]] = 1;
@@ -5000,7 +5004,17 @@ static void gi_build_lamp_masks( const giBake &bake, dgLiveLighting &live ) {
 			}
 	}
 	// (channel 3 - the first layer's alpha - is not a lamp's: it holds the contact shadows, see gi_build_live)
-	const int channels = dgLiveLighting::maskLayers * 4;
+	/*
+	Every lamp gets a channel - up to 15 of them (4 layers), as many as the map needs - so
+	every lamp's live light keeps out of the places its light doesn't reach. With only 7
+	channels about half the lamps of a big map had none, and those were drawn live only
+	while they threw the shadows of what moves: with nothing to stop them at walls, their
+	highlights faded in and out across rooms as the player walked. A lamp that finds all
+	channels taken by lamps it overlaps shares the one where it loses the least light
+	(where two lamps on one channel meet, the stronger keeps the pixel, see step 3): the
+	weaker lamp's live part is then missing there, but never shines through a wall.
+	*/
+	const int channels = dgLiveLighting::maskLayersMax * 4;
 	for ( int i = 0; i < nf; i++ )
 		live.fixtures[i].maskChannel = -1;
 	std::vector<char> done( nf, 0 );
@@ -5009,14 +5023,14 @@ static void gi_build_lamp_masks( const giBake &bake, dgLiveLighting &live ) {
 	std::vector<char> colored( nf, 0 );
 	for ( int i = 0; i < nf; i++ )
 		colored[i] = DG_FixtureColored( live.fixtures[i] ) ? 1 : 0;
-	int withChannel = 0;
+	int shared = 0;
 	for ( int step = 0; step < nf; step++ ) {
 		// the uncoloured lamp whose neighbours use the most different channels
 		int pick = -1, pickSat = -1;
 		for ( int i = 0; i < nf; i++ ) {
 			if ( done[i] )
 				continue;
-			bool used[dgLiveLighting::maskLayers * 4] = {};
+			bool used[dgLiveLighting::maskLayersMax * 4] = {};
 			int sat = 0;
 			for ( int j = 0; j < nf; j++ ) {
 				const int c = live.fixtures[j].maskChannel;
@@ -5038,7 +5052,7 @@ static void gi_build_lamp_masks( const giBake &bake, dgLiveLighting &live ) {
 			}
 		}
 		done[pick] = 1;
-		bool used[dgLiveLighting::maskLayers * 4] = {};
+		bool used[dgLiveLighting::maskLayersMax * 4] = {};
 		for ( int j = 0; j < nf; j++ )
 			if ( shares[(size_t)pick * nf + j] && live.fixtures[j].maskChannel >= 0 )
 				used[live.fixtures[j].maskChannel] = true;
@@ -5047,14 +5061,34 @@ static void gi_build_lamp_masks( const giBake &bake, dgLiveLighting &live ) {
 				continue;	// the contact shadows
 			if ( !used[c] ) {
 				live.fixtures[pick].maskChannel = c;
-				withChannel++;
 				break;
 			}
 		}
+		if ( live.fixtures[pick].maskChannel < 0 ) {
+			// all taken: the channel where it loses the least light to the lamps already on it
+			float lost[dgLiveLighting::maskLayersMax * 4] = {};
+			for ( int j = 0; j < nf; j++ ) {
+				const int c = live.fixtures[j].maskChannel;
+				if ( c >= 0 )
+					lost[c] += overlap[(size_t)pick * nf + j];
+			}
+			int best = -1;
+			for ( int c = 0; c < channels; c++ )
+				if ( c != 3 && ( best < 0 || lost[c] < lost[best] ) )
+					best = c;
+			live.fixtures[pick].maskChannel = best;
+			shared++;
+		}
 	}
 
+	// as many layers as the channels handed out need (the renderer reads only those)
+	int highest = 3;
+	for ( int i = 0; i < nf; i++ )
+		highest = Q_max( highest, live.fixtures[i].maskChannel );
+	const int layers = Com_Clampi( dgLiveLighting::maskLayersMin, dgLiveLighting::maskLayersMax, highest / 4 + 1 );
+
 	// 3. how much of each lamp a pixel sees: rays to points spread over the lamp
-	live.lampMask.assign( npix * 4 * dgLiveLighting::maskLayers, 0 );
+	live.lampMask.assign( npix * 4 * layers, 0 );
 	// 4 x 4 points over the rectangle (one for a point light), each traced from a different
 	// texel of the mask pixel's block: soft, anti-aliased mask edges even right by a lamp
 	const int S = 16;
@@ -5086,7 +5120,7 @@ static void gi_build_lamp_masks( const giBake &bake, dgLiveLighting &live ) {
 				if ( !numOrigins )
 					origins[numOrigins++] = bake.texels[rep[q]].pos + bake.texels[rep[q]].faceNormal * 1.0f;
 			}
-			bool written[dgLiveLighting::maskLayers * 4] = {};
+			bool written[dgLiveLighting::maskLayersMax * 4] = {};
 			for ( int k = 0; k < 4; k++ ) {
 				const int li = top[q * 4 + k];
 				if ( li < 0 || live.fixtures[li].maskChannel < 0 )
@@ -5136,7 +5170,8 @@ static void gi_build_lamp_masks( const giBake &bake, dgLiveLighting &live ) {
 		}
 	}
 
-	dg_print( "DevoGI: lamp shadow masks: %d of %d lamps have a channel\n", withChannel, nf );
+	dg_print( "DevoGI: lamp shadow masks: %d lamps on %d channels in %d layers (%d of them share a channel with lamps they overlap)\n",
+		nf, highest, layers, shared );
 }
 
 /*
@@ -5259,8 +5294,8 @@ static void gi_build_live( giBake &bake, dgLiveLighting &live, const giLightGrid
 		// the shader puts them on the light it draws live (lamps, the sun, reflections)
 		const size_t npix = live.bounce.size() / 4;
 		if ( !gi_contactBounce.empty() && live.lampMask.empty() )
-			live.lampMask.assign( npix * 4 * dgLiveLighting::maskLayers, 0 );
-		if ( live.lampMask.size() == npix * 4 * dgLiveLighting::maskLayers ) {
+			live.lampMask.assign( npix * 4 * dgLiveLighting::maskLayersMin, 0 );
+		if ( npix > 0 && !live.lampMask.empty() && live.lampMask.size() % ( npix * 4 ) == 0 ) {
 			for ( size_t p = 0; p < npix; p++ )
 				live.lampMask[p * 4 + 3] = p < gi_contactBounce.size() ? gi_contactBounce[p] : 255;
 		}
@@ -7915,14 +7950,14 @@ bool DG_ReadCache( const byte *data, size_t length, const byte *bsp,
 	const byte *sections = p + outBytes + (size_t)h.numVertexColors * 4;
 	if ( !gi_read_sections( sections, data + length, result ) )
 		return false;
-	// files baked before the masks had two layers hold only the first (channels 0-3):
-	// the second stays empty, so they still load and work as they did
+	// the masks: whole layers, as many as the lamps needed (at least two)
 	{
 		dgLiveLighting &live = result.live;
 		const size_t layer = live.bounce.size();	// one RGBA byte quad per bounce pixel
 		if ( layer > 0 && live.lampMask.size() == layer )
-			live.lampMask.resize( layer * dgLiveLighting::maskLayers, 0 );
-		else if ( !live.lampMask.empty() && live.lampMask.size() != layer * dgLiveLighting::maskLayers )
+			live.lampMask.resize( layer * dgLiveLighting::maskLayersMin, 0 );
+		else if ( !live.lampMask.empty() && ( layer == 0 || live.lampMask.size() % layer != 0
+			|| live.lampMask.size() / layer > (size_t)dgLiveLighting::maskLayersMax ) )
 			live.lampMask.clear();	// some other size: damaged, live lamps stay baked only
 		if ( live.lightDir.size() != layer )
 			live.lightDir.clear();

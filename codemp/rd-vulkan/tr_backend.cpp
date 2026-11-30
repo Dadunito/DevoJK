@@ -405,15 +405,15 @@ static void R_DevoGI_TileLights( const viewParms_t *vp, vkUniformLight_t &u )
 		const float w = u.light[i].origin[3];
 		const uint32_t word = i >> 5, bit = 1u << ( i & 31 );
 		const float type = fmodf( w, 10.0f );
-		const int channel = (int)floorf( fmodf( w, 100.0f ) / 10.0f ) - 1;
-		const int slot = (int)floorf( w / 100.0f ) - 1;
+		const int channel = (int)floorf( fmodf( w, 1000.0f ) / 10.0f ) - 1;
+		const int slot = (int)floorf( w / 1000.0f ) - 1;
 		const bool nearLamp = slot >= 0 && slot < (int)u.devo_lamp_shadow_params[0];
 		if ( type <= 0.5f )
-			u.devo_chan_mask[8][word] |= bit;			// the game's own lights
-		else if ( channel >= 0 && channel < 8 )
+			u.devo_chan_mask[DEVO_MASK_CHANNELS][word] |= bit;			// the game's own lights
+		else if ( channel >= 0 && channel < DEVO_MASK_CHANNELS )
 			u.devo_chan_mask[channel][word] |= bit;
 		else if ( type > 3.5f || nearLamp )
-			u.devo_chan_mask[8][word] |= bit;			// coloured, or throwing shadows
+			u.devo_chan_mask[DEVO_MASK_CHANNELS][word] |= bit;			// coloured, or throwing shadows
 	}
 	Vector4Set( u.devo_tile_rect, 0.0f, 0.0f, 0.0f, 0.0f );
 	if ( !vp || vp->portalView != PV_NONE || vp->targetCube || vp->devoShadow || u.num_lights == 0 )
