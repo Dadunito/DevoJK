@@ -412,6 +412,10 @@ static void R_DevoGI_TileLights( const viewParms_t *vp, vkUniformLight_t &u )
 		return;
 	const int cols = DEVO_TILE_COLS, rows = DEVO_TILE_ROWS;
 	Com_Memset( u.devo_tile_mask, 0, sizeof( u.devo_tile_mask ) );
+	// r_devoGI_tileStats 1: how many lights the tiles carry, printed once
+	static cvar_t *tileStats = ri.Cvar_Get( "r_devoGI_tileStats", "0", CVAR_TEMP, "DevoGI: print once how many lights the screen tiles carry (with each lamp's full reach, and as far as its light can still show)" );
+	const bool stats = tileStats->integer != 0;
+	double sumFull = 0, sumUsed = 0;
 	for ( uint32_t i = 0; i < u.num_lights && i < 128; i++ ) {
 		const vkUniformLightEntry_t &e = u.light[i];
 		vec3_t d;
@@ -419,8 +423,46 @@ static void R_DevoGI_TileLights( const viewParms_t *vp, vkUniformLight_t &u )
 		const float z = DotProduct( d, vp->ori.axis[0] );
 		const float x = -DotProduct( d, vp->ori.axis[1] );	// (axis 1 points left)
 		const float y = DotProduct( d, vp->ori.axis[2] );
-		const float r = e.radius > 0.0f ? e.radius : 1.0f;
+		const float rFull = e.radius > 0.0f ? e.radius : 1.0f;
+		/*
+		A DevoGI lamp only reaches as far as its light can still show. The shader leaves a
+		lamp out wherever the light arriving is below 0.001 (a quarter of the smallest step
+		of a lightmap): its 1 / distance^2 falls below that at sqrt( strength / 0.001 ),
+		often long before the lamp's full reach. Beyond it the lamp only cost the pixels a
+		look at it and added nothing, so the tiles there don't list it: the picture is
+		exactly the same. (A glowing rectangle, up close, is lit by its exact shape: its
+		near zone is kept whole.)
+		*/
+		float r = rFull;
+		if ( fmodf( e.origin[3], 10.0f ) > 0.5f ) {
+			const float power = Q_max( e.color[0], Q_max( e.color[1], e.color[2] ) );
+			float cut = sqrtf( Q_max( power, 0.0f ) / 0.001f );
+			if ( e.axis[3] > 0.0f ) {
+				const float ext = 4.0f * Q_max( VectorLength( e.axis ), e.axis[3] );
+				cut = Q_max( cut, ext );
+			}
+			r = Q_max( 1.0f, Q_min( rFull, cut ) );
+		}
 		int c0 = 0, c1 = cols - 1, r0 = 0, r1 = rows - 1;
+		if ( stats ) {
+			// (the same bounds with the full reach, only to count them)
+			int a0 = 0, a1 = cols - 1, b0 = 0, b1 = rows - 1;
+			bool on = z + rFull > 0.0f;
+			if ( on && z - rFull > 4.0f ) {
+				const float zn = z - rFull, zf = z + rFull;
+				const float xmin = ( x - rFull ) / ( x - rFull < 0.0f ? zn : zf ), xmax = ( x + rFull ) / ( x + rFull > 0.0f ? zn : zf );
+				const float ymin = ( y - rFull ) / ( y - rFull < 0.0f ? zn : zf ), ymax = ( y + rFull ) / ( y + rFull > 0.0f ? zn : zf );
+				const float u0 = 0.5f + 0.5f * xmin / tanX, u1 = 0.5f + 0.5f * xmax / tanX;
+				const float v0 = 0.5f - 0.5f * ymax / tanY, v1 = 0.5f - 0.5f * ymin / tanY;
+				on = !( u1 < 0.0f || u0 > 1.0f || v1 < 0.0f || v0 > 1.0f );
+				a0 = Com_Clampi( 0, cols - 1, (int)floorf( u0 * cols ) - 1 );
+				a1 = Com_Clampi( 0, cols - 1, (int)floorf( u1 * cols ) + 1 );
+				b0 = Com_Clampi( 0, rows - 1, (int)floorf( v0 * rows ) - 1 );
+				b1 = Com_Clampi( 0, rows - 1, (int)floorf( v1 * rows ) + 1 );
+			}
+			if ( on )
+				sumFull += (double)( a1 - a0 + 1 ) * ( b1 - b0 + 1 );
+		}
 		if ( z + r <= 0.0f )
 			continue;	// entirely behind the camera
 		if ( z - r > 4.0f ) {
@@ -442,6 +484,20 @@ static void R_DevoGI_TileLights( const viewParms_t *vp, vkUniformLight_t &u )
 		for ( int ty = r0; ty <= r1; ty++ )
 			for ( int tx = c0; tx <= c1; tx++ )
 				u.devo_tile_mask[ty * cols + tx][word] |= bit;
+		sumUsed += (double)( c1 - c0 + 1 ) * ( r1 - r0 + 1 );
+	}
+	if ( stats ) {
+		int most = 0;
+		for ( int t = 0; t < cols * rows; t++ ) {
+			int n = 0;
+			for ( int w = 0; w < 4; w++ )
+				for ( uint32_t b = u.devo_tile_mask[t][w]; b; b &= b - 1 )
+					n++;
+			most = Q_max( most, n );
+		}
+		ri.Printf( PRINT_ALL, "DevoGI tiles: %u lights in the list; per tile on average %.1f with their full reach, %.1f as far as their light shows (most in one tile: %d)\n",
+			u.num_lights, sumFull / ( cols * rows ), sumUsed / ( cols * rows ), most );
+		ri.Cvar_Set( "r_devoGI_tileStats", "0" );
 	}
 	Vector4Set( u.devo_tile_rect, rx, ry, rw, rh );
 }
