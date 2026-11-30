@@ -1307,10 +1307,15 @@ void vk_devo_profile_shutdown( void )
 
 /*
 The numbers on screen, in the game's 640x480 virtual screen, below the HUD's top left.
-Called by the front end at the end of each frame, before the frame's commands go out.
+Called by the front end right after the player's view (RE_RenderScene), once a frame:
+the HUD and the console are drawn over it.
 */
 void R_DevoProfileDraw( void )
 {
+	static int drawnFrame = -1;
+	if ( drawnFrame == tr.frameCount )
+		return;
+	drawnFrame = tr.frameCount;
 	if ( !vk_devo_profile_cvar()->integer ) {
 		devoProfFrames = 0;
 		devoProfSumTotal = 0.0;

@@ -693,15 +693,19 @@ void main() {
 			// The mask image holds its layers of four channels one above the other: each
 			// lookup stays half a pixel inside its own band, so they never blend.
 			vec4 devoMasks[DEVO_MASK_LAYERS_MAX];
-			for ( int l = 0; l < DEVO_MASK_LAYERS_MAX; l++ )
-				devoMasks[l] = vec4( 1.0 );
+			devoMasks[0] = devoMasks[1] = devoMasks[2] = devoMasks[3] = vec4( 1.0 );
 			bool devoMaskMode = false;
 			#if defined(USE_LIGHTMAP) && defined(USE_TX1)
 				if ( ( devoLive || devoLow ) && u_lights.devo_shadow_offset.w > 0.5 ) {
 					// the masks' layers: the first bands
+					// (each layer written at a fixed place: the masks stay in registers)
 					int devoLayers = min( int( u_lights.devo_mask_layers + 0.5 ), DEVO_MASK_LAYERS_MAX );
-					for ( int l = 0; l < devoLayers; l++ )
-						devoMasks[l] = texture( devo_mask_texture, DevoMaskBand( frag_tex_coord1, float( l ) ) );
+					devoMasks[0] = texture( devo_mask_texture, DevoMaskBand( frag_tex_coord1, 0.0 ) );
+					devoMasks[1] = texture( devo_mask_texture, DevoMaskBand( frag_tex_coord1, 1.0 ) );
+					if ( devoLayers > 2 )
+						devoMasks[2] = texture( devo_mask_texture, DevoMaskBand( frag_tex_coord1, 2.0 ) );
+					if ( devoLayers > 3 )
+						devoMasks[3] = texture( devo_mask_texture, DevoMaskBand( frag_tex_coord1, 3.0 ) );
 					devoMaskMode = true;
 					// (the masks' channel 3 - the first layer's alpha - holds the contact shadows;
 					// they darken the baked light only, the live light stays as in the beta

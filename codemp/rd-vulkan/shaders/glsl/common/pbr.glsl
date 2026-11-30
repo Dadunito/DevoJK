@@ -374,10 +374,14 @@
 		vec3 devoBlockedLight = vec3( 0.0 );
 
 		// how much of a lamp a spot sees, from the baked masks: its channel's value
+		// (picked with plain selects: indexing the masks by a number known only while the
+		// shader runs made the GPU keep them in slow memory instead of its registers)
 		float DevoMaskVis( in vec4 devoMasks[DEVO_MASK_LAYERS_MAX], in float channel )
 		{
 			int c = clamp( int( channel + 0.5 ), 0, DEVO_MASK_LAYERS_MAX * 4 - 1 );
-			return devoMasks[c >> 2][c & 3];
+			int l = c >> 2, k = c & 3;
+			vec4 layer = l == 0 ? devoMasks[0] : ( l == 1 ? devoMasks[1] : ( l == 2 ? devoMasks[2] : devoMasks[3] ) );
+			return k == 0 ? layer.x : ( k == 1 ? layer.y : ( k == 2 ? layer.z : layer.w ) );
 		}
 
 		vec3 CalcDynamicLightContribution(
@@ -456,8 +460,9 @@
 			if ( devoMaskMode && !devoLow && devoAllowed && !devoLampsBaked && ( int( u_lights.devo_far.z ) & 4096 ) == 0 ) {	// (test switch 4096: no channel lists)
 				uvec4 rel = u_lights.devo_chan_mask[DEVO_MASK_CHANNELS];
 				int devoChannels = min( int( u_lights.devo_mask_layers + 0.5 ), DEVO_MASK_LAYERS_MAX ) * 4;
-				for ( int c = 0; c < devoChannels; c++ ) {
-					if ( c != 3 && devoMasks[c >> 2][c & 3] > 0.0 )		// (channel 3: the contact shadows)
+				// (a loop of fixed length: unrolled, every channel read straight from a register)
+				for ( int c = 0; c < DEVO_MASK_LAYERS_MAX * 4; c++ ) {
+					if ( c < devoChannels && c != 3 && devoMasks[c >> 2][c & 3] > 0.0 )		// (channel 3: the contact shadows)
 						rel |= u_lights.devo_chan_mask[c];
 				}
 				devoTileBits &= rel;
@@ -599,6 +604,21 @@
 				if ( nearLamp ) {
 					nearStrength = u_lights.devo_lamp_shadow[int( slot ) * 2 + 1].w;
 					moverVis = mix( 1.0, DevoLampShadow( int( slot ), position, vertexNormal, light.origin.xyz ), nearStrength );
+				}
+
+				/*
+				A lamp on a map surface, with the baked light's direction drawing the relief and no
+				shadow of anything moving to cast: all it adds here is its highlight, times
+				dot( N, L ). Facing away from the spot's normal map, that is nothing - so its
+				height shadow (9 texture reads) and highlight aren't worked out. (Its turn at the
+				height shadows still counts, so the lamps after it get exactly the ones they got.)
+				*/
+				bool devoFacingAway = devoLamp && devoMaskMode && devoBakedDir && !nearLamp && dot( N, L ) <= 0.0
+					&& ( int( u_lights.devo_far.z ) & 8192 ) == 0;	// (test switch 8192: always worked out)
+				if ( devoFacingAway ) {
+					if ( devoHeightOn && devoHeightBudget > 0 && arriving > devoHeightMin && ( int( u_lights.devo_far.z ) & 256 ) == 0 )
+						devoHeightBudget--;
+					continue;
 				}
 
 				vec3  H  = normalize(L + E);

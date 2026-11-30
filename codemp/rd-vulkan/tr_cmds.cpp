@@ -474,8 +474,6 @@ void RE_EndFrame( int *frontEndMsec, int *backEndMsec ) {
 	if ( !tr.registered ) {
 		return;
 	}
-	// DevoJK frame timing (r_devoProfile): the numbers on top of everything
-	R_DevoProfileDraw();
 	cmd = (swapBuffersCommand_t *) R_GetCommandBuffer( sizeof( *cmd ) );
 	if ( !cmd ) {
 		return;

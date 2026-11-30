@@ -735,6 +735,11 @@ void RE_RenderScene( const refdef_t *fd ) {
 		RE_RenderAutoMap();
 	}
 #endif
+
+	// DevoJK frame timing (r_devoProfile): its panel right after the player's view, so the
+	// HUD and the console are drawn over it
+	if ( !( fd->rdflags & RDF_NOWORLDMODEL ) )
+		R_DevoProfileDraw();
 }
 
 #if 0 //rwwFIXMEFIXME: Disable this before release!!!!!! I am just trying to find a crash bug.
