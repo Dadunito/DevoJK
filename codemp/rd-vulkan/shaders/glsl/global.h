@@ -242,6 +242,12 @@ STRUCT (
     // (as 128 bits) the lights that can reach any pixel in it (see R_DevoGI_TileLights)
     #define DEVO_TILE_COLS			32
     #define DEVO_TILE_ROWS			18
+    // and split by distance from the camera into this many slices (4 per doubling of the
+    // distance, from DEVO_SLICE_NEAR units on): a pixel looks only at the lights that reach
+    // both its tile and its slice
+    #define DEVO_SLICES				32
+    #define DEVO_SLICE_NEAR			16.0
+    #define DEVO_SLICES_PER_OCTAVE	4.0
     #define LIGHT_ENTRY_T(n) vkUniformLightEntry_t n;
 
     // origin.w is the light type: 0 = the game's dynamic lights (q3 falloff),
@@ -303,8 +309,10 @@ STRUCT (
 	    // y: how many of them are the game's own lights (sabers, shots) - all that high
 	    // spec beyond r_devoGI_blendRadius looks at: out there everything else is baked
 	    VEC4				( devo_far )
+	    VEC4				( devo_view_fwd )	// the view's forward axis (xyz) and the camera's distance along it (w), for the slices
 	    LIGHT_ENTRY_T		( light[128] )
 	    UVEC4				( devo_tile_mask[DEVO_TILE_COLS * DEVO_TILE_ROWS] )	// (128: every coloured lamp in view fits, see R_DevoGI_FillLights)
+	    UVEC4				( devo_slice_mask[DEVO_SLICES] )	// the lights reaching each distance slice
     , vkUniformLight_t )
 
     #undef LIGHT_ENTRY_T

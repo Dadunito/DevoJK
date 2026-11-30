@@ -412,6 +412,14 @@ static void R_DevoGI_TileLights( const viewParms_t *vp, vkUniformLight_t &u )
 		return;
 	const int cols = DEVO_TILE_COLS, rows = DEVO_TILE_ROWS;
 	Com_Memset( u.devo_tile_mask, 0, sizeof( u.devo_tile_mask ) );
+	Com_Memset( u.devo_slice_mask, 0, sizeof( u.devo_slice_mask ) );
+	VectorCopy( vp->ori.axis[0], u.devo_view_fwd );
+	u.devo_view_fwd[3] = DotProduct( vp->ori.origin, vp->ori.axis[0] );
+	// the slice a distance from the camera falls in (as the shader works it out)
+	auto sliceOf = []( float zv ) {
+		const float s = floorf( log2f( Q_max( zv, DEVO_SLICE_NEAR ) / DEVO_SLICE_NEAR ) * DEVO_SLICES_PER_OCTAVE );
+		return Com_Clampi( 0, DEVO_SLICES - 1, (int)s );
+	};
 	// r_devoGI_tileStats 1: how many lights the tiles carry, printed once
 	static cvar_t *tileStats = ri.Cvar_Get( "r_devoGI_tileStats", "0", CVAR_TEMP, "DevoGI: print once how many lights the screen tiles carry (with each lamp's full reach, and as far as its light can still show)" );
 	const bool stats = tileStats->integer != 0;
@@ -485,6 +493,10 @@ static void R_DevoGI_TileLights( const viewParms_t *vp, vkUniformLight_t &u )
 			for ( int tx = c0; tx <= c1; tx++ )
 				u.devo_tile_mask[ty * cols + tx][word] |= bit;
 		sumUsed += (double)( c1 - c0 + 1 ) * ( r1 - r0 + 1 );
+		// the distance slices its sphere spans (one slice of margin either side)
+		const int s0 = Q_max( 0, sliceOf( z - r ) - 1 ), s1 = Q_min( DEVO_SLICES - 1, sliceOf( z + r ) + 1 );
+		for ( int s = s0; s <= s1; s++ )
+			u.devo_slice_mask[s][word] |= bit;
 	}
 	if ( stats ) {
 		int most = 0;
@@ -495,8 +507,20 @@ static void R_DevoGI_TileLights( const viewParms_t *vp, vkUniformLight_t &u )
 					n++;
 			most = Q_max( most, n );
 		}
-		ri.Printf( PRINT_ALL, "DevoGI tiles: %u lights in the list; per tile on average %.1f with their full reach, %.1f as far as their light shows (most in one tile: %d)\n",
-			u.num_lights, sumFull / ( cols * rows ), sumUsed / ( cols * rows ), most );
+		// and with the distance slices: per tile and slice, as a pixel there sees it
+		double sumSliced = 0;
+		int mostSliced = 0;
+		for ( int t = 0; t < cols * rows; t++ )
+			for ( int s = 0; s < DEVO_SLICES; s++ ) {
+				int n = 0;
+				for ( int w = 0; w < 4; w++ )
+					for ( uint32_t b = u.devo_tile_mask[t][w] & u.devo_slice_mask[s][w]; b; b &= b - 1 )
+						n++;
+				sumSliced += n;
+				mostSliced = Q_max( mostSliced, n );
+			}
+		ri.Printf( PRINT_ALL, "DevoGI tiles: %u lights in the list; per tile on average %.1f with their full reach, %.1f as far as their light shows (most in one tile: %d); with the distance slices %.1f (most: %d)\n",
+			u.num_lights, sumFull / ( cols * rows ), sumUsed / ( cols * rows ), most, sumSliced / ( cols * rows * DEVO_SLICES ), mostSliced );
 		ri.Cvar_Set( "r_devoGI_tileStats", "0" );
 	}
 	Vector4Set( u.devo_tile_rect, rx, ry, rw, rh );

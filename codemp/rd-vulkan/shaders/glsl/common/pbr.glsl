@@ -418,6 +418,11 @@
 				vec2 tuv = ( gl_FragCoord.xy - u_lights.devo_tile_rect.xy ) / u_lights.devo_tile_rect.zw;
 				ivec2 t = clamp( ivec2( floor( tuv * vec2( DEVO_TILE_COLS, DEVO_TILE_ROWS ) ) ), ivec2( 0 ), ivec2( DEVO_TILE_COLS - 1, DEVO_TILE_ROWS - 1 ) );
 				devoTileBits = u_lights.devo_tile_mask[t.y * DEVO_TILE_COLS + t.x];
+				// and of those, only the ones reaching this pixel's distance from the camera:
+				// a lamp in the next room far behind leaves a near wall's pixels alone
+				float zView = dot( position, u_lights.devo_view_fwd.xyz ) - u_lights.devo_view_fwd.w;
+				int slice = int( floor( log2( max( zView, DEVO_SLICE_NEAR ) / DEVO_SLICE_NEAR ) * DEVO_SLICES_PER_OCTAVE ) );
+				devoTileBits &= u_lights.devo_slice_mask[clamp( slice, 0, DEVO_SLICES - 1 )];
 			}
 
 			// a low spec spot looks only at the start of the list: the game's own lights and
