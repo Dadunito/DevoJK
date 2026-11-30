@@ -484,17 +484,6 @@ static	void R_LoadLightmaps( world_t &worldData, lump_t *l, lump_t *surfs ) {
 					tr.lightmapAtlasSize[1] / maskScale * R_DevoGI_MaskBands(),
 					DEVO_MASK_FLAGS,
 					0, 0 );
-				// high spec: which lamps each block draws fully live (two layers: the indices'
-				// low bytes on top, their high bytes below), read texel by texel
-				const int idBlock = R_DevoGI_LampIdBlock();
-				if ( idBlock > 0 && R_DevoGI_LampIdMap( 0, lightmapSize / maskScale, 0 ) )
-					tr.lightmaps[i]->devoLampIds = R_CreateImage(
-						va("_devolampids%d", i),
-						NULL,
-						tr.lightmapAtlasSize[0] / maskScale / idBlock,
-						tr.lightmapAtlasSize[1] / maskScale / idBlock * 2,
-						DEVO_MASK_FLAGS,
-						0, 0 );
 			}
 		}
 	}
@@ -712,29 +701,6 @@ static	void R_LoadLightmaps( world_t &worldData, lump_t *l, lump_t *surfs ) {
 				const int maskW = lightmapWidth / maskScale, maskH = lightmapHeight / maskScale;
 				const byte *devoMask0 = R_DevoGI_LampMask( i, maskW, 0 );
 				const byte *devoMask1 = R_DevoGI_LampMask( i, maskW, 1 );
-				// high spec: this page's table of the lamps drawn fully live (see R_DevoGI_LampIdMap)
-				{
-					const int idBlock = R_DevoGI_LampIdBlock();
-					const int idW = idBlock > 0 ? maskW / idBlock : 0;
-					const int idBytes = idW * idW * 4;
-					if ( idW > 0 && idBytes * 2 <= imageSize && R_DevoGI_LampIdMap( i, maskW, 0 ) ) {
-						if ( tr.worldInternalLightmapping ) {
-							image_t *ids = tr.lightmaps[lightmapnum]->devoLampIds;
-							if ( ids ) {
-								Com_Memcpy( image, R_DevoGI_LampIdMap( i, maskW, 0 ), idBytes );
-								vk_upload_image_data( ids, xoff / maskScale / idBlock, yoff / maskScale / idBlock, idW, idW, 1, image, idBytes, qtrue );
-								Com_Memcpy( image, R_DevoGI_LampIdMap( i, maskW, 1 ), idBytes );
-								vk_upload_image_data( ids, xoff / maskScale / idBlock, yoff / maskScale / idBlock + tr.lightmapAtlasSize[1] / maskScale / idBlock,
-									idW, idW, 1, image, idBytes, qtrue );
-							}
-						} else {
-							Com_Memcpy( image, R_DevoGI_LampIdMap( i, maskW, 0 ), idBytes );
-							Com_Memcpy( image + idBytes, R_DevoGI_LampIdMap( i, maskW, 1 ), idBytes );
-							tr.lightmaps[i]->devoLampIds = R_CreateImage( va( "*devolampids%d", i ), image,
-								idW, idW * 2, DEVO_MASK_FLAGS, 0, 0 );
-						}
-					}
-				}
 				// high spec near the camera, low spec further out: the low spec lightmap of
 				// this page goes below the masks as a third band, shifted like a lightmap
 				const byte *devoLow = R_DevoGI_LowBand() ? R_DevoGI_LowLightmap( i, maskW ) : NULL;

@@ -472,7 +472,6 @@ static bool					gi_lowBand;
 // lamp mask image's last band; and whether that band exists
 static std::vector<byte>	gi_lightDirMap;
 static bool					gi_dirBand;
-static const void			*gi_fixturesUploaded;	// the lamp table on the GPU is this map's (see R_DevoGI_UploadFixtures)
 
 // a page set (pages x src x src, ch bytes per pixel) scaled to dst x dst: each pixel the
 // average of the ones it covers (or the nearest one, scaling up)
@@ -590,7 +589,6 @@ byte *R_DevoGI_Process( const char *mapName, const byte *fileBase, const dheader
 	gi_lowBand = false;
 	gi_lightDirMap.clear();
 	gi_dirBand = false;
-	gi_fixturesUploaded = NULL;
 	gi_shadowValid[0] = gi_shadowValid[1] = false;
 	gi_numLampShadows = 0;
 	gi_lightFade.clear();		// a new map's lights fade in from dark
@@ -1584,33 +1582,6 @@ qboolean R_DevoGI_LowBand( void )
 	return gi_lowBand ? qtrue : qfalse;
 }
 
-int R_DevoGI_LampIdBlock( void )
-{
-	return ( gi_liveActive && !gi_live.lampIds.empty() && gi_live.lampIdBlock > 0 ) ? gi_live.lampIdBlock : 0;
-}
-
-/*
-High spec: which lamps each block of a lightmap page draws fully live (see
-dgLiveLighting::lampIds), for the GPU: four indices into the lamp table per block,
-layer 0 their low bytes, layer 1 their high bytes (0xFFFF: none).
-*/
-const byte *R_DevoGI_LampIdMap( int page, int maskSize, int layer )
-{
-	static std::vector<byte> out;
-	const int B = R_DevoGI_LampIdBlock();
-	if ( !B || maskSize != gi_livePageSize || page < 0 || layer < 0 || layer > 1 )
-		return NULL;
-	const int bw = ( maskSize + B - 1 ) / B;
-	const size_t per = (size_t)bw * bw * 4;
-	if ( (size_t)( page + 1 ) * per > gi_live.lampIds.size() )
-		return NULL;
-	out.resize( per );
-	const uint16_t *src = &gi_live.lampIds[(size_t)page * per];
-	for ( size_t i = 0; i < per; i++ )
-		out[i] = (byte)( layer ? ( src[i] >> 8 ) : ( src[i] & 0xFF ) );
-	return out.data();
-}
-
 int R_DevoGI_MaskBands( void )
 {
 	return 2 + ( gi_lowBand ? 1 : 0 ) + ( gi_dirBand ? 1 : 0 );
@@ -1653,38 +1624,6 @@ static void R_DevoGI_LightShape( const dgFixture &fx, vkUniformLightEntry_t &e )
 		e.normal[3] += DG_FIRE_CORE * DG_FIRE_CORE;
 }
 
-/*
-High spec: every light source of the map into the GPU's lamp table, once per map, as
-the light list's entries are made (see the end of R_DevoGI_FillLights) - the lamps a
-spot draws fully live are read from it by index.
-*/
-static void R_DevoGI_UploadFixtures( void )
-{
-	if ( !R_DevoGI_LampIdBlock() || gi_fixturesUploaded == (const void *)gi_live.fixtures.data() )
-		return;
-	gi_fixturesUploaded = gi_live.fixtures.data();
-	const float shift = R_DevoGI_Shift() / 255.0f;
-	static std::vector<vkUniformLightEntry_t> table;
-	table.assign( Q_min( (int)gi_live.fixtures.size(), DEVO_FIXTURE_MAX ), vkUniformLightEntry_t() );
-	for ( size_t f = 0; f < table.size(); f++ ) {
-		const dgFixture &fx = gi_live.fixtures[f];
-		vkUniformLightEntry_t &e = table[f];
-		Com_Memset( &e, 0, sizeof( e ) );
-		VectorCopy( fx.origin, e.origin );
-		const bool area = fx.halfU > 0 || fx.halfV > 0;
-		e.origin[3] = ( area ? 1.0f : 2.0f );
-		if ( fx.maskChannel >= 0 && fx.maskChannel < dgLiveLighting::maskLayers * 4 )
-			e.origin[3] += 10.0f * ( fx.maskChannel + 1 );
-		VectorScale( fx.rgb, shift, e.color );
-		e.radius = fx.reach;
-		VectorCopy( fx.normal, e.normal );
-		e.normal[3] = 16.0f + 4.0f * fx.halfU * fx.halfV / (float)M_PI;
-		R_DevoGI_LightShape( fx, e );
-	}
-	vk_devo_fixtures_upload( table.data(), (int)table.size() );
-	ri.Printf( PRINT_ALL, "DevoGI: %d light sources drawn fully live where the bake says so\n", (int)table.size() );
-}
-
 void R_DevoGI_FillLights( const trRefdef_t *refdef, vkUniformLight_t *u )
 {
 	// high spec near the camera, low spec further out (see r_devoGI_blend)
@@ -1702,9 +1641,6 @@ void R_DevoGI_FillLights( const trRefdef_t *refdef, vkUniformLight_t *u )
 	u->devo_far[0] = (float)u->num_lights;
 	u->devo_far[1] = (float)u->num_lights;	// (the game's own lights: all there is so far)
 	u->devo_far[2] = (float)r_devoGI_debugSkip->integer;	// (test switch, see r_devoGI_debugSkip)
-	u->devo_far[3] = R_DevoGI_LampIdBlock() ? 1.0f : 0.0f;
-	Vector4Set( u->devo_slot_fixture, -1.0f, -1.0f, -1.0f, -1.0f );
-	R_DevoGI_UploadFixtures();
 	if ( !( gi_liveActive || gi_lowShadows ) || ( refdef->rdflags & RDF_NOWORLDMODEL ) || !tr.world )
 		return;
 	// the sun's own view only needs depth: no lighting there, and above all the shaders
@@ -1775,13 +1711,6 @@ void R_DevoGI_FillLights( const trRefdef_t *refdef, vkUniformLight_t *u )
 			more[3] = ls.strength;	// how strongly this light's live part shows (fade)
 		}
 		lampSlots = gi_numLampShadows;
-		// the light source each slot belongs to: a lamp drawn fully live finds its shadow by it
-		for ( int k = 0; k < lampSlots && k < 4; k++ )
-			for ( size_t f = 0; f < gi_live.fixtures.size(); f++ )
-				if ( DistanceSquared( gi_live.fixtures[f].origin, gi_lampShadow[k].origin ) < 0.01f ) {
-					u->devo_slot_fixture[k] = (float)f;
-					break;
-				}
 		u->devo_lamp_shadow_params[0] = (float)lampSlots;
 		u->devo_lamp_shadow_params[1] = (float)vk_devoShadow.lampTile / (float)vk_devoShadow.width;
 		u->devo_lamp_shadow_params[2] = (float)vk_devoShadow.lampTile / (float)vk_devoShadow.height;

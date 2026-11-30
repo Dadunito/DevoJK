@@ -61,9 +61,6 @@
 #define VK_DESC_UNIFORM_COUNT				7	// dynamic uniform buffers in the set
 // DevoGI: the sun's shadow map, a sampler in the same set (not a uniform buffer, so not counted)
 #define VK_DESC_UNIFORM_DEVO_SHADOW_BINDING	7
-// DevoGI high spec: every light source of the map, as light entries (see R_DevoGI_UploadFixtures)
-#define VK_DESC_UNIFORM_DEVO_FIXTURE_BINDING	8
-#define DEVO_FIXTURE_MAX					2048
 
 #ifdef GLSL
     #ifdef USE_TX2
@@ -305,8 +302,7 @@ STRUCT (
 	    // own lights and the light sources throwing a character's shadow come first);
 	    // y: how many of them are the game's own lights (sabers, shots) - all that high
 	    // spec beyond r_devoGI_blendRadius looks at: out there everything else is baked
-	    VEC4				( devo_far )		// w: 1 when the lamps a spot draws fully live come from its lamp table
-	    VEC4				( devo_slot_fixture )	// the light source (fixture) of each near-lamp shadow slot, -1 none
+	    VEC4				( devo_far )
 	    LIGHT_ENTRY_T		( light[128] )
 	    UVEC4				( devo_tile_mask[DEVO_TILE_COLS * DEVO_TILE_ROWS] )	// (128: every coloured lamp in view fits, see R_DevoGI_FillLights)
     , vkUniformLight_t )

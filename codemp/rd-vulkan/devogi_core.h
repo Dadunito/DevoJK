@@ -182,15 +182,6 @@ struct dgLiveLighting {
 	light shows the relief that live lamps show in high spec. Empty: none (older bakes).
 	*/
 	std::vector<uint8_t>	lightDir;
-	/*
-	High spec: the lamps drawn fully live. Per block of lampIdBlock x lampIdBlock mask
-	pixels, up to four fixtures (indices into 'fixtures', 0xFFFF = none), each on its own
-	mask channel: their light is left out of the bounce maps there and the renderer draws
-	all of it live, inside their masks. Every other lamp's light stays baked. Empty: none
-	(older bakes, low spec) - the lamps are baked and only their highlights are live.
-	*/
-	int						lampIdBlock = 0;
-	std::vector<uint16_t>	lampIds;
 	static const int		maskLayers = 2;	// RGBA layers in lampMask (4 channels each)
 	bool					hasSun = false;
 	float					sunDir[3] = { 0, 0, 1 };	// towards the sun

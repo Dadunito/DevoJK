@@ -1413,7 +1413,6 @@ typedef struct {
 extern vkDevoShadow_t vk_devoShadow;
 void		vk_devo_shadow_create( void );
 void		vk_devo_shadow_destroy( void );
-void		vk_devo_fixtures_upload( const void *entries, int count );
 void		vk_devo_shadow_write_descriptor( VkDescriptorSet set );
 void		vk_devo_shadow_begin_pass( void );
 qboolean	vk_find_screenmap_drawsurfs( void );

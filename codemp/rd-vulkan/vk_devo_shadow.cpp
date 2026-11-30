@@ -225,60 +225,8 @@ void vk_devo_shadow_create( void )
 	ri.Printf( PRINT_DEVELOPER, "DevoGI: sun shadow map %ux%u, near-lamp tiles %u\n", size, size, vk_devoShadow.lampTile );
 }
 
-/*
-DevoGI high spec: every light source of the map as a light entry, in one buffer the
-lighting shader reads (VK_DESC_UNIFORM_DEVO_FIXTURE_BINDING). A spot finds the lamps it
-draws fully live by their index in it (see R_DevoGI_UploadFixtures). Made once, filled
-when a map loads.
-*/
-static VkBuffer			vk_devoFixtureBuffer;
-static VkDeviceMemory	vk_devoFixtureMemory;
-static byte				*vk_devoFixturePtr;
-
-static void vk_devo_fixtures_create( void )
-{
-	if ( vk_devoFixtureBuffer != VK_NULL_HANDLE )
-		return;
-	VkBufferCreateInfo desc;
-	Com_Memset( &desc, 0, sizeof( desc ) );
-	desc.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
-	desc.size = sizeof( vkUniformLightEntry_t ) * DEVO_FIXTURE_MAX;
-	desc.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
-	desc.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-	VK_CHECK( qvkCreateBuffer( vk.device, &desc, NULL, &vk_devoFixtureBuffer ) );
-	VkMemoryRequirements req;
-	qvkGetBufferMemoryRequirements( vk.device, vk_devoFixtureBuffer, &req );
-	VkMemoryAllocateInfo alloc;
-	Com_Memset( &alloc, 0, sizeof( alloc ) );
-	alloc.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
-	alloc.allocationSize = req.size;
-	alloc.memoryTypeIndex = vk_find_memory_type( req.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT );
-	VK_CHECK( qvkAllocateMemory( vk.device, &alloc, NULL, &vk_devoFixtureMemory ) );
-	VK_CHECK( qvkBindBufferMemory( vk.device, vk_devoFixtureBuffer, vk_devoFixtureMemory, 0 ) );
-	VK_CHECK( qvkMapMemory( vk.device, vk_devoFixtureMemory, 0, VK_WHOLE_SIZE, 0, (void **)&vk_devoFixturePtr ) );
-	Com_Memset( vk_devoFixturePtr, 0, (size_t)desc.size );
-}
-
-// the map's light sources into the buffer (count at most DEVO_FIXTURE_MAX)
-void vk_devo_fixtures_upload( const void *entries, int count )
-{
-	if ( !vk_devoFixturePtr || count <= 0 )
-		return;
-	count = Q_min( count, DEVO_FIXTURE_MAX );
-	// (a map loads with the GPU idle: nothing reads the old table while it changes)
-	Com_Memcpy( vk_devoFixturePtr, entries, (size_t)count * sizeof( vkUniformLightEntry_t ) );
-}
-
 void vk_devo_shadow_destroy( void )
 {
-	if ( vk_devoFixtureBuffer != VK_NULL_HANDLE ) {
-		qvkUnmapMemory( vk.device, vk_devoFixtureMemory );
-		qvkDestroyBuffer( vk.device, vk_devoFixtureBuffer, NULL );
-		qvkFreeMemory( vk.device, vk_devoFixtureMemory, NULL );
-		vk_devoFixtureBuffer = VK_NULL_HANDLE;
-		vk_devoFixtureMemory = VK_NULL_HANDLE;
-		vk_devoFixturePtr = NULL;
-	}
 	if ( !vk_devoShadow.active )
 		return;
 	qvkDestroySampler( vk.device, vk_devoShadow.sampler, NULL );
@@ -294,23 +242,6 @@ void vk_devo_shadow_destroy( void )
 // the shader's view of the map (written into every uniform descriptor set)
 void vk_devo_shadow_write_descriptor( VkDescriptorSet set )
 {
-	// the light sources' buffer: always there, every shader may read it
-	vk_devo_fixtures_create();
-	{
-		VkDescriptorBufferInfo binfo;
-		binfo.buffer = vk_devoFixtureBuffer;
-		binfo.offset = 0;
-		binfo.range = VK_WHOLE_SIZE;
-		VkWriteDescriptorSet bw;
-		Com_Memset( &bw, 0, sizeof( bw ) );
-		bw.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-		bw.dstSet = set;
-		bw.dstBinding = VK_DESC_UNIFORM_DEVO_FIXTURE_BINDING;
-		bw.descriptorCount = 1;
-		bw.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-		bw.pBufferInfo = &binfo;
-		qvkUpdateDescriptorSets( vk.device, 1, &bw, 0, NULL );
-	}
 	if ( !vk_devoShadow.active )
 		return;
 	VkDescriptorImageInfo info;

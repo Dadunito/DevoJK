@@ -73,7 +73,7 @@ static void vk_create_layout_binding( int binding, VkDescriptorType type,
     VkShaderStageFlags flags, VkDescriptorSetLayout *layout, qboolean is_uniform ) 
 {
     uint32_t count = 1;
-    VkDescriptorSetLayoutBinding bind[VK_DESC_UNIFORM_COUNT + 2];
+    VkDescriptorSetLayoutBinding bind[VK_DESC_UNIFORM_COUNT + 1];
     VkDescriptorSetLayoutCreateInfo desc;
     
     vk_push_layout_binding( bind, type, binding, flags );
@@ -88,10 +88,8 @@ static void vk_create_layout_binding( int binding, VkDescriptorType type,
         vk_push_layout_binding( bind, type, VK_DESC_UNIFORM_GLOBAL_BINDING, uniform_flags );
         // DevoGI: the sun's shadow map, read by the lighting shader
         vk_push_layout_binding( bind, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_DESC_UNIFORM_DEVO_SHADOW_BINDING, VK_SHADER_STAGE_FRAGMENT_BIT );
-        // DevoGI: the map's light sources (high spec, the lamps drawn fully live)
-        vk_push_layout_binding( bind, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESC_UNIFORM_DEVO_FIXTURE_BINDING, VK_SHADER_STAGE_FRAGMENT_BIT );
 
-        count = VK_DESC_UNIFORM_COUNT + 2;
+        count = VK_DESC_UNIFORM_COUNT + 1;
     }
 
     desc.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
@@ -130,7 +128,7 @@ void vk_create_descriptor_layout( void )
         pool_size[2].descriptorCount += (MAX_SUB_BSP + 1);
 #endif
         pool_size[3].type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-        pool_size[3].descriptorCount = 1 + NUM_COMMAND_BUFFERS;	// (+ the DevoGI light sources in each uniform set)
+        pool_size[3].descriptorCount = 1;
 #ifdef USE_VK_LIGHTGRID
         pool_size[3].descriptorCount += 1;
 #endif
