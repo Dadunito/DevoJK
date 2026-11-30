@@ -3214,6 +3214,56 @@ static void R_AssignCubemapsToWorldSurfaces( world_t &worldData )
 					box[(size_t)ra * 6 + k] = merged[k];
 			}
 		}
+		/*
+		Round walls and pillars: flat faces standing in a circle, each a little turned from the
+		next. The bake shades them as one smooth surface (where faces meet at less than 40
+		degrees, see gi_smooth_normals), but each took its own cubemap - two faces side by side
+		reflected two different places, a hard vertical line where they meet, the texture
+		running straight across it. Faces that share a corner and meet at less than 40 degrees
+		join one group too (within the same 4096 units).
+		*/
+		{
+			const float cosLimit = 0.766f;	// cos( 40 degrees ), as the bake smooths
+			std::map<uint64_t, std::vector<int>> corners;
+			for ( int f : faces ) {
+				const srfSurfaceFace_t *face = (const srfSurfaceFace_t *)worldData.surfaces[f].data;
+				for ( int p = 0; p < face->numPoints; p++ ) {
+					const int64_t x = (int64_t)floorf( face->points[p][0] * 8.0f + 0.5f );
+					const int64_t y = (int64_t)floorf( face->points[p][1] * 8.0f + 0.5f );
+					const int64_t z = (int64_t)floorf( face->points[p][2] * 8.0f + 0.5f );
+					std::vector<int> &list = corners[(uint64_t)( x * 73856093LL ) ^ (uint64_t)( y * 19349663LL ) ^ (uint64_t)( z * 83492791LL )];
+					if ( list.empty() || list.back() != f )
+						list.push_back( f );
+				}
+			}
+			for ( const auto &c : corners ) {
+				const std::vector<int> &list = c.second;
+				for ( size_t x = 0; x < list.size(); x++ ) {
+					for ( size_t y = x + 1; y < list.size(); y++ ) {
+						const int a = list[x], b = list[y];
+						const cplane_t *pa = &( (const srfSurfaceFace_t *)worldData.surfaces[a].data )->plane;
+						const cplane_t *pb = &( (const srfSurfaceFace_t *)worldData.surfaces[b].data )->plane;
+						if ( DotProduct( pa->normal, pb->normal ) < cosLimit )
+							continue;
+						const int ra = root( a ), rb = root( b );
+						if ( ra == rb )
+							continue;
+						float merged[6];
+						bool fits = true;
+						for ( int k = 0; k < 3; k++ ) {
+							merged[k] = Q_min( box[(size_t)ra * 6 + k], box[(size_t)rb * 6 + k] );
+							merged[3 + k] = Q_max( box[(size_t)ra * 6 + 3 + k], box[(size_t)rb * 6 + 3 + k] );
+							fits = fits && merged[3 + k] - merged[k] <= 4096.0f;
+						}
+						if ( !fits )
+							continue;
+						parent[rb] = ra;
+						for ( int k = 0; k < 6; k++ )
+							box[(size_t)ra * 6 + k] = merged[k];
+					}
+				}
+			}
+		}
 		// note: 'touch' above compares the pieces' own bounds, which the group bounds at
 		// a root overwrite - so a root's piece counts with its whole group's bounds
 		// each piece votes, with its area, for the cubemap nearest its own middle (set
