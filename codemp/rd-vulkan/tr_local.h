@@ -224,7 +224,6 @@ typedef struct trRefEntity_s {
 	int			ambientLightInt;	// 32 bit rgba packed
 	vec3_t		directedLight;
 	float		devoSunVis;		// DevoGI live lighting: how much of the sun the model sees, 0..1
-	qboolean	devoBaked;		// DevoGI high spec: beyond the circle (r_devoGI_blend) - lit all baked, as in low spec
 
 #ifdef USE_PMLIGHT
 	vec3_t		shadowLightDir;	// normalized direction towards light
@@ -2893,14 +2892,11 @@ void		R_DevoLights_List_f( void );
 float		R_DevoGI_LightmapAlpha( int page, int pixel );
 const byte	*R_DevoGI_LampMask( int page, int size, int layer );	// one RGBA layer of a lightmap page's lamp masks, or NULL
 void		R_DevoGI_FreeLampMasks( void );
-int			R_DevoGI_MaskBands( void );	// bands in the lamp mask image: 2 masks, + low spec lightmaps (high spec), + light directions
-qboolean	R_DevoGI_LowBand( void );	// high spec keeps the low spec lightmaps as the masks' third band
-const byte	*R_DevoGI_LowLightmap( int page, int size );	// one page of them (RGB, size x size), or NULL
+int			R_DevoGI_MaskBands( void );	// bands in the lamp mask image: 2 masks, + light directions
 const byte	*R_DevoGI_LightDirMap( int page, int size );	// one page of the low spec light directions (RGBA), or NULL
 qboolean	R_DevoGI_LiveActive( void );
 qboolean	R_DevoGI_MoverLighting( void );
-qboolean	R_DevoGI_EntityLighting( const vec3_t point, vec3_t ambient, vec3_t directed, vec3_t lightDir, float *sunVis, qboolean baked = qfalse );
-qboolean	R_DevoGI_BeyondCircle( const vec3_t point );	// high spec: out where everything is baked (r_devoGI_blend)
+qboolean	R_DevoGI_EntityLighting( const vec3_t point, vec3_t ambient, vec3_t directed, vec3_t lightDir, float *sunVis );
 void		R_DevoGI_FillLights( const trRefdef_t *refdef, vkUniformLight_t *uniform );
 qboolean	R_DevoGI_SunShadowView( const viewParms_t *mainView, viewParms_t *out, int cascade );
 void		R_DevoGI_SunShadowDrawn( const viewParms_t *view );

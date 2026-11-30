@@ -450,17 +450,6 @@ void main() {
 		bool  devoAllowed = false;
 		bool  devoLampsBaked = false;	// a map model's vertex colours hold the light sources' light
 
-		/*
-		High spec near the camera, low spec further out (r_devoGI_blend): how far this spot
-		lies from the camera across the ground (a cylinder seen from above, not a sphere)
-		picks the light - live within devo_blend_r0, low spec from devo_blend_r1 on, a soft
-		blend between. A spot all the way out is a low spec spot in every way: the low spec
-		lightmap (the lamp masks' third band), lit as low spec lights it, no live lamps or
-		sun. A spot inside reads nothing of low spec.
-		*/
-		float devoFar = 0.0;
-		bool  devoFarOnly = false;
-		vec3  devoFarLM = vec3( 0.0 );		// the low spec lightmap, in the soft edge
 		vec4  devoDirSample = vec4( 0.5, 0.5, 0.5, 0.0 );	// the baked light's direction (low spec)
 		bool  devoHasDir = false;
 
@@ -469,29 +458,11 @@ void main() {
 			vec3 lightmapColor = lightmapSample.rgb;
 			devoSunVis = lightmapSample.a;		// the sun's baked shadow
 			devoAllowed = true;
-			if ( u_lights.devo_shadow_offset.w > 0.5 ) {
-				if ( devoLive && u_lights.devo_blend_r1 > 0.0 && u_lights.devo_mask_bands > 2.5 ) {
-					devoFar = smoothstep( u_lights.devo_blend_r0, u_lights.devo_blend_r1, length( var_ViewDir.xy ) );
-					if ( ( int( u_lights.devo_far.z ) & 8 ) != 0 )
-						devoFar = 1.0;
-					if ( devoFar > 0.0 )
-						devoFarLM = texture( devo_mask_texture, DevoMaskBand( frag_tex_coord1, 2.0 ) ).rgb;
-					// the baked light's direction (from the low spec bake): inside the circle too,
-					// where it turns high spec's baked light to the normal map (see devoInnerDir)
-					if ( u_lights.devo_mask_bands > 3.5 ) {
-						devoDirSample = texture( devo_mask_texture, DevoMaskBand( frag_tex_coord1, 3.0 ) );
-						devoHasDir = true;
-					}
-					devoFarOnly = devoFar >= 0.999;
-					if ( devoFarOnly ) {
-						lightmapColor = devoFarLM;
-						devoLow = true;
-						devoLive = false;
-					}
-				} else if ( devoLow && u_lights.devo_mask_bands > 2.5 ) {
-					devoDirSample = texture( devo_mask_texture, DevoMaskBand( frag_tex_coord1, u_lights.devo_mask_bands - 1.0 ) );
-					devoHasDir = true;
-				}
+			// the baked light's direction (stored by the low spec bake), the lamp masks' last
+			// band: low spec and high spec turn their baked light to the normal map by it
+			if ( u_lights.devo_shadow_offset.w > 0.5 && ( devoLive || devoLow ) && u_lights.devo_mask_bands > 2.5 ) {
+				devoDirSample = texture( devo_mask_texture, DevoMaskBand( frag_tex_coord1, u_lights.devo_mask_bands - 1.0 ) );
+				devoHasDir = true;
 			}
 			devoLowSurface = devoLow;
 			lightColor = lightmapColor * frag_color0.rgb;
@@ -502,12 +473,7 @@ void main() {
 			lightColor = u_entity.directedLight.rgb;
 			ambientColor = u_entity.ambientLight.rgb;
 			devoSunVis = u_entity.ambientLight.w;	// from the light probes
-			// (above 1.5: high spec beyond the circle - the probes hold all the light, as in
-			// low spec, and nothing is drawn live: see R_DevoGI_BeyondCircle)
-			bool devoEntityBaked = devoSunVis > 1.5;
-			if ( devoEntityBaked )
-				devoSunVis -= 2.0;
-			devoAllowed = !devoEntityBaked;
+			devoAllowed = true;
 			diffuse = base;
 			attenuation = 1.0;
 		#elif defined(USE_LIGHT_VERTEX)
@@ -683,42 +649,29 @@ void main() {
 			out_color.rgb += ambientColor * diffuse.rgb;
 		#endif
 
-		// low spec (and high spec beyond the circle): the baked light's main direction as one
-		// baked lamp; in the circle's soft edge, the low spec light as low spec draws it, to
-		// blend with the live light below
-		vec3 devoFarBaked = vec3( 0.0 );
+		// low spec: the baked light's main direction as one baked lamp
 		#if defined(USE_LIGHTMAP) && defined(USE_TX1)
-		{
-			bool lowHere = devoLow && devoHasDir;
-			bool edge = !devoFarOnly && devoFar > 0.0;
-			if ( lowHere || edge ) {
-				vec3 lm = ( lowHere ? lightmapColor : devoFarLM ) * frag_color0.rgb;
-				vec3 lamp = vec3( 0.0 );
-				vec3 dv = devoDirSample.rgb * 2.0 - vec3( 1.0 );
-				float oneSided = length( dv );
-				if ( devoHasDir && oneSided > 0.02 && ( int( u_lights.devo_far.z ) & 16 ) == 0 )
-					lamp = DevoBakedLamp( lm * clamp( devoDirSample.a * oneSided, 0.0, 1.0 ), dv / oneSided, N,
-						normalize( var_Normal.xyz ), E, NE, bakedAlbedo, specular.rgb, roughness, 1.0 );
-				if ( lowHere )
-					out_color.rgb += lamp;
-				else
-					devoFarBaked = lm * AO * devoRelief * bakedAlbedo + lamp;
-			}
+		if ( devoLow && devoHasDir && ( int( u_lights.devo_far.z ) & 16 ) == 0 ) {
+			vec3 lm = lightmapColor * frag_color0.rgb;
+			vec3 dv = devoDirSample.rgb * 2.0 - vec3( 1.0 );
+			float oneSided = length( dv );
+			if ( oneSided > 0.02 )
+				out_color.rgb += DevoBakedLamp( lm * clamp( devoDirSample.a * oneSided, 0.0, 1.0 ), dv / oneSided, N,
+					normalize( var_Normal.xyz ), E, NE, bakedAlbedo, specular.rgb, roughness, 1.0 );
 		}
 		#endif
 
 		/*
-		High spec inside the circle: its baked light (bounce light and the lamps' light with
+		High spec: its baked light (bounce light and the lamps' light with
 		their soft shadows) turned to the normal map and the height field by the direction the
-		low spec bake stored for this spot - the same relief the outer circle shows, so a wall
-		is as deep up close as further out. Only the relief: the masked lamps draw their own
+		low spec bake stored for this spot - the same relief low spec shows. Only the relief: the masked lamps draw their own
 		highlights live (and leave their own relief to this, see devoBakedDir). Where the sun
 		reaches, the stored direction is mostly the sun's, and the sun is drawn live with its
 		own relief, so there it fades out.
 		*/
 		bool devoInnerDir = false;
 		#if defined(USE_LIGHTMAP) && defined(USE_TX1)
-		if ( devoLive && devoHasDir && !devoFarOnly && ( int( u_lights.devo_far.z ) & 16 ) == 0 ) {
+		if ( devoLive && devoHasDir && ( int( u_lights.devo_far.z ) & 16 ) == 0 ) {
 			devoInnerDir = true;
 			vec3 dv = devoDirSample.rgb * 2.0 - vec3( 1.0 );
 			float oneSided = length( dv );
@@ -771,13 +724,8 @@ void main() {
 			if ( ( int( u_lights.devo_far.z ) & 1 ) == 0 && ( ( int( u_lights.devo_far.z ) & 128 ) == 0 || devoDbgMapSurface ) )
 			devoDyn = CalcDynamicLightContribution(roughness, N, E, u_camera.viewOrigin.xyz, viewDir - devoParallaxShift, NE, devoLitColour, specular.rgb, var_Normal.xyz,
 				devoSunVis, devoLive && devoAllowed, devoMask, devoMask2, devoMaskMode, devoLowSurface, devoLampsBaked, ( devoLowSurface && devoHasDir ) || devoInnerDir,
-				devoFarOnly) * devoContact;
-			if ( !devoFarOnly && devoFar > 0.0 ) {
-				out_color.rgb = mix( out_color.rgb + devoDyn, devoFarBaked, devoFar );
-				devoDyn *= 1.0 - devoFar;
-			} else {
-				out_color.rgb += devoDyn;
-			}
+				false) * devoContact;
+			out_color.rgb += devoDyn;
 			// a mover's shadow subtracts baked lamp light, so stop at black
 			out_color.rgb = max( out_color.rgb, vec3( 0.0 ) );
 		#endif

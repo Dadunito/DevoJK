@@ -562,9 +562,6 @@ static void vk_update_entity_light_constants( vkUniformEntity_t &uniform, const 
 	VectorScale(refEntity->ambientLight, normalizeFactor, uniform.ambientLight);
 	// DevoGI live lighting: the model's view of the sun (its baked shadow), from the probes
 	uniform.ambientLight[3] = R_DevoGI_LiveActive() ? refEntity->devoSunVis : 1.0f;
-	// (+2: high spec beyond the circle - lit all baked, no live light; see R_DevoGI_BeyondCircle)
-	if ( R_DevoGI_LiveActive() && refEntity->devoBaked )
-		uniform.ambientLight[3] += 2.0f;
 	VectorScale(refEntity->directedLight, normalizeFactor, uniform.directedLight);
 	VectorCopy(refEntity->lightDir, uniform.localLightOrigin);
 

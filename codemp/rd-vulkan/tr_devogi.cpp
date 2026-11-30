@@ -67,10 +67,7 @@ static cvar_t *r_devoLights_max;
 static cvar_t *r_devoLights_intensity;
 static cvar_t *r_devoLights_range;
 static cvar_t *r_devoGI_live;
-static cvar_t *r_devoGI_blend;
 static cvar_t *r_devoGI_debugSkip;
-static cvar_t *r_devoGI_blendRadius;
-static cvar_t *r_devoGI_blendSoft;
 static cvar_t *r_devoGI_gpu;
 static cvar_t *r_devoGI_liveBounces;
 static cvar_t *r_devoGI_liveSky;
@@ -128,9 +125,6 @@ void R_DevoGI_Register( void )
 	r_devoGI_liveBounces	= ri.Cvar_Get( "r_devoGI_liveBounces",	"24",	CVAR_ARCHIVE | CVAR_LATCH, "DevoGI: light bounces of the bounce-only light that live lighting (r_devoGI_live 1) uses (1-32); the full bake keeps r_devoGI_bounces" );
 	r_devoGI_liveSky		= ri.Cvar_Get( "r_devoGI_liveSky",		"6",	CVAR_ARCHIVE | CVAR_LATCH, "DevoGI: sky light in the live layer (r_devoGI_live 1), times r_devoGI_sky: with no sun baked in, the sky all around lights the shade" );
 	r_devoGI_debugSkip		= ri.Cvar_Get( "r_devoGI_debugSkip",	"0",	CVAR_TEMP, "DevoGI test switch: leave out parts of the per-pixel lighting to see what they cost (add up)\n 1: live lights and shadows\n 2: parallax and height shadows\n 4: reflections (cubemaps)\n 8: high spec: everything as beyond the circle\n 16: low spec's baked light direction\n 32: the light list (lamps, sabers)\n 64: the sun\n 128: live light on everything but map surfaces (models, players)\n 256: lamps' height shadows\n 512: glowing rectangles as points\n 1024: lamps' highlights" );
-	r_devoGI_blend			= ri.Cvar_Get( "r_devoGI_blend",		"1",	CVAR_ARCHIVE | CVAR_LATCH, "DevoGI high spec (r_devoGI_live 1): live light only around the camera, the low spec bake further out (needs the map's low spec bake too)\n 0: live everywhere\n 1: on" );
-	r_devoGI_blendRadius	= ri.Cvar_Get( "r_devoGI_blendRadius",	"1000",	CVAR_ARCHIVE, "DevoGI r_devoGI_blend: how far around the camera (across the ground, in game units; 1000 = about 25 m) the light stays live" );
-	r_devoGI_blendSoft		= ri.Cvar_Get( "r_devoGI_blendSoft",	"600",	CVAR_ARCHIVE, "DevoGI r_devoGI_blend: how wide the soft edge between live and low spec light is (game units)" );
 	r_devoGI_gpu			= ri.Cvar_Get( "r_devoGI_gpu",			"1",	CVAR_ARCHIVE, "DevoGI: trace the bake's rays on the graphics card (much faster, same result; falls back to the CPU when it can't)" );
 	r_devoGI_rebuild		= ri.Cvar_Get( "r_devoGI_rebuild",		"0",	CVAR_TEMP, "Set to 1 to force DevoGI to bake the next map that loads again" );
 	r_devoLights_glow		= ri.Cvar_Get( "r_devoLights_glow",		"4000",	CVAR_ARCHIVE | CVAR_LATCH, "DevoLights: starting strength of glowing light-source textures without q3map_surfacelight (the bake then matches each lamp type to the original map); 0 = they give no light" );
@@ -463,11 +457,6 @@ static bool					gi_liveActive;
 static dgLiveLighting		gi_live;
 static std::vector<byte>	gi_liveAlpha;		// sun visibility per bounce-lightmap pixel
 static int					gi_livePageSize;
-// high spec near the camera, low spec further out (r_devoGI_blend): the low spec bake's
-// lightmaps at the bounce maps' size (RGB per page), until they are on the GPU as the
-// lamp masks' third band; and whether that band exists for this map
-static std::vector<byte>	gi_lowLightmaps;
-static bool					gi_lowBand;
 // low spec's light directions (dgLiveLighting::lightDir) at the mask pages' size, for the
 // lamp mask image's last band; and whether that band exists
 static std::vector<byte>	gi_lightDirMap;
@@ -585,8 +574,6 @@ byte *R_DevoGI_Process( const char *mapName, const byte *fileBase, const dheader
 	gi_lowMasks = false;
 	gi_live = dgLiveLighting();
 	gi_liveAlpha.clear();
-	gi_lowLightmaps.clear();
-	gi_lowBand = false;
 	gi_lightDirMap.clear();
 	gi_dirBand = false;
 	gi_shadowValid[0] = gi_shadowValid[1] = false;
@@ -741,13 +728,13 @@ byte *R_DevoGI_Process( const char *mapName, const byte *fileBase, const dheader
 		gi_liveActive = true;
 
 		/*
-		r_devoGI_blend: around the camera the light is live, further out it is the low
-		spec bake (all light baked), blended softly in a wide circle. The low spec bake's
-		lightmaps are read here and scaled to the bounce maps' size; they ride along as a
-		third band of the lamp mask image. Any low spec bake of this exact map will do,
-		whatever its settings - it must only have the same pages.
+		The direction each spot's baked light comes from, stored by the low spec bake: high
+		spec turns its baked light to the normal map and the height field by it (see
+		devoInnerDir in gen_frag). It is read here, scaled to the bounce maps' size, and rides
+		along as a third band of the lamp mask image. Any low spec bake of this exact map will
+		do, whatever its settings - it must only have the same pages.
 		*/
-		if ( r_devoGI_blend->integer && gi_live.lampsBaked && !gi_live.lampMask.empty() ) {
+		if ( gi_live.lampsBaked && !gi_live.lampMask.empty() ) {
 			char lowName[MAX_QPATH];
 			R_DevoGI_BakeName( base, false, lowName, sizeof( lowName ), true );
 			void *lowFile = NULL;
@@ -765,22 +752,15 @@ byte *R_DevoGI_Process( const char *mapName, const byte *fileBase, const dheader
 				const int lps = low.pageSize;
 				const bool fits = ok && lps > 0 && DG_NumPages( low ) == numPages && low.lightmapMoves.size() == gi_lightmapMoves.size()
 					&& low.lightmaps.size() == (size_t)numPages * lps * lps * 3;
-				if ( fits ) {
+				const int lbs = fits ? low.live.bouncePageSize : 0;
+				if ( lbs > 0 && low.live.lightDir.size() == (size_t)numPages * lbs * lbs * 4 ) {
 					// each bounce map pixel: the average of the low spec pixels it covers
-					R_DevoGI_ResamplePages( low.lightmaps.data(), numPages, lps, 3, bs, gi_lowLightmaps );
-					gi_lowBand = true;
-					// and where low spec's direct light comes from, for the normal maps out there
-					const int lbs = low.live.bouncePageSize;
-					if ( lbs > 0 && low.live.lightDir.size() == (size_t)numPages * lbs * lbs * 4 ) {
-						R_DevoGI_ResamplePages( low.live.lightDir.data(), numPages, lbs, 4, bs, gi_lightDirMap );
-						gi_dirBand = true;
-					}
-					ri.Printf( PRINT_ALL, "DevoGI: live light near the camera, %s further out\n", lowName );
+					R_DevoGI_ResamplePages( low.live.lightDir.data(), numPages, lbs, 4, bs, gi_lightDirMap );
+					gi_dirBand = true;
+					ri.Printf( PRINT_ALL, "DevoGI: the normal maps follow the baked light's direction (from %s)\n", lowName );
 				} else {
-					ri.Printf( PRINT_ALL, "DevoGI: %s doesn't fit this bake, live light everywhere\n", lowName );
+					ri.Printf( PRINT_ALL, "DevoGI: %s has no light directions for this bake: the normal maps follow the live lamps only\n", lowName );
 				}
-			} else {
-				ri.Printf( PRINT_ALL, "DevoGI: no low spec bake of %s, live light everywhere (r_devoGI_blend needs one)\n", base );
 			}
 		}
 		ri.Printf( PRINT_ALL, "DevoGI: real-time lighting: %d lamps%s live, bounce light baked (%dx%d)\n",
@@ -983,24 +963,9 @@ static bool R_DevoGI_ProbeCube( const vec3_t point, bool withDirect, float cube[
 	return true;
 }
 
-/*
-High spec near the camera, low spec further out (r_devoGI_blend): a model - a player, an
-item - is a whole, so it is on one side or the other: beyond the middle of the circle's
-soft edge (across the ground, as the map's surfaces measure it) it is lit all baked.
-*/
-qboolean R_DevoGI_BeyondCircle( const vec3_t point )
+qboolean R_DevoGI_EntityLighting( const vec3_t point, vec3_t ambient, vec3_t directed, vec3_t lightDir, float *sunVis )
 {
-	if ( !gi_liveActive || !gi_lowBand || r_devoGI_blendRadius->value <= 0.0f )
-		return qfalse;
-	const float dx = point[0] - tr.refdef.vieworg[0], dy = point[1] - tr.refdef.vieworg[1];
-	const float r = r_devoGI_blendRadius->value;
-	return dx * dx + dy * dy > r * r ? qtrue : qfalse;
-}
-
-qboolean R_DevoGI_EntityLighting( const vec3_t point, vec3_t ambient, vec3_t directed, vec3_t lightDir, float *sunVis, qboolean baked )
-{
-	// (baked: high spec beyond the circle - all the light from the probes, as low spec has it)
-	const bool withDirect = ( !gi_liveActive || baked ) && gi_live.probesDirect.size() == gi_live.probes.size();
+	const bool withDirect = !gi_liveActive && gi_live.probesDirect.size() == gi_live.probes.size();
 	float cube[6][3];
 	if ( !R_DevoGI_ProbeCube( point, withDirect, cube, sunVis ) )
 		return qfalse;
@@ -1569,22 +1534,15 @@ void R_DevoGI_FreeLampMasks( void )
 {
 	gi_live.lampMask.clear();
 	gi_live.lampMask.shrink_to_fit();
-	gi_lowLightmaps.clear();
-	gi_lowLightmaps.shrink_to_fit();
 	gi_lightDirMap.clear();
 	gi_lightDirMap.shrink_to_fit();
 	gi_live.lightDir.clear();
 	gi_live.lightDir.shrink_to_fit();
 }
 
-qboolean R_DevoGI_LowBand( void )
-{
-	return gi_lowBand ? qtrue : qfalse;
-}
-
 int R_DevoGI_MaskBands( void )
 {
-	return 2 + ( gi_lowBand ? 1 : 0 ) + ( gi_dirBand ? 1 : 0 );
+	return 2 + ( gi_dirBand ? 1 : 0 );
 }
 
 const byte *R_DevoGI_LightDirMap( int page, int size )
@@ -1594,14 +1552,6 @@ const byte *R_DevoGI_LightDirMap( int page, int size )
 		|| (size_t)( page + 1 ) * size * size * 4 > gi_lightDirMap.size() )
 		return NULL;
 	return &gi_lightDirMap[(size_t)page * size * size * 4];
-}
-
-const byte *R_DevoGI_LowLightmap( int page, int size )
-{
-	if ( !gi_lowBand || size != gi_livePageSize || page < 0
-		|| (size_t)( page + 1 ) * size * size * 3 > gi_lowLightmaps.size() )
-		return NULL;
-	return &gi_lowLightmaps[(size_t)page * size * size * 3];
 }
 
 /*
@@ -1626,14 +1576,8 @@ static void R_DevoGI_LightShape( const dgFixture &fx, vkUniformLightEntry_t &e )
 
 void R_DevoGI_FillLights( const trRefdef_t *refdef, vkUniformLight_t *u )
 {
-	// high spec near the camera, low spec further out (see r_devoGI_blend)
-	u->devo_blend_r0 = u->devo_blend_r1 = 0.0f;
+	u->devo_blend_r0 = u->devo_blend_r1 = 0.0f;	// (unused)
 	u->devo_mask_bands = (float)R_DevoGI_MaskBands();
-	if ( gi_lowBand && gi_liveActive && r_devoGI_blendRadius->value > 0.0f ) {
-		const float soft = Q_max( 1.0f, r_devoGI_blendSoft->value );
-		u->devo_blend_r0 = Q_max( 0.0f, r_devoGI_blendRadius->value - soft * 0.5f );
-		u->devo_blend_r1 = u->devo_blend_r0 + soft;
-	}
 	u->devo_sun_dir[3] = 0.0f;
 	u->devo_shadow_params[0] = 0.0f;
 	// a low spec spot looks at the game's own lights (already in the list) and, added
@@ -1886,8 +1830,7 @@ void R_DevoGI_FillLights( const trRefdef_t *refdef, vkUniformLight_t *u )
 	for ( size_t i = 0; !cubeView && i < numFixtures && (int)cand.size() < room; i++ )
 		if ( !gi_lightPicked[i] && gi_lightFade[i] > 0.0f )
 			cand.push_back( std::make_pair( 0.0f, (int)i ) );
-	// the lamps throwing a character's shadow lead the list (after the game's own lights):
-	// beyond the circle (r_devoGI_blend) the shader looks at no other (see devo_far)
+	// the lamps throwing a character's shadow lead the list (after the game's own lights)
 	std::stable_partition( cand.begin(), cand.end(),
 		[]( const std::pair<float, int> &c ) { return c.first >= 1e29f; } );
 

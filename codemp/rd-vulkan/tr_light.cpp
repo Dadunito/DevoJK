@@ -289,9 +289,7 @@ void R_SetupEntityLighting( const trRefdef_t *refdef, trRefEntity_t *ent ) {
 		// DevoGI: light from DevoGI's light probes instead of the old light grid, so
 		// models match the new lighting of the walls around them
 		ent->devoSunVis = 1.0f;
-		// (high spec beyond the circle: lit all baked, no live light - see R_DevoGI_BeyondCircle)
-		ent->devoBaked = R_DevoGI_BeyondCircle( lightOrigin );
-		R_DevoGI_EntityLighting( lightOrigin, ent->ambientLight, ent->directedLight, ent->lightDir, &ent->devoSunVis, ent->devoBaked );
+		R_DevoGI_EntityLighting( lightOrigin, ent->ambientLight, ent->directedLight, ent->lightDir, &ent->devoSunVis );
 	}
 	else {
 		ent->ambientLight[0] = ent->ambientLight[1] =
