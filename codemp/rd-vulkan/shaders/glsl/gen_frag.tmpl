@@ -183,7 +183,8 @@ void main() {
 	// part of the picture it falls on (it slid under a floor medallion as one came close)
 	vec3 devoParallaxShift = vec3( 0.0 );
 #if defined(PER_PIXEL_LIGHTING)
-	if ( normal_texture_set > -1 && u_global.normalScale.w > 0.0 ) {
+	// (r_devoGI_debugSkip: test switch, see tr_devogi.cpp)
+	if ( normal_texture_set > -1 && u_global.normalScale.w > 0.0 && ( int( u_lights.devo_far.z ) & 2 ) == 0 ) {
 		tc0 = DevoParallax( frag_tex_coord0, var_Normal.xyz, var_Tangent, var_ViewDir.xyz, u_global.normalScale.w );
 		vec2 duv = tc0 - frag_tex_coord0;
 		vec3 wp = u_camera.viewOrigin.xyz - var_ViewDir.xyz;
@@ -471,6 +472,8 @@ void main() {
 			if ( u_lights.devo_shadow_offset.w > 0.5 ) {
 				if ( devoLive && u_lights.devo_blend_r1 > 0.0 && u_lights.devo_mask_bands > 2.5 ) {
 					devoFar = smoothstep( u_lights.devo_blend_r0, u_lights.devo_blend_r1, length( var_ViewDir.xy ) );
+					if ( ( int( u_lights.devo_far.z ) & 8 ) != 0 )
+						devoFar = 1.0;
 					if ( devoFar > 0.0 ) {
 						devoFarLM = texture( devo_mask_texture, DevoMaskBand( frag_tex_coord1, 2.0 ) ).rgb;
 						if ( u_lights.devo_mask_bands > 3.5 ) {
@@ -692,7 +695,7 @@ void main() {
 				vec3 lamp = vec3( 0.0 );
 				vec3 dv = devoDirSample.rgb * 2.0 - vec3( 1.0 );
 				float oneSided = length( dv );
-				if ( devoHasDir && oneSided > 0.02 )
+				if ( devoHasDir && oneSided > 0.02 && ( int( u_lights.devo_far.z ) & 16 ) == 0 )
 					lamp = DevoBakedLamp( lm * clamp( devoDirSample.a * oneSided, 0.0, 1.0 ), dv / oneSided, N,
 						normalize( var_Normal.xyz ), E, NE, bakedAlbedo, specular.rgb, roughness );
 				if ( lowHere )
@@ -736,6 +739,7 @@ void main() {
 			#endif
 			// (a spot all the way out is lit as low spec lights it: no live lamps, only what
 			// moves - the characters' shadows, sabers and shots - on top of the baked light)
+			if ( ( int( u_lights.devo_far.z ) & 1 ) == 0 )
 			devoDyn = CalcDynamicLightContribution(roughness, N, E, u_camera.viewOrigin.xyz, viewDir - devoParallaxShift, NE, devoLitColour, specular.rgb, var_Normal.xyz,
 				devoSunVis, devoLive && devoAllowed, devoMask, devoMask2, devoMaskMode, devoLowSurface, devoLampsBaked, devoLowSurface && devoHasDir,
 				devoFarOnly) * devoContact;
@@ -804,7 +808,7 @@ void main() {
 			devoGlassDone = true;
 		}
 
-		if ( env_texture_set > -1 && !devoGlassDone ) {
+		if ( env_texture_set > -1 && !devoGlassDone && ( int( u_lights.devo_far.z ) & 4 ) == 0 ) {
 			// (an eighth stronger than the plain cubemap: polished floors and metals read as
 			// shiny under the baked light's dimming below)
 			vec3 ibl = CalcIBLContribution( roughness, N, E, NE, specular.rgb * AO ) * 1.125;

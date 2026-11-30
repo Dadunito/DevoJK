@@ -68,6 +68,7 @@ static cvar_t *r_devoLights_intensity;
 static cvar_t *r_devoLights_range;
 static cvar_t *r_devoGI_live;
 static cvar_t *r_devoGI_blend;
+static cvar_t *r_devoGI_debugSkip;
 static cvar_t *r_devoGI_blendRadius;
 static cvar_t *r_devoGI_blendSoft;
 static cvar_t *r_devoGI_gpu;
@@ -126,6 +127,7 @@ void R_DevoGI_Register( void )
 	r_devoGI_itemShadowRange = ri.Cvar_Get( "r_devoGI_itemShadowRange", "3072", CVAR_ARCHIVE, "DevoGI live lighting: pickup items (weapons, medpacks, ammo, shields) throw shadows from lights up to this far from the camera, further than anything else (game units)" );
 	r_devoGI_liveBounces	= ri.Cvar_Get( "r_devoGI_liveBounces",	"24",	CVAR_ARCHIVE | CVAR_LATCH, "DevoGI: light bounces of the bounce-only light that live lighting (r_devoGI_live 1) uses (1-32); the full bake keeps r_devoGI_bounces" );
 	r_devoGI_liveSky		= ri.Cvar_Get( "r_devoGI_liveSky",		"6",	CVAR_ARCHIVE | CVAR_LATCH, "DevoGI: sky light in the live layer (r_devoGI_live 1), times r_devoGI_sky: with no sun baked in, the sky all around lights the shade" );
+	r_devoGI_debugSkip		= ri.Cvar_Get( "r_devoGI_debugSkip",	"0",	CVAR_TEMP, "DevoGI test switch: leave out parts of the per-pixel lighting to see what they cost (add up)\n 1: live lights and shadows\n 2: parallax and height shadows\n 4: reflections (cubemaps)\n 8: high spec: everything as beyond the circle\n 16: low spec's baked light direction" );
 	r_devoGI_blend			= ri.Cvar_Get( "r_devoGI_blend",		"1",	CVAR_ARCHIVE | CVAR_LATCH, "DevoGI high spec (r_devoGI_live 1): live light only around the camera, the low spec bake further out (needs the map's low spec bake too)\n 0: live everywhere\n 1: on" );
 	r_devoGI_blendRadius	= ri.Cvar_Get( "r_devoGI_blendRadius",	"1000",	CVAR_ARCHIVE, "DevoGI r_devoGI_blend: how far around the camera (across the ground, in game units; 1000 = about 25 m) the light stays live" );
 	r_devoGI_blendSoft		= ri.Cvar_Get( "r_devoGI_blendSoft",	"600",	CVAR_ARCHIVE, "DevoGI r_devoGI_blend: how wide the soft edge between live and low spec light is (game units)" );
@@ -1212,8 +1214,8 @@ int R_DevoGI_LampShadowViews( viewParms_t *out, int maxViews )
 {
 	gi_numLampShadows = 0;
 	Com_Memset( gi_lampShadowValid, 0, sizeof( gi_lampShadowValid ) );
-	// (low spec: two lights at most, it is all about speed there)
-	const int wanted = Com_Clampi( 0, gi_lowShadows ? 2 : DEVO_LAMP_SHADOW_MAX, r_devoGI_lampShadows->integer );
+	// (low spec picks them exactly as high spec does: the same lights, the same fading)
+	const int wanted = Com_Clampi( 0, DEVO_LAMP_SHADOW_MAX, r_devoGI_lampShadows->integer );
 	if ( !( gi_liveActive || gi_lowShadows ) || !vk_devoShadow.active || !tr.world || wanted <= 0
 		|| ( tr.refdef.rdflags & RDF_NOWORLDMODEL ) )
 		return 0;
@@ -1226,8 +1228,7 @@ int R_DevoGI_LampShadowViews( viewParms_t *out, int maxViews )
 		const refEntity_t &e = tr.refdef.entities[i].e;
 		if ( e.reType != RT_MODEL || ( e.renderfx & ( RF_FIRST_PERSON | RF_DEPTHHACK | RF_NOSHADOW ) ) )
 			continue;
-		if ( gi_lowShadows && !R_DevoGI_IsCharacter( &e ) )
-			continue;		// low spec: only the characters' shadows are real-time
+		// (low spec too: everything that moves - characters, pickups, doors - as in high spec)
 		mover m;
 		m.pickup = R_DevoGI_IsPickup( &e ) != qfalse;
 		const model_t *model = R_GetModelByHandle( e.hModel );
@@ -1337,7 +1338,7 @@ int R_DevoGI_LampShadowViews( viewParms_t *out, int maxViews )
 		// low spec: only light sources with a mask (it says where their baked light is)
 		if ( !gi_lowShadows || fx.maskChannel >= 0 )
 			consider( fx.origin, fx.reach, Q_max( fx.rgb[0], Q_max( fx.rgb[1], fx.rgb[2] ) ), fx.maskChannel >= 0, &fx );
-	for ( int i = 0; !gi_lowShadows && i < tr.refdef.num_dlights; i++ ) {
+	for ( int i = 0; i < tr.refdef.num_dlights; i++ ) {
 		const dlight_t &dl = tr.refdef.dlights[i];
 		consider( dl.origin, dl.radius, Q_max( dl.color[0], Q_max( dl.color[1], dl.color[2] ) ) * dl.radius * dl.radius, false, NULL );
 	}
@@ -1638,6 +1639,7 @@ void R_DevoGI_FillLights( const trRefdef_t *refdef, vkUniformLight_t *u )
 	// below, the light sources throwing a character's shadow: they lead the list
 	u->devo_far[0] = (float)u->num_lights;
 	u->devo_far[1] = (float)u->num_lights;	// (the game's own lights: all there is so far)
+	u->devo_far[2] = (float)r_devoGI_debugSkip->integer;	// (test switch, see r_devoGI_debugSkip)
 	if ( !( gi_liveActive || gi_lowShadows ) || ( refdef->rdflags & RDF_NOWORLDMODEL ) || !tr.world )
 		return;
 	// the sun's own view only needs depth: no lighting there, and above all the shaders
