@@ -522,6 +522,7 @@ typedef struct {
 #ifdef USE_VK_PBR
 	uint32_t				vk_pbr_flags;
 #endif
+	int						devo_depth_only;	// DevoJK depth pre-pass: depth only, no colour, no lighting (see RB_DevoDepthPrepass)
 } Vk_Pipeline_Def;
 
 typedef struct VK_Pipeline {

@@ -999,6 +999,11 @@ VkPipeline vk_create_pipeline( const Vk_Pipeline_Def *def, renderPass_t renderPa
         }
     }
 
+    // DevoJK depth pre-pass: the surface's own vertex program (so its depth comes out exactly
+    // the same as when it is drawn lit) and a fragment program that does nothing
+    if ( def->devo_depth_only )
+        fs_module = &vk.shaders.color_fs;
+
     vk_debug( "shader used: %s  fog: %s\n", vk_shadertype_string( def->shader_type ), ( def->fog_stage ? "on" : "off" ) );
 
     set_shader_stage_desc( shader_stages + 0, VK_SHADER_STAGE_VERTEX_BIT, *vs_module, "main" );
@@ -1321,7 +1326,7 @@ VkPipeline vk_create_pipeline( const Vk_Pipeline_Def *def, renderPass_t renderPa
     else
         rasterization_state.lineWidth = 1.0f;
 
-    if ( def->polygon_offset ) {
+    if ( def->polygon_offset || def->devo_depth_only ) {	// (pre-pass: a hair further away, see RB_DevoDepthPrepass)
         rasterization_state.depthBiasEnable = VK_TRUE;
         rasterization_state.depthBiasClamp = 0.0f; // dynamic depth bias state
 #ifdef USE_REVERSED_DEPTH
@@ -1407,7 +1412,7 @@ VkPipeline vk_create_pipeline( const Vk_Pipeline_Def *def, renderPass_t renderPa
     Com_Memset(&attachment_blend_state, 0, sizeof(attachment_blend_state));
     attachment_blend_state.blendEnable = (def->state_bits & (GLS_SRCBLEND_BITS | GLS_DSTBLEND_BITS)) ? VK_TRUE : VK_FALSE;
 
-    if ( def->shadow_phase == SHADOW_EDGES || def->shader_type == TYPE_DOT ) {
+    if ( def->shadow_phase == SHADOW_EDGES || def->shader_type == TYPE_DOT || def->devo_depth_only ) {
         attachment_blend_state.colorWriteMask = 0;
     }
     else {

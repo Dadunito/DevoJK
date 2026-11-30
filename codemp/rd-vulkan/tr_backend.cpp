@@ -721,7 +721,50 @@ static Pass *RB_CreatePass( Allocator& allocator, int capacity )
 	return pass;
 }
 
-static void RB_DrawItems( int numDrawItems, const DrawItem *drawItems ) 
+/*
+DevoJK depth pre-pass. The map is drawn in material order, not front to back, so where a
+wall stands in front of a floor, a pillar and the next room, every one of them was lit at
+that pixel - the light list, the sun's shadows, the highlights, the reflections - and all
+but the front one thrown away. So first the map's solid surfaces are drawn once into the
+depth buffer only (their own vertex program, no colour, no lighting), and when they are
+then drawn lit, a pixel behind the front surface fails the depth test before its lighting
+runs: each pixel is lit once. The picture is the same: the lit pass still decides every
+pixel as before (the pre-pass depth lies a hair further away, so the front surface always
+passes). Only the map's own solid, opaque surfaces take part; glass, alpha-tested leaves
+and grates, decals, the sky, models and the first-person weapon are drawn as before.
+*/
+static uint32_t devoDepthPipe[MAX_VK_PIPELINES];	// a pipeline's depth-only twin
+
+static qboolean RB_DevoPrepassItem( const DrawItem &item )
+{
+	if ( !item.vbo_world_index || item.ibo != nullptr || item.indexedIndirect )
+		return qfalse;		// the map's own surfaces only
+	if ( item.depthRange != DEPTH_RANGE_NORMAL || item.polygonOffset || item.pipeline >= vk.pipelines_count )
+		return qfalse;
+	const Vk_Pipeline_Def &d = vk.pipelines[item.pipeline].def;
+	if ( d.devo_depth_only || d.shader_type < TYPE_GENERIC_BEGIN || d.surface_sprite_flags || d.allow_discard
+		|| d.shadow_phase != SHADOW_DISABLED || d.polygon_offset || d.primitives == LINE_LIST || d.primitives == POINT_LIST )
+		return qfalse;
+	const uint32_t sb = d.state_bits;
+	if ( !( sb & GLS_DEPTHMASK_TRUE ) )
+		return qfalse;
+	if ( sb & ( GLS_SRCBLEND_BITS | GLS_DSTBLEND_BITS | GLS_ATEST_BITS | GLS_DEPTHTEST_DISABLE | GLS_DEPTHFUNC_EQUAL | GLS_POLYMODE_LINE ) )
+		return qfalse;
+	return qtrue;
+}
+
+static uint32_t RB_DevoDepthPipeline( uint32_t pipeline )
+{
+	Vk_Pipeline_Def def = vk.pipelines[pipeline].def;
+	def.devo_depth_only = 1;
+	const uint32_t cached = devoDepthPipe[pipeline];
+	if ( cached < vk.pipelines_count && memcmp( &vk.pipelines[cached].def, &def, sizeof( def ) ) == 0 )
+		return cached;
+	devoDepthPipe[pipeline] = vk_find_pipeline_ext( 0, &def, qfalse );
+	return devoDepthPipe[pipeline];
+}
+
+static void RB_DrawItems( int numDrawItems, const DrawItem *drawItems, qboolean depthOnly = qfalse ) 
 {
 	uint32_t i;
 	VkViewport viewport;
@@ -731,9 +774,13 @@ static void RB_DrawItems( int numDrawItems, const DrawItem *drawItems )
 	{
 		const DrawItem& drawItem = drawItems[i];
 
+		// (the pre-pass binds what every item binds, drawn or not: an item only binds what
+		// changed since the one before it)
 		RB_BindDescriptorSets( drawItem );
 
-		vk_bind_pipeline( drawItem.pipeline );
+		const qboolean draw = depthOnly ? RB_DevoPrepassItem( drawItem ) : qtrue;
+		if ( draw )
+			vk_bind_pipeline( depthOnly ? RB_DevoDepthPipeline( drawItem.pipeline ) : drawItem.pipeline );
 
 		if( drawItem.bind_count )
 			qvkCmdBindVertexBuffers( vk.cmd->command_buffer, 
@@ -755,7 +802,10 @@ static void RB_DrawItems( int numDrawItems, const DrawItem *drawItems )
 			qvkCmdSetViewport(vk.cmd->command_buffer, 0, 1, &viewport);
 		}
 
-		if ( drawItem.polygonOffset )
+		if ( !draw )
+			continue;
+
+		if ( drawItem.polygonOffset && !depthOnly )
 			qvkCmdSetDepthBias( vk.cmd->command_buffer, r_offsetUnits->value, 0.0f, r_offsetFactor->value );
 
 		// push constants
@@ -841,6 +891,19 @@ void RB_AddDrawItem( Pass *pass, const DrawItem& drawItem )
 
 static void RB_SubmitRenderPass( Pass& renderPass, Allocator& allocator )
 {
+	static cvar_t *prepass = ri.Cvar_Get( "r_devoDepthPrepass", "1", CVAR_ARCHIVE, "DevoJK: draw the map's solid surfaces into the depth buffer first, so each pixel is lit only once (same picture, faster)\n 0: off\n 1: on" );
+	if ( prepass->integer && vk.renderPassIndex == RENDER_PASS_MAIN && !backEnd.isGlowPass && !backEnd.refractionFill
+		&& !backEnd.viewParms.devoShadow && backEnd.viewParms.targetCube == nullptr && !( backEnd.refdef.rdflags & RDF_NOWORLDMODEL ) ) {
+		int n = 0;
+		for ( int i = 0; i < renderPass.numDrawItems && !n; i++ )
+			n += RB_DevoPrepassItem( renderPass.drawItems[i] ) ? 1 : 0;
+		if ( n ) {
+			// the depth written a hair further away than the lit pass's own: the front surface
+			// always passes there (less-or-equal) and writes its exact depth again
+			qvkCmdSetDepthBias( vk.cmd->command_buffer, 2.0f, 0.0f, 1.0f );
+			RB_DrawItems( renderPass.numDrawItems, renderPass.drawItems, qtrue );
+		}
+	}
 	RB_DrawItems ( renderPass.numDrawItems, renderPass.drawItems );
 }
 
