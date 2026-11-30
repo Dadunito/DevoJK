@@ -216,6 +216,39 @@ void RB_AddFlare( void *surface, int fogNum, vec3_t point, vec3_t color, vec3_t 
 	f->drawZ = (clip[2] - 0.10) / clip[3];
 #endif
 
+	/*
+	DevoJK: the flare point sits in or right behind its own lamp (the middle of the
+	lamp's surface, pushed 2 units out), and the visibility test above lets it lie only
+	a little behind what the depth buffer holds: a fixed step in depth, about 2% of the
+	distance - 2 units at 100 units away, 10 at 400. Whether the lamp's own housing hid
+	the point then depended on the distance, and the flare went out and faded back in
+	as the player walked up to it. The game's original test let the point lie up to 24
+	units behind; so does this one now (and never less than before): the point is
+	tested 24 units closer to the camera, along the same line of sight. Walls in between
+	still hide it.
+	*/
+	{
+		const float w = -eye[2];	// distance in front of the camera
+		if ( w > 0.0f ) {
+			const float wNear = Q_max( w - 24.0f, backEnd.viewParms.zNear * 1.01f );
+			if ( wNear < w ) {
+				const float s = wNear / w;
+				const float *p = backEnd.viewParms.projectionMatrix;
+				const float ex = eye[0] * s, ey = eye[1] * s, ez = eye[2] * s;
+				const float cz = p[2] * ex + p[6] * ey + p[10] * ez + p[14];
+				const float cw = p[3] * ex + p[7] * ey + p[11] * ez + p[15];
+				if ( cw > 0.0f ) {
+					const float z24 = cz / cw;
+#ifdef USE_REVERSED_DEPTH
+					f->drawZ = Q_min( 1.0f, Q_max( f->drawZ, z24 ) );
+#else
+					f->drawZ = Q_max( 0.0f, Q_min( f->drawZ, z24 ) );
+#endif
+				}
+			}
+		}
+	}
+
 }
 
 /*
