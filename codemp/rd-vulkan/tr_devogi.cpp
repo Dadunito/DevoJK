@@ -1228,7 +1228,8 @@ int R_DevoGI_LampShadowViews( viewParms_t *out, int maxViews )
 		const refEntity_t &e = tr.refdef.entities[i].e;
 		if ( e.reType != RT_MODEL || ( e.renderfx & ( RF_FIRST_PERSON | RF_DEPTHHACK | RF_NOSHADOW ) ) )
 			continue;
-		// (low spec too: everything that moves - characters, pickups, doors - as in high spec)
+		if ( gi_lowShadows && !R_DevoGI_IsCharacter( &e ) )
+			continue;		// low spec: only the characters' shadows are real-time
 		mover m;
 		m.pickup = R_DevoGI_IsPickup( &e ) != qfalse;
 		const model_t *model = R_GetModelByHandle( e.hModel );

@@ -1558,10 +1558,8 @@ static void R_AddEntitySurface( const trRefdef_t *refdef, trRefEntity_t *ent, in
 			return;
 		if ( tr.viewParms.devoItemsOnly && !R_DevoGI_IsPickup( &ent->e ) )
 			return;
-		// (low spec: the same things throw real-time shadows as in high spec - but the map's
-		// static models are baked there, their shadows too: drawn again they'd darken twice)
-		if ( R_DevoGI_LowShadows() && staticModel )
-			return;
+		if ( R_DevoGI_LowShadows() && !R_DevoGI_IsCharacter( &ent->e ) )
+			return;		// low spec: only the characters' shadows are real-time
 	}
 
 	// simple generated models, like sprites and beams, are not culled
