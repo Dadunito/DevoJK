@@ -576,14 +576,32 @@
 				float attenuation;
 				// a glowing rectangle (axis.w > 0): lit by its whole area, see DevoRectLight
 				bool devoRect = devoLamp && light.axis.w > 0.0 && dot( light.axis.xyz, light.axis.xyz ) > 0.0;
-				// (the exact rectangle only near it: from four times its size on, the point
-				// formula gives the same light, for a fraction of the work)
+				/*
+				The exact rectangle only near it: from four times its size on, the point formula
+				gives about the same light, for a fraction of the work. About, not exactly - light
+				and direction jumped a little where one took over from the other, and on a shiny
+				floor the highlight (and the reflection dimmed by it) showed a circle there. Between
+				three and four times its size the two now blend smoothly.
+				*/
+				float devoRectShare = 0.0;
 				if ( devoRect ) {
-					float ext = 4.0 * max( length( light.axis.xyz ), light.axis.w );
-					devoRect = sqrLightDist < ext * ext && ( int( u_lights.devo_far.z ) & 512 ) == 0;	// (test switch 512)
+					float size = max( length( light.axis.xyz ), light.axis.w );
+					float d = sqrt( sqrLightDist );
+					devoRectShare = ( int( u_lights.devo_far.z ) & 512 ) == 0 ? 1.0 - smoothstep( 3.0 * size, 4.0 * size, d ) : 0.0;	// (test switch 512)
+					devoRect = devoRectShare > 0.0;
 				}
 				if ( devoRect ) {
-					attenuation = DevoRectLight( light, position, N, sqrLightDist, radiusSqr, L );
+					vec3 Lrect = L;
+					float aRect = DevoRectLight( light, position, N, sqrLightDist, radiusSqr, Lrect );
+					if ( devoRectShare < 1.0 ) {
+						vec3 Lpoint = L / sqrt( sqrLightDist );
+						float aPoint = CalcDevoLampAttenuation( light, Lpoint, sqrLightDist, radiusSqr );
+						attenuation = mix( aPoint, aRect, devoRectShare );
+						L = normalize( mix( Lpoint, Lrect, devoRectShare ) );
+					} else {
+						attenuation = aRect;
+						L = Lrect;
+					}
 				} else if ( devoLamp ) {
 					attenuation = CalcDevoLampAttenuation( light, L / sqrt(sqrLightDist), sqrLightDist, radiusSqr );
 				} else {
