@@ -254,6 +254,22 @@
 			return isnan( irr ) ? 0.0 : irr / NL;
 		}
 
+		// the direction from a spot to the nearest point of a glowing rectangle (as
+		// DevoRectLight works it out)
+		vec3 DevoRectNearestDir( in vkUniformLightEntry_t light, in vec3 position )
+		{
+			vec3 n = light.normal.xyz;
+			float halfU = length( light.axis.xyz );
+			vec3 uDir = light.axis.xyz / max( halfU, 1e-4 );
+			vec3 vDir = normalize( cross( n, uDir ) );
+			vec3 c = light.origin.xyz;
+			vec3 d = position - c;
+			vec3 nearest = c + uDir * clamp( dot( d, uDir ), -halfU, halfU ) + vDir * clamp( dot( d, vDir ), -light.axis.w, light.axis.w );
+			vec3 toL = nearest - position;
+			float dl = length( toL );
+			return dl > 1e-4 ? toL / dl : n;
+		}
+
 		/*
 		DevoGI real-time sun shadow: how much sun reaches this spot, 0..1, from the two
 		shadow maps ("cascades") drawn from the sun this frame: a sharp one around the
@@ -576,12 +592,15 @@
 				float attenuation;
 				// a glowing rectangle (axis.w > 0): lit by its whole area, see DevoRectLight
 				bool devoRect = devoLamp && light.axis.w > 0.0 && dot( light.axis.xyz, light.axis.xyz ) > 0.0;
+				const bool devoRectLamp = devoRect && ( int( u_lights.devo_far.z ) & 512 ) == 0;
 				/*
 				The exact rectangle only near it: from four times its size on, the point formula
 				gives about the same light, for a fraction of the work. About, not exactly - light
 				and direction jumped a little where one took over from the other, and on a shiny
 				floor the highlight (and the reflection dimmed by it) showed a circle there. Between
-				three and four times its size the two now blend smoothly.
+				three and four times its size the two now blend smoothly - only the brightness: the
+				light's direction is always the one to the rectangle's nearest point (blended too, it
+				bent the highlight there as if seen through water).
 				*/
 				float devoRectShare = 0.0;
 				if ( devoRect ) {
@@ -594,18 +613,21 @@
 					vec3 Lrect = L;
 					float aRect = DevoRectLight( light, position, N, sqrLightDist, radiusSqr, Lrect );
 					if ( devoRectShare < 1.0 ) {
-						vec3 Lpoint = L / sqrt( sqrLightDist );
-						float aPoint = CalcDevoLampAttenuation( light, Lpoint, sqrLightDist, radiusSqr );
+						float aPoint = CalcDevoLampAttenuation( light, L / sqrt( sqrLightDist ), sqrLightDist, radiusSqr );
 						attenuation = mix( aPoint, aRect, devoRectShare );
-						L = normalize( mix( Lpoint, Lrect, devoRectShare ) );
 					} else {
 						attenuation = aRect;
-						L = Lrect;
 					}
+					L = DevoRectNearestDir( light, position );
 				} else if ( devoLamp ) {
 					attenuation = CalcDevoLampAttenuation( light, L / sqrt(sqrLightDist), sqrLightDist, radiusSqr );
 				} else {
 					attenuation = CalcLightAttenuation(light.radius * light.radius / sqrLightDist);
+				}
+				// (a glowing rectangle far off as well: its light comes from its nearest point)
+				if ( devoRectLamp && !devoRect ) {
+					L = DevoRectNearestDir( light, position );
+					devoRect = true;	// (L is a direction already)
 				}
 
 				// sunny, skip lights with negligible intensity
