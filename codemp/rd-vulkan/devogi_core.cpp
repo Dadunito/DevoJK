@@ -5617,6 +5617,29 @@ bool DG_Bake( const char *mapName, const byte *fileBase, const dgSettings &setti
 					groupScale[g] *= lampBoost;
 		}
 
+		/*
+		Coloured light sources (red, blue: one channel well below the brightest) a touch
+		weaker - 90% - so a room full of red light isn't drowned in it. The calibration
+		matched them to the original map like the white ones; their colour filled the
+		room more than the original's. The live part follows (gi_build_fixtures takes the
+		same group strengths).
+		*/
+		{
+			std::vector<char> groupTinted( groupScale.size(), 0 );
+			for ( const devoLight_t &l : gi_lights )
+				if ( l.group >= 0 && l.group < (int)groupTinted.size() && l.group != gi_sunGroup
+					&& gi_is_colored( l.color.x, l.color.y, l.color.z ) )
+					groupTinted[l.group] = 1;
+			int tinted = 0;
+			for ( size_t g = 0; g < groupScale.size(); g++ )
+				if ( groupTinted[g] ) {
+					groupScale[g] *= 0.9f;
+					tinted++;
+				}
+			if ( tinted )
+				dg_print( "DevoGI: %d groups of coloured light sources at 90%%\n", tinted );
+		}
+
 		gi_progress_stage( "Direct light and soft shadows", 0.12f, 0.33f );
 		std::vector<gvec3> directLight( n );
 		sunDirect.assign( n, gvec3() );

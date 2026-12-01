@@ -451,8 +451,9 @@ static void R_DevoGI_TileLights( const viewParms_t *vp, vkUniformLight_t &u )
 		const float rFull = e.radius > 0.0f ? e.radius : 1.0f;
 		/*
 		A DevoGI lamp only reaches as far as its light can still show. The shader leaves a
-		lamp out wherever the light arriving is below 0.001 (a quarter of the smallest step
-		of a lightmap): its 1 / distance^2 falls below that at sqrt( strength / 0.001 ),
+		lamp out wherever the light arriving is below 0.0005 (it fades out from 0.001, a
+		quarter of the smallest step of a lightmap): its 1 / distance^2 falls below that at
+		sqrt( strength / 0.0005 ),
 		often long before the lamp's full reach. Beyond it the lamp only cost the pixels a
 		look at it and added nothing, so the tiles there don't list it: the picture is
 		exactly the same. (A glowing rectangle, up close, is lit by its exact shape: its
@@ -461,7 +462,7 @@ static void R_DevoGI_TileLights( const viewParms_t *vp, vkUniformLight_t &u )
 		float r = rFull;
 		if ( fmodf( e.origin[3], 10.0f ) > 0.5f ) {
 			const float power = Q_max( e.color[0], Q_max( e.color[1], e.color[2] ) );
-			float cut = sqrtf( Q_max( power, 0.0f ) / 0.001f );
+			float cut = sqrtf( Q_max( power, 0.0f ) / 0.0005f );	// (the shader fades it out down to 0.0005)
 			if ( e.axis[3] > 0.0f ) {
 				const float ext = 4.0f * Q_max( VectorLength( e.axis ), e.axis[3] );
 				cut = Q_max( cut, ext );

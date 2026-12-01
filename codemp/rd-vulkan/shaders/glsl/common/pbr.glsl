@@ -595,9 +595,17 @@
 				// plain 1 / distance^2 - below 0.001 from about 32 units on - so for them it
 				// is the light actually arriving that must be negligible)
 				float arriving = devoLamp ? attenuation * max( light.color.r, max( light.color.g, light.color.b ) ) : attenuation;
-				if (arriving < 0.001) {
+				/*
+				A DevoGI lamp's light doesn't stop at a hard edge: below 0.001 it fades out
+				smoothly down to 0.0005 (everything above stays exactly as it was). The plain
+				light never showed that edge, but on a shiny floor its highlight - many times
+				the light - drew a sharp circle where the lamp was dropped.
+				*/
+				if ( arriving < ( devoLamp ? 0.0005 : 0.001 ) ) {
 					continue;
 				}
+				if ( devoLamp )
+					attenuation *= smoothstep( 0.0005, 0.001, arriving );
 
 				if ( !devoRect )
 					L /= sqrt(sqrLightDist);
