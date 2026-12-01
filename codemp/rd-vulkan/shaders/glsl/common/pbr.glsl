@@ -372,6 +372,7 @@
 		// DevoGI: the light that moving things (players, items, doors) keep off this spot, in
 		// light units - the reflections are dimmed by the same share (see gen_frag)
 		vec3 devoBlockedLight = vec3( 0.0 );
+		int devoDbgLamps = 0;	// (test switch 65536: lamps in reach this spot works through)
 
 		// how much of a lamp a spot sees, from the baked masks: its channel's value
 		// (picked with plain selects: indexing the masks by a number known only while the
@@ -557,6 +558,8 @@
 							continue;
 					}
 				}
+				if ( ( int( u_lights.devo_far.z ) & 16384 ) != 0 )
+					continue;	// (test switch 16384: every lamp stops right after the mask check)
 
 				vec3  L  = light.origin.xyz - position;
 				float sqrLightDist = dot(L, L);
@@ -566,6 +569,9 @@
 				if (sqrLightDist > radiusSqr) {
 					continue;
 				}
+				devoDbgLamps++;
+				if ( ( int( u_lights.devo_far.z ) & 32768 ) != 0 )
+					continue;	// (test switch 32768: every lamp in reach stops before its light is worked out)
 
 				float attenuation;
 				// a glowing rectangle (axis.w > 0): lit by its whole area, see DevoRectLight
