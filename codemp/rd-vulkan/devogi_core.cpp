@@ -4939,6 +4939,9 @@ static void gi_build_lamp_masks( const giBake &bake, dgLiveLighting &live ) {
 	// 1. the four lamps that light each pixel most, and how much
 	std::vector<int16_t> top( npix * 4, -1 );
 	std::vector<float> topE( npix * 4, 0.0f );
+	// and the fifth strongest: the four's masks fade out as one of them comes down to it
+	// (see step 3)
+	std::vector<float> fifthE( npix, 0.0f );
 	gi_parallel_for( (int)( npix / 4096 + 1 ), [&]( int chunk ) {
 		const size_t a = (size_t)chunk * 4096, b = Q_min( npix, a + 4096 );
 		for ( size_t q = a; q < b; q++ ) {
@@ -4946,7 +4949,7 @@ static void gi_build_lamp_masks( const giBake &bake, dgLiveLighting &live ) {
 				continue;
 			const giTexel &tx = bake.texels[rep[q]];
 			const gvec3 o = tx.pos + tx.faceNormal * 1.0f;
-			float best[4] = { 0, 0, 0, 0 };
+			float best[5] = { 0, 0, 0, 0, 0 };
 			int16_t *t = &top[q * 4];
 			for ( int i = 0; i < nf; i++ ) {
 				const lamp_t &l = lamps[i];
@@ -4962,17 +4965,23 @@ static void gi_build_lamp_masks( const giBake &bake, dgLiveLighting &live ) {
 				const float e = l.power * cr * ce / Q_max( d2, 16.0f );
 				if ( e < 0.5f )
 					continue;	// too faint here to matter
-				for ( int k = 0; k < 4; k++ ) {
-					if ( e > best[k] ) {
-						for ( int m = 3; m > k; m-- ) { best[m] = best[m - 1]; t[m] = t[m - 1]; }
-						best[k] = e;
-						t[k] = (int16_t)i;
-						break;
-					}
+				if ( e <= best[4] )
+					continue;
+				int k = 4;
+				while ( k > 0 && e > best[k - 1] )
+					k--;
+				for ( int m = 4; m > k; m-- ) {
+					best[m] = best[m - 1];
+					if ( m < 4 )
+						t[m] = t[m - 1];
 				}
+				best[k] = e;
+				if ( k < 4 )
+					t[k] = (int16_t)i;
 			}
 			for ( int k = 0; k < 4; k++ )
 				topE[q * 4 + k] = best[k];
+			fifthE[q] = best[4];
 		}
 	} );
 
@@ -5096,10 +5105,12 @@ static void gi_build_lamp_masks( const giBake &bake, dgLiveLighting &live ) {
 	std::vector<dgGpuRay> rays;
 	std::vector<dgGpuHit> hits;
 	std::vector<std::pair<size_t, int>> owner;	// ray group -> (mask pixel, channel)
+	std::vector<float> ownerFade;				// ray group -> how much of its mask it keeps
 	for ( size_t a = 0; a < npix; a += chunkPix ) {
 		const size_t b = Q_min( npix, a + chunkPix );
 		rays.clear();
 		owner.clear();
+		ownerFade.clear();
 		for ( size_t q = a; q < b; q++ ) {
 			if ( rep[q] < 0 )
 				continue;
@@ -5132,6 +5143,19 @@ static void gi_build_lamp_masks( const giBake &bake, dgLiveLighting &live ) {
 				written[live.fixtures[li].maskChannel] = true;
 				const lamp_t &l = lamps[li];
 				owner.push_back( std::make_pair( q, live.fixtures[li].maskChannel ) );
+				/*
+				A soft handover: a light source counts here only while it is one of the four
+				strongest, and where a fifth overtook it its mask fell from its full value to
+				nothing at once - its highlight ended in a hard line (round seams on shiny
+				floors, where equal strengths lie on curves). Its mask now fades out as it
+				comes down to the fifth strongest's light - fully kept from a third above it -
+				so at the crossing both are at nothing and the handover is smooth.
+				*/
+				{
+					const float ek = topE[q * 4 + k], e5 = fifthE[q];
+					const float x = ek > 0.0f ? Com_Clamp( 0.0f, 1.0f, ( ek - e5 ) / ( ek * 0.25f ) ) : 0.0f;
+					ownerFade.push_back( e5 > 0.0f ? x * x * ( 3.0f - 2.0f * x ) : 1.0f );
+				}
 				for ( int s = 0; s < S; s++ ) {
 					const gvec3 &o = origins[( s + ( s / 4 ) ) % numOrigins];
 					// points spread over the lamp's own rectangle (a point lamp: the point), as in
@@ -5166,7 +5190,7 @@ static void gi_build_lamp_masks( const giBake &bake, dgLiveLighting &live ) {
 				if ( hits[g * S + s].tri < 0 )
 					seen++;
 			const int ch = owner[g].second;		// layer ch / 4, component ch % 4
-			live.lampMask[( (size_t)( ch / 4 ) * npix + owner[g].first ) * 4 + ch % 4] = (uint8_t)( seen * 255 / S );
+			live.lampMask[( (size_t)( ch / 4 ) * npix + owner[g].first ) * 4 + ch % 4] = (uint8_t)( seen * 255 * ownerFade[g] / S + 0.5f );
 		}
 	}
 
