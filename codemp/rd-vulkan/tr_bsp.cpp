@@ -3264,6 +3264,81 @@ static void R_AssignCubemapsToWorldSurfaces( world_t &worldData )
 				}
 			}
 		}
+		/*
+		Curved floors and walls (bezier patches) and map models: each still took the cubemap
+		nearest its own middle, so where a round floor met the flat one beside it two rooms
+		were reflected side by side - a hard curved line across a shiny floor. Each of them
+		now joins the groups of what it touches and faces the same way (less than 40 degrees
+		apart, as above, judged by its average normal): flat pieces, and other curved ones.
+		*/
+		{
+			std::vector<int> others;
+			std::vector<float> facing( (size_t)n * 3, 0.0f );
+			for ( int f : faces ) {
+				const cplane_t *pl = &( (const srfSurfaceFace_t *)worldData.surfaces[f].data )->plane;
+				VectorCopy( pl->normal, &facing[(size_t)f * 3] );
+			}
+			for ( int s2 = 0; s2 < n; s2++ ) {
+				const msurface_t *ms = &worldData.surfaces[s2];
+				if ( !ms->data || ms->cubemapIndex <= 0 )
+					continue;
+				const srfVert_t *verts = NULL;
+				int numVerts = 0;
+				const float *lo = NULL, *hi = NULL;
+				if ( *ms->data == SF_GRID ) {
+					const srfGridMesh_t *g = (const srfGridMesh_t *)ms->data;
+					verts = g->verts; numVerts = g->width * g->height;
+					lo = g->meshBounds[0]; hi = g->meshBounds[1];
+				} else if ( *ms->data == SF_TRIANGLES ) {
+					const srfTriangles_t *t = (const srfTriangles_t *)ms->data;
+					verts = t->verts; numVerts = t->numVerts;
+					lo = t->bounds[0]; hi = t->bounds[1];
+				} else {
+					continue;
+				}
+				vec3_t sum = { 0, 0, 0 };
+				for ( int v = 0; v < numVerts; v++ )
+					VectorAdd( sum, verts[v].normal, sum );
+				if ( VectorNormalize( sum ) < 0.5f )
+					continue;	// facing every way (a pillar all round): stays as it is
+				VectorCopy( sum, &facing[(size_t)s2 * 3] );
+				for ( int k = 0; k < 3; k++ ) {
+					box[(size_t)s2 * 6 + k] = lo[k];
+					box[(size_t)s2 * 6 + 3 + k] = hi[k];
+				}
+				others.push_back( s2 );
+			}
+			// (the pieces' own bounds, before any group's bounds overwrite them at a root)
+			std::vector<float> own( box );
+			auto join = [&]( int a, int b ) {
+				if ( DotProduct( &facing[(size_t)a * 3], &facing[(size_t)b * 3] ) < 0.766f )
+					return;
+				for ( int k = 0; k < 3; k++ )
+					if ( own[(size_t)a * 6 + k] > own[(size_t)b * 6 + 3 + k] + 1.0f || own[(size_t)b * 6 + k] > own[(size_t)a * 6 + 3 + k] + 1.0f )
+						return;	// not touching
+				const int ra = root( a ), rb = root( b );
+				if ( ra == rb )
+					return;
+				float merged[6];
+				for ( int k = 0; k < 3; k++ ) {
+					merged[k] = Q_min( box[(size_t)ra * 6 + k], box[(size_t)rb * 6 + k] );
+					merged[3 + k] = Q_max( box[(size_t)ra * 6 + 3 + k], box[(size_t)rb * 6 + 3 + k] );
+					if ( merged[3 + k] - merged[k] > 4096.0f )
+						return;
+				}
+				parent[rb] = ra;
+				for ( int k = 0; k < 6; k++ )
+					box[(size_t)ra * 6 + k] = merged[k];
+			};
+			for ( size_t x = 0; x < others.size(); x++ ) {
+				for ( int f : faces )
+					join( others[x], f );
+				for ( size_t y = x + 1; y < others.size(); y++ )
+					join( others[x], others[y] );
+			}
+			faces.insert( faces.end(), others.begin(), others.end() );	// (they vote and take the group's cubemap below)
+		}
+
 		// note: 'touch' above compares the pieces' own bounds, which the group bounds at
 		// a root overwrite - so a root's piece counts with its whole group's bounds
 		// each piece votes, with its area, for the cubemap nearest its own middle (set
