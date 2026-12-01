@@ -733,13 +733,19 @@ byte *R_DevoGI_Process( const char *mapName, const byte *fileBase, const dheader
 		gi_liveActive = true;
 
 		/*
-		The direction each spot's baked light comes from, stored by the low spec bake: high
-		spec turns its baked light to the normal map and the height field by it (see
-		devoInnerDir in gen_frag). It is read here, scaled to the bounce maps' size, and rides
-		along as a third band of the lamp mask image. Any low spec bake of this exact map will
-		do, whatever its settings - it must only have the same pages.
+		The direction each spot's baked light comes from: high spec turns its baked light to
+		the normal map and the height field by it (see devoInnerDir in gen_frag). It rides
+		along as the last band of the lamp mask image. A high spec bake brings its own, at its
+		own resolution; one baked before that reads it from the low spec bake of this exact
+		map, scaled to the bounce maps' size (any low spec bake will do, whatever its settings
+		- it must only have the same pages).
 		*/
-		if ( gi_live.lampsBaked && !gi_live.lampMask.empty() ) {
+		if ( gi_live.lampsBaked && !gi_live.lampMask.empty() && gi_live.lightDir.size() == (size_t)numPages * bs * bs * 4 ) {
+			gi_lightDirMap.swap( gi_live.lightDir );
+			gi_live.lightDir.clear();
+			gi_dirBand = true;
+			ri.Printf( PRINT_ALL, "DevoGI: the normal maps follow the baked light's direction (from this bake)\n" );
+		} else if ( gi_live.lampsBaked && !gi_live.lampMask.empty() ) {
 			char lowName[MAX_QPATH];
 			R_DevoGI_BakeName( base, false, lowName, sizeof( lowName ), true );
 			void *lowFile = NULL;

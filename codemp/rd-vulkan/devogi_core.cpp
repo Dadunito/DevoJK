@@ -5225,10 +5225,10 @@ static void gi_bake_unmasked_colored( giBake &bake, dgLiveLighting &live, const 
 }
 
 /*
-Low spec's light directions (see dgLiveLighting::lightDir), per texel: x, y, z = the
+The light directions (see dgLiveLighting::lightDir), per texel: x, y, z = the
 direction towards the direct light times how one-sided it is, w = the direct light's
-share of the texel's light. Filled by DG_Bake for low spec bakes only, then stored at
-the bounce maps' size by gi_build_light_dir.
+share of low spec's light there. Filled by DG_Bake for both bakes, then stored at the
+bounce maps' size by gi_build_light_dir.
 */
 static std::vector<float> gi_lowDirTexel;
 
@@ -5276,7 +5276,7 @@ static void gi_build_light_dir( giBake &bake, dgLiveLighting &live ) {
 	}
 	gi_lowDirTexel.clear();
 	gi_lowDirTexel.shrink_to_fit();
-	dg_print( "DevoGI: low spec light directions for the normal maps stored\n" );
+	dg_print( "DevoGI: light directions for the normal maps stored (%dx%d)\n", bs, bs );
 }
 
 static void gi_build_live( giBake &bake, dgLiveLighting &live, const giLightGrid *lightGrid, bool relight, float exposure, float intensity,
@@ -5570,9 +5570,10 @@ bool DG_Bake( const char *mapName, const byte *fileBase, const dgSettings &setti
 	std::vector<float> groupScale;		// calibrated strength per light group
 	std::vector<gvec3> sunDirect;		// the sun's share of each texel's direct light (calibrated)
 	std::vector<gvec3> coloredDirect;	// the coloured lamps' share (high spec draws them live)
-	// low spec: where the direct light comes from - each light's direction, weighted by
-	// its brightness (see dgLiveLighting::lightDir)
-	const bool wantDir = g_set.relight && !g_set.liveOnly;
+	// where the direct light comes from - each light's direction, weighted by its
+	// brightness (see dgLiveLighting::lightDir): both bakes keep it, so high spec has its
+	// own and needs no low spec bake for the relief of its baked light
+	const bool wantDir = g_set.relight;
 	std::vector<gvec3> lightDirSum;
 	gi_lowDirTexel.clear();
 	// lampBoost stretches the lamps' reach for this bake only; their own radius comes back after
@@ -5931,9 +5932,9 @@ bool DG_Bake( const char *mapName, const byte *fileBase, const dgSettings &setti
 			if ( lowLikeHigh ) {	// (low spec's lightmaps are put together from it again below)
 				for ( int k = 0; k < 3; k++ )
 					bake.direct[a * 3 + k] = bake.direct[c * 3 + k];
-				if ( i < lightDirSum.size() && (size_t)o < lightDirSum.size() )
-					lightDirSum[i] = lightDirSum[o];
 			}
+			if ( i < lightDirSum.size() && (size_t)o < lightDirSum.size() )
+				lightDirSum[i] = lightDirSum[o];
 			for ( int k = 0; k < 4; k++ )
 				bake.indirect[i * 4 + k] = bake.indirect[(size_t)o * 4 + k];
 			if ( !bake.sunVis.empty() )
@@ -6008,32 +6009,42 @@ bool DG_Bake( const char *mapName, const byte *fileBase, const dgSettings &setti
 			}
 			dg_print( "DevoGI: low spec lightmaps = high spec's bounce light and contact shadows + all light sources baked\n" );
 
-			// where the direct light comes from, and its share of the light (for the normal maps)
-			if ( lightDirSum.size() == bake.texels.size() ) {
-				gi_lowDirTexel.assign( bake.texels.size() * 4, 0.0f );
-				for ( size_t i = 0; i < bake.texels.size(); i++ ) {
-					const giTexel &tx = bake.texels[i];
-					if ( tx.styleValue != 0 )
-						continue;
-					const size_t pix = ( (size_t)tx.page * DEVOGI_LM_SIZE + tx.y ) * DEVOGI_LM_SIZE + tx.x;
-					const gvec3 dr( bake.direct[pix * 3], bake.direct[pix * 3 + 1], bake.direct[pix * 3 + 2] );
-					const float dl = gi_luma( dr );
-					const gvec3 &d = lightDirSum[i];
-					const float len = sqrtf( gdot( d, d ) );
-					if ( dl <= 1e-4f || len <= 1e-6f )
-						continue;
-					// the direction, as long as the light is one-sided (lights from opposite
-					// sides cancel out: that light comes from all around)
-					const float oneSided = Com_Clamp( 0.0f, 1.0f, len / dl );
-					const gvec3 v = d * ( oneSided / len );
-					const float contact = i < bake.contact.size() ? bake.contact[i] : 1.0f;
-					const float all = gi_luma( gvec3( bake.light[pix * 3], bake.light[pix * 3 + 1], bake.light[pix * 3 + 2] ) );
-					const float share = all > 1e-4f ? Com_Clamp( 0.0f, 1.0f, dl * exposure * contact / all ) : 0.0f;
-					gi_lowDirTexel[i * 4 + 0] = v.x;
-					gi_lowDirTexel[i * 4 + 1] = v.y;
-					gi_lowDirTexel[i * 4 + 2] = v.z;
-					gi_lowDirTexel[i * 4 + 3] = share;
-				}
+		}
+		/*
+		Where the direct light comes from, and its share of the light (for the normal maps):
+		the light of low spec's lightmaps - high spec's bounce light, contact shadows and all
+		direct light - worked out the same way in both bakes. High spec turns its baked
+		lamp light to the normal map by it (see devoInnerDir in gen_frag); it had to read it
+		from the low spec bake before, at that bake's coarser resolution.
+		*/
+		if ( lightDirSum.size() == bake.texels.size() ) {
+			gi_lowDirTexel.assign( bake.texels.size() * 4, 0.0f );
+			for ( size_t i = 0; i < bake.texels.size(); i++ ) {
+				const giTexel &tx = bake.texels[i];
+				if ( tx.styleValue != 0 )
+					continue;
+				const size_t pix = ( (size_t)tx.page * DEVOGI_LM_SIZE + tx.y ) * DEVOGI_LM_SIZE + tx.x;
+				const gvec3 dr( bake.direct[pix * 3], bake.direct[pix * 3 + 1], bake.direct[pix * 3 + 2] );
+				const float dl = gi_luma( dr );
+				const gvec3 &d = lightDirSum[i];
+				const float len = sqrtf( gdot( d, d ) );
+				if ( dl <= 1e-4f || len <= 1e-6f )
+					continue;
+				// the direction, as long as the light is one-sided (lights from opposite
+				// sides cancel out: that light comes from all around)
+				const float oneSided = Com_Clamp( 0.0f, 1.0f, len / dl );
+				const gvec3 v = d * ( oneSided / len );
+				const float contact = i < bake.contact.size() ? bake.contact[i] : 1.0f;
+				// low spec's lightmap light here (as composed above; high spec composes it here)
+				const float ao = Com_Clamp( 0.0f, 1.0f, bake.indirect[i * 4 + 3] );
+				const float bounceScale = intensity * gi_ao_factor( ao ) * exposure;
+				const gvec3 lowLight = ( dr * exposure + gvec3( bake.indirect[i * 4], bake.indirect[i * 4 + 1], bake.indirect[i * 4 + 2] ) * bounceScale ) * contact;
+				const float all = gi_luma( lowLight );
+				const float share = all > 1e-4f ? Com_Clamp( 0.0f, 1.0f, dl * exposure * contact / all ) : 0.0f;
+				gi_lowDirTexel[i * 4 + 0] = v.x;
+				gi_lowDirTexel[i * 4 + 1] = v.y;
+				gi_lowDirTexel[i * 4 + 2] = v.z;
+				gi_lowDirTexel[i * 4 + 3] = share;
 			}
 		}
 	}
