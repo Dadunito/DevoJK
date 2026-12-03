@@ -3,9 +3,9 @@ DevoJK is a Jedi Knight: Jedi Academy multiplayer client by **Devoted**. It's bu
 
 Its heart is **DevoGI**, a new ray-traced lighting system.
 
-> **Status:** 1.5.3. Things may still change; feedback is very welcome under [issues](https://github.com/Dadunito/DevoJK/issues).
+> **Status:** 0.1.53. Things may still change; feedback is very welcome under [issues](https://github.com/Dadunito/DevoJK/issues).
 
-## What's new in 1.5.3
+## What's new in 0.1.53
 * **Per-light occlusion masks:** every light source gets a baked mask channel (up to 15 channels in up to 4 RGBA mask layers, channels assigned by DSATUR graph colouring); live lighting is clipped to the baked visibility, so no light leaks through walls and no popping across rooms. Each texel keeps the masks of its 8 strongest light sources, with a smoothstep handover against the 9th to avoid seams in specular highlights.
 * **High spec bake:** coloured light sources and fire baked with live specular on top; bounce light saturation matched to low spec; the high spec bake stores its own dominant light directions (LDIR) and no longer depends on the low spec bake.
 * **Low spec bake:** same bounce light, contact AO, exposure and tone mapping as high spec, with all light sources baked in; per-texel dominant light direction stored, so normal and height maps are shaded along it (relief and highlights without live lights); real-time character shadows from nearby light sources.
@@ -20,9 +20,9 @@ Its heart is **DevoGI**, a new ray-traced lighting system.
 
 | | |
 |---|---|
-| ![](docs/gallery/v153_01.jpg) | ![](docs/gallery/v153_02.jpg) |
-| ![](docs/gallery/v153_03.jpg) | ![](docs/gallery/v153_04.jpg) |
-| ![](docs/gallery/v153_05.jpg) | ![](docs/gallery/v153_06.jpg) |
+| ![](docs/gallery/v0153_01.jpg) | ![](docs/gallery/v0153_02.jpg) |
+| ![](docs/gallery/v0153_03.jpg) | ![](docs/gallery/v0153_04.jpg) |
+| ![](docs/gallery/v0153_05.jpg) | ![](docs/gallery/v0153_06.jpg) |
 
 ## 0.1.2
 * **Dirt mapping:** baked contact AO (stored in the lamp masks' alpha channel) for tight corners and ledges, plus large-scale AO with a wider radius and a softer falloff.
