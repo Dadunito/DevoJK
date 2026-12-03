@@ -4936,10 +4936,13 @@ static void gi_build_lamp_masks( const giBake &bake, dgLiveLighting &live ) {
 		l.reach = fx.reach;
 	}
 
-	// 1. the four lamps that light each pixel most, and how much
-	std::vector<int16_t> top( npix * 4, -1 );
-	std::vector<float> topE( npix * 4, 0.0f );
-	// and the fifth strongest: the four's masks fade out as one of them comes down to it
+	// 1. the eight lamps that light each pixel most, and how much (with only four, a
+	// corridor lit evenly from both sides kept the lamps of one side and lost the
+	// other side's highlights)
+	static constexpr int TOP = 8;
+	std::vector<int16_t> top( npix * TOP, -1 );
+	std::vector<float> topE( npix * TOP, 0.0f );
+	// and the ninth strongest: the eight's masks fade out as one of them comes down to it
 	// (see step 3)
 	std::vector<float> fifthE( npix, 0.0f );
 	gi_parallel_for( (int)( npix / 4096 + 1 ), [&]( int chunk ) {
@@ -4949,8 +4952,8 @@ static void gi_build_lamp_masks( const giBake &bake, dgLiveLighting &live ) {
 				continue;
 			const giTexel &tx = bake.texels[rep[q]];
 			const gvec3 o = tx.pos + tx.faceNormal * 1.0f;
-			float best[5] = { 0, 0, 0, 0, 0 };
-			int16_t *t = &top[q * 4];
+			float best[TOP + 1] = {};
+			int16_t *t = &top[q * TOP];
 			for ( int i = 0; i < nf; i++ ) {
 				const lamp_t &l = lamps[i];
 				gvec3 L = l.c - o;
@@ -4965,23 +4968,23 @@ static void gi_build_lamp_masks( const giBake &bake, dgLiveLighting &live ) {
 				const float e = l.power * cr * ce / Q_max( d2, 16.0f );
 				if ( e < 0.5f )
 					continue;	// too faint here to matter
-				if ( e <= best[4] )
+				if ( e <= best[TOP] )
 					continue;
-				int k = 4;
+				int k = TOP;
 				while ( k > 0 && e > best[k - 1] )
 					k--;
-				for ( int m = 4; m > k; m-- ) {
+				for ( int m = TOP; m > k; m-- ) {
 					best[m] = best[m - 1];
-					if ( m < 4 )
+					if ( m < TOP )
 						t[m] = t[m - 1];
 				}
 				best[k] = e;
-				if ( k < 4 )
+				if ( k < TOP )
 					t[k] = (int16_t)i;
 			}
-			for ( int k = 0; k < 4; k++ )
-				topE[q * 4 + k] = best[k];
-			fifthE[q] = best[4];
+			for ( int k = 0; k < TOP; k++ )
+				topE[q * TOP + k] = best[k];
+			fifthE[q] = best[TOP];
 		}
 	} );
 
@@ -4999,10 +5002,10 @@ static void gi_build_lamp_masks( const giBake &bake, dgLiveLighting &live ) {
 	// they share, should they end up on one channel (see below)
 	std::vector<float> overlap( (size_t)nf * nf, 0.0f );
 	for ( size_t q = 0; q < npix; q++ ) {
-		const int16_t *t = &top[q * 4];
-		const float *e = &topE[q * 4];
-		for ( int a = 0; a < 4 && t[a] >= 0; a++ )
-			for ( int b = a + 1; b < 4 && t[b] >= 0; b++ ) {
+		const int16_t *t = &top[q * TOP];
+		const float *e = &topE[q * TOP];
+		for ( int a = 0; a < TOP && t[a] >= 0; a++ )
+			for ( int b = a + 1; b < TOP && t[b] >= 0; b++ ) {
 				const float lost = Q_min( e[a], e[b] );
 				overlap[(size_t)t[a] * nf + t[b]] += lost;
 				overlap[(size_t)t[b] * nf + t[a]] += lost;
@@ -5132,8 +5135,8 @@ static void gi_build_lamp_masks( const giBake &bake, dgLiveLighting &live ) {
 					origins[numOrigins++] = bake.texels[rep[q]].pos + bake.texels[rep[q]].faceNormal * 1.0f;
 			}
 			bool written[dgLiveLighting::maskLayersMax * 4] = {};
-			for ( int k = 0; k < 4; k++ ) {
-				const int li = top[q * 4 + k];
+			for ( int k = 0; k < TOP; k++ ) {
+				const int li = top[q * TOP + k];
 				if ( li < 0 || live.fixtures[li].maskChannel < 0 )
 					continue;
 				// two lamps on one channel here (a faint overlap): the stronger one, first
@@ -5152,7 +5155,7 @@ static void gi_build_lamp_masks( const giBake &bake, dgLiveLighting &live ) {
 				so at the crossing both are at nothing and the handover is smooth.
 				*/
 				{
-					const float ek = topE[q * 4 + k], e5 = fifthE[q];
+					const float ek = topE[q * TOP + k], e5 = fifthE[q];
 					const float x = ek > 0.0f ? Com_Clamp( 0.0f, 1.0f, ( ek - e5 ) / ( ek * 0.25f ) ) : 0.0f;
 					ownerFade.push_back( e5 > 0.0f ? x * x * ( 3.0f - 2.0f * x ) : 1.0f );
 				}
@@ -5639,29 +5642,6 @@ bool DG_Bake( const char *mapName, const byte *fileBase, const dgSettings &setti
 			for ( size_t g = 0; g < groupScale.size(); g++ )
 				if ( (int)g != gi_sunGroup )
 					groupScale[g] *= lampBoost;
-		}
-
-		/*
-		Coloured light sources (red, blue: one channel well below the brightest) a touch
-		weaker - 90% - so a room full of red light isn't drowned in it. The calibration
-		matched them to the original map like the white ones; their colour filled the
-		room more than the original's. The live part follows (gi_build_fixtures takes the
-		same group strengths).
-		*/
-		{
-			std::vector<char> groupTinted( groupScale.size(), 0 );
-			for ( const devoLight_t &l : gi_lights )
-				if ( l.group >= 0 && l.group < (int)groupTinted.size() && l.group != gi_sunGroup
-					&& gi_is_colored( l.color.x, l.color.y, l.color.z ) )
-					groupTinted[l.group] = 1;
-			int tinted = 0;
-			for ( size_t g = 0; g < groupScale.size(); g++ )
-				if ( groupTinted[g] ) {
-					groupScale[g] *= 0.9f;
-					tinted++;
-				}
-			if ( tinted )
-				dg_print( "DevoGI: %d groups of coloured light sources at 90%%\n", tinted );
 		}
 
 		gi_progress_stage( "Direct light and soft shadows", 0.12f, 0.33f );
