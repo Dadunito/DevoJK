@@ -584,9 +584,13 @@ void vk_initialize( void )
 		vk.cubemapActive = qtrue;
 #endif
 
+	// motion blur (needs the framebuffer path: it reads the main colour buffer)
+	if ( r_motionBlur->integer && vk.fboActive )
+		vk.motionBlurActive = qtrue;
+
 	// enable/disable depth extraction for optional postfx
 	// ~sunny, replace with z-prepass later
-	if (vk.ssaoActive)
+	if (vk.ssaoActive || vk.motionBlurActive)
 	{
 		vk.depth.extract.enabled = qtrue;
 	}
@@ -624,6 +628,10 @@ void vk_initialize( void )
 	vk_create_vertex_buffer( vk.geometry_buffer_size_new );
 	vk_create_indirect_buffer( vk.indirect_buffer_size_new );
 	vk_create_storage_buffer( &vk.storage, MAX_FLARES * vk.storage_alignment, "storage (flares)" );
+	if ( vk.motionBlurActive ) {
+		vk.motionBlur.models_stride = PAD( sizeof( float ) * 8 * MB_MAX_SPHERES, (size_t)vk.storage_alignment );
+		vk_create_storage_buffer( &vk.motionBlur.models, vk.motionBlur.models_stride * NUM_COMMAND_BUFFERS, "motion blur models" );
+	}
 	vk_create_shader_modules();
 
 	{
@@ -711,6 +719,10 @@ void vk_shutdown( void )
 		qvkDestroyPipelineLayout(vk.device, vk.ssao.blur.pipeline_layout, NULL);
 	}
 #endif
+	if ( vk.motionBlurActive ) {
+		qvkDestroyPipelineLayout(vk.device, vk.motionBlur.pipeline_layout, NULL);
+		qvkDestroyPipelineLayout(vk.device, vk.motionBlur.velocity_layout, NULL);
+	}
 #endif
 
 #ifdef USE_VBO	
@@ -730,6 +742,11 @@ void vk_shutdown( void )
 	// storage buffer
 	VK_DESTROY_BUFFER(vk.device, vk.storage.buffer);
 	VK_FREE_MEMORY(vk.device, vk.storage.memory);
+	if ( vk.motionBlur.models.buffer != VK_NULL_HANDLE ) {
+		VK_DESTROY_BUFFER(vk.device, vk.motionBlur.models.buffer);
+		VK_FREE_MEMORY(vk.device, vk.motionBlur.models.memory);
+		vk.motionBlur.models.buffer_ptr = NULL;
+	}
 
 #ifdef USE_VBO_SS
 	vk_clean_surface_sprites();

@@ -370,6 +370,31 @@ STRUCT (
     FLOAT	( inv_height )
 , vkBlurSSAO_t )
 
+/*
+Motion blur (one push block for all its passes):
+prev_x/y/w - rows x, y and w of the matrix from this frame's eye space to the previous
+             frame's clip space (projection of the previous frame times its view times the
+             inverse of this frame's view)
+eye        - x: ax, y: cx, z: ay (eye position from a pixel and its depth),
+             w: number of moving-model spheres in the motion blur buffer
+strength   - x: camera, y: other characters' own motion, z: the player's own model
+params     - x: unused, y: blur scale (fraction of the frame's motion), z: tile size in
+             pixels, w: gather samples
+eye.x = d * ( ax * ndc.x ) + cx,  eye.y = d * ay * ndc.y,  eye.z = -d
+*/
+STRUCT (
+	VEC4	( prev_x )
+	VEC4	( prev_y )
+	VEC4	( prev_w )
+	VEC4	( eye )
+	VEC4	( strength )
+	VEC4	( params )
+, vkMotionBlur_t )
+
+// moving-model spheres per frame in the motion blur buffer: eye-space centre and radius,
+// then eye-space motion since the previous frame (w: 1 = the player's own model)
+#define MB_MAX_SPHERES 64
+
 // lightgrid
 #define LIGHTGRID_DEBUG_MODE_DISABLED   0
 #define LIGHTGRID_DEBUG_MODE_AMBIENT    1

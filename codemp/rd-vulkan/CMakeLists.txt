@@ -103,6 +103,7 @@ set(MPVulkanRendererFiles
 	"${MPDir}/rd-vulkan/vk_shaders.cpp"
 	"${MPDir}/rd-vulkan/vk_shade_geometry.cpp"
 	"${MPDir}/rd-vulkan/vk_ssao.cpp"
+	"${MPDir}/rd-vulkan/vk_motionblur.cpp"
 	"${MPDir}/rd-vulkan/vk_swapchain.cpp"
 	"${MPDir}/rd-vulkan/vk_vbo.cpp"
 	"${MPDir}/rd-vulkan/vk_vbo_surfacesprites.cpp"

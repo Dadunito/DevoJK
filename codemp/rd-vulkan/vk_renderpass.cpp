@@ -837,6 +837,41 @@ static void vk_create_ssao_renderpasses(void)
 }
 #endif
 
+// motion blur: one-attachment passes like the SSAO ones, for its float targets and its result
+static void vk_create_motionblur_renderpass( vkRenderPass_t *rp, VkFormat format, const char *name )
+{
+    Com_Memset( rp, 0, sizeof(vkRenderPass_t) );
+
+    rp->name = name;
+    vkRenderPassDef_t *def = &rp->def;
+
+    def->attachment_ref.color.attachment = 0;
+    def->attachment_ref.color.layout     = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+
+    Com_Memset( &def->subpass, 0, sizeof(VkSubpassDescription) );
+    def->subpass.pipelineBindPoint      = VK_PIPELINE_BIND_POINT_GRAPHICS;
+    def->subpass.colorAttachmentCount   = 1;
+    def->subpass.pColorAttachments      = &def->attachment_ref.color;
+
+    def->attachments[0].flags           = 0;
+    def->attachments[0].format          = format;
+    def->attachments[0].samples         = VK_SAMPLE_COUNT_1_BIT;
+    def->attachments[0].loadOp          = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+    def->attachments[0].storeOp         = VK_ATTACHMENT_STORE_OP_STORE;
+    def->attachments[0].stencilLoadOp   = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+    def->attachments[0].stencilStoreOp  = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+    def->attachments[0].initialLayout   = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    def->attachments[0].finalLayout     = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+
+    def->dependencyCount = 2;
+    def->dependencies[0] = vk.render_pass.subpass_deps.shader_to_color;
+    def->dependencies[1] = vk.render_pass.subpass_deps.color_to_shader;
+    def->attachmentCount = 1;
+    def->subpass_count   = 1;
+
+    vk_create_render_pass( rp );
+}
+
 void vk_create_render_passes()
 {
     vk_create_subpass_depenencies();
@@ -873,6 +908,10 @@ void vk_create_render_passes()
     if ( vk.ssaoActive )
         vk_create_ssao_renderpasses();
 #endif
+    if ( vk.motionBlurActive ) {
+        vk_create_motionblur_renderpass( &vk.render_pass.motionBlur.velocity, VK_FORMAT_R16G16_SFLOAT, "motion blur velocity" );
+        vk_create_motionblur_renderpass( &vk.render_pass.motionBlur.result, vk.color_format, "motion blur result" );
+    }
 #endif
 }
 
@@ -923,6 +962,8 @@ void vk_destroy_render_passes( void )
     vk_destroy_render_pass( &vk.render_pass.ssao.extract );
     vk_destroy_render_pass( &vk.render_pass.ssao.blur );
 #endif
+    vk_destroy_render_pass( &vk.render_pass.motionBlur.velocity );
+    vk_destroy_render_pass( &vk.render_pass.motionBlur.result );
 #endif
 }
 

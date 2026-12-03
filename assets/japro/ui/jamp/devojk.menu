@@ -1706,6 +1706,97 @@
 		}
 		itemDef
 		{
+			name				dvj_r_motionBlur
+			type				ITEM_TYPE_MULTI
+			group				page_devogi
+			text				"Motion blur *"
+			rect				326 351 290 12
+			textalign			ITEM_ALIGN_RIGHT
+			textalignx			167
+			textaligny			-3
+			font				2
+			textscale			0.55
+			forecolor			1 .682 0 1
+			descText			"Blurs moving players, NPCs and the view along their motion. The HUD stays sharp."
+			visible				0
+			cvar				"r_motionBlur"
+			cvarFloatList { "Off" 0 "On" 1 }
+			action { play "sound/interface/button1.wav" }
+		}
+		itemDef
+		{
+			name				dvj_r_motionBlurCamera
+			type				ITEM_TYPE_SLIDER
+			group				page_devogi
+			text				"Camera blur"
+			rect				326 364 290 12
+			textalign			ITEM_ALIGN_RIGHT
+			textalignx			167
+			textaligny			-3
+			font				2
+			textscale			0.55
+			forecolor			1 .682 0 1
+			descText			"Blur from moving and turning the view."
+			visible				0
+			cvarfloat			"r_motionBlurCamera" 0.5 0 2
+			action { play "sound/interface/button1.wav" }
+		}
+		itemDef
+		{
+			name				dvj_r_motionBlurCharacters
+			type				ITEM_TYPE_SLIDER
+			group				page_devogi
+			text				"Character blur"
+			rect				326 377 290 12
+			textalign			ITEM_ALIGN_RIGHT
+			textalignx			167
+			textaligny			-3
+			font				2
+			textscale			0.55
+			forecolor			1 .682 0 1
+			descText			"Blur of other players and NPCs moving."
+			visible				0
+			cvarfloat			"r_motionBlurCharacters" 3 0 6
+			action { play "sound/interface/button1.wav" }
+		}
+		itemDef
+		{
+			name				dvj_r_motionBlurPlayer
+			type				ITEM_TYPE_SLIDER
+			group				page_devogi
+			text				"Own character blur"
+			rect				326 390 290 12
+			textalign			ITEM_ALIGN_RIGHT
+			textalignx			167
+			textaligny			-3
+			font				2
+			textscale			0.55
+			forecolor			1 .682 0 1
+			descText			"Blur of your own character in third person."
+			visible				0
+			cvarfloat			"r_motionBlurPlayer" 0.1 0 2
+			action { play "sound/interface/button1.wav" }
+		}
+		itemDef
+		{
+			name				dvj_r_motionBlurRadius
+			type				ITEM_TYPE_SLIDER
+			group				page_devogi
+			text				"Longest blur *"
+			rect				326 403 290 12
+			textalign			ITEM_ALIGN_RIGHT
+			textalignx			167
+			textaligny			-3
+			font				2
+			textscale			0.55
+			forecolor			1 .682 0 1
+			descText			"Longest blur in pixels at 1080p."
+			visible				0
+			cvarfloat			"r_motionBlurRadius" 48 8 64
+			action { play "sound/interface/button1.wav" }
+		}
+		itemDef
+		{
 			name				apply
 			type				ITEM_TYPE_BUTTON
 			group				none

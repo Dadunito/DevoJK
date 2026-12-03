@@ -424,8 +424,8 @@ void vk_create_attachments( void )
 
     // depth
     {
-	    const qboolean allowSampled = (vk.ssaoActive) ? qtrue : qfalse;
-	    const qboolean allowTransient = (vk.fboActive && ( vk.bloomActive || vk.dglowActive || vk.ssaoActive)) ? qfalse : qtrue;
+	    const qboolean allowSampled = (vk.ssaoActive || vk.motionBlurActive) ? qtrue : qfalse;
+	    const qboolean allowTransient = (vk.fboActive && ( vk.bloomActive || vk.dglowActive || vk.ssaoActive || vk.motionBlurActive)) ? qfalse : qtrue;
 
         create_depth_attachment( glConfig.vidWidth, glConfig.vidHeight, (VkSampleCountFlagBits)vkSamples,
             &vk.depth.image, &vk.depth.image_view, allowTransient, allowSampled );
@@ -461,6 +461,26 @@ void vk_create_attachments( void )
                 &vk.ssao.blur.image, &vk.ssao.blur.image_view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, qfalse, 0 );
         }
     #endif
+
+    // motion blur: velocity, its tiles and their neighbourhoods, and the blurred picture
+    if ( vk.motionBlurActive )
+    {
+        const VkImageUsageFlags mbUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+        const int radius = Com_Clampi( 8, 64, r_motionBlurRadius->integer );
+
+        vk.motionBlur.tile_size = (uint32_t)Q_max( 4, (int)( radius * glConfig.vidHeight / 1080.0f + 0.5f ) );
+        vk.motionBlur.tile_width = ( glConfig.vidWidth + vk.motionBlur.tile_size - 1 ) / vk.motionBlur.tile_size;
+        vk.motionBlur.tile_height = ( glConfig.vidHeight + vk.motionBlur.tile_size - 1 ) / vk.motionBlur.tile_size;
+
+        create_color_attachment( glConfig.vidWidth, glConfig.vidHeight, VK_SAMPLE_COUNT_1_BIT, VK_FORMAT_R16G16_SFLOAT, mbUsage,
+            &vk.motionBlur.velocity.image, &vk.motionBlur.velocity.image_view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, qfalse, 0 );
+        create_color_attachment( vk.motionBlur.tile_width, vk.motionBlur.tile_height, VK_SAMPLE_COUNT_1_BIT, VK_FORMAT_R16G16_SFLOAT, mbUsage,
+            &vk.motionBlur.tile.image, &vk.motionBlur.tile.image_view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, qfalse, 0 );
+        create_color_attachment( vk.motionBlur.tile_width, vk.motionBlur.tile_height, VK_SAMPLE_COUNT_1_BIT, VK_FORMAT_R16G16_SFLOAT, mbUsage,
+            &vk.motionBlur.neighbor.image, &vk.motionBlur.neighbor.image_view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, qfalse, 0 );
+        create_color_attachment( glConfig.vidWidth, glConfig.vidHeight, VK_SAMPLE_COUNT_1_BIT, vk.color_format, mbUsage,
+            &vk.motionBlur.result.image, &vk.motionBlur.result.image_view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, qfalse, 0 );
+    }
 #endif
 
     vk_alloc_attachment_memory();
@@ -642,6 +662,10 @@ void vk_destroy_attachments( void )
         vk_destroy_image( &vk.ssao.blur.image, &vk.ssao.blur.image_view );
     }
 #endif
+    vk_destroy_image( &vk.motionBlur.velocity.image, &vk.motionBlur.velocity.image_view );
+    vk_destroy_image( &vk.motionBlur.tile.image, &vk.motionBlur.tile.image_view );
+    vk_destroy_image( &vk.motionBlur.neighbor.image, &vk.motionBlur.neighbor.image_view );
+    vk_destroy_image( &vk.motionBlur.result.image, &vk.motionBlur.result.image_view );
 #endif
 
     for ( i = 0; i < vk.image_memory_count; i++ )

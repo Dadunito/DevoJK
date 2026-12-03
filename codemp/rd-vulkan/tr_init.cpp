@@ -240,6 +240,13 @@ cvar_t	*r_ssao_power;
 cvar_t	*r_ssao_bias;
 cvar_t	*r_ssao_falloff;
 #endif
+cvar_t	*r_motionBlur;
+cvar_t	*r_motionBlurShutter;
+cvar_t	*r_motionBlurSamples;
+cvar_t	*r_motionBlurRadius;
+cvar_t	*r_motionBlurCamera;
+cvar_t	*r_motionBlurCharacters;
+cvar_t	*r_motionBlurPlayer;
 #ifdef VK_COMPUTE_NORMALMAP
 cvar_t	*r_genNormalMaps;
 #endif
@@ -1030,6 +1037,13 @@ void R_Register( void )
 	r_ssao_bias							= ri.Cvar_Get("r_ssao_bias",						 "0.15",					CVAR_ARCHIVE, "" );
 	r_ssao_falloff						= ri.Cvar_Get("r_ssao_falloff",						 "0.08",					CVAR_ARCHIVE, "" );
 #endif
+	r_motionBlur						= ri.Cvar_Get("r_motionBlur",						"0",						CVAR_ARCHIVE | CVAR_LATCH, "Motion blur of the 3D view: each pixel is blurred along its own motion on screen (camera, players and NPCs), the HUD stays sharp (0 = off, 1 = on)" );
+	r_motionBlurShutter					= ri.Cvar_Get("r_motionBlurShutter",				"8",						CVAR_ARCHIVE, "Motion blur length: the motion during this many milliseconds, the same at any frame rate (8 is about a half-open shutter at 60 fps)" );
+	r_motionBlurSamples					= ri.Cvar_Get("r_motionBlurSamples",				"12",						CVAR_ARCHIVE, "Motion blur samples per pixel, 4 to 32: more is smoother and slower" );
+	r_motionBlurRadius					= ri.Cvar_Get("r_motionBlurRadius",					"48",						CVAR_ARCHIVE | CVAR_LATCH, "Longest motion blur in pixels at 1080p (scaled with the resolution), 8 to 64" );
+	r_motionBlurCamera					= ri.Cvar_Get("r_motionBlurCamera",					"0.5",						CVAR_ARCHIVE, "Motion blur from the camera's own moving and turning, 0 to 2 (1 = true to the shutter time)" );
+	r_motionBlurCharacters				= ri.Cvar_Get("r_motionBlurCharacters",				"3",						CVAR_ARCHIVE, "Motion blur from other players' and NPCs' own motion, 0 to 6 (1 = true to the shutter time)" );
+	r_motionBlurPlayer					= ri.Cvar_Get("r_motionBlurPlayer",					"0.1",						CVAR_ARCHIVE, "Motion blur of your own character in third person, 0 to 2" );
 	r_renderWidth						= ri.Cvar_Get("r_renderWidth",						"800",						CVAR_ARCHIVE_ND | CVAR_LATCH, "");
 	r_renderHeight						= ri.Cvar_Get("r_renderHeight",						"600",						CVAR_ARCHIVE_ND | CVAR_LATCH, "");
 	r_renderScale						= ri.Cvar_Get("r_renderScale",						"0",						CVAR_ARCHIVE_ND | CVAR_LATCH, "Scaling mode to be used with custom render resolution:\n"

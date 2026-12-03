@@ -1455,6 +1455,11 @@ static void vk_postfx_pass(void)
 		 backEnd.viewParms.portalView != PV_NONE )
 		return;
 
+	// (motion blur only for the player's own view, not for cubemap or other passes)
+	const qboolean mainView = ( vk.renderPassIndex == RENDER_PASS_MAIN && backEnd.viewParms.targetCube == NULL ) ? qtrue : qfalse;
+	if ( !mainView && !vk.ssaoActive )
+		return;	// (the depth is extracted only for the motion blur then)
+
 	vk_end_render_pass();
 
 	// ~sunny, transition to z-prepass later
@@ -1470,6 +1475,10 @@ static void vk_postfx_pass(void)
 #ifdef USE_VK_SSAO
 	vk_ssao_blend();
 #endif
+
+	// motion blur (it reads the picture as it is now, so after the SSAO)
+	if ( mainView )
+		vk_motion_blur();
 
 #ifdef USE_VK_IMGUI
 	vk_set_viewport_scissor( glConfig.vidWidth, glConfig.vidHeight );

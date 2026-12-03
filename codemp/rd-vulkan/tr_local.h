@@ -2144,6 +2144,13 @@ extern cvar_t	*r_ssao_power;
 extern cvar_t	*r_ssao_bias;
 extern cvar_t	*r_ssao_falloff;
 #endif
+extern cvar_t	*r_motionBlur;
+extern cvar_t	*r_motionBlurShutter;
+extern cvar_t	*r_motionBlurSamples;
+extern cvar_t	*r_motionBlurRadius;
+extern cvar_t	*r_motionBlurCamera;
+extern cvar_t	*r_motionBlurCharacters;
+extern cvar_t	*r_motionBlurPlayer;
 
 /*
 Ghoul2 Insert Start

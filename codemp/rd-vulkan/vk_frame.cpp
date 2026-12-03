@@ -343,6 +343,31 @@ void vk_create_framebuffers()
 		VK_SET_OBJECT_NAME( vk.framebuffers.ssao.blur, "framebuffer - ssao blur", VK_DEBUG_REPORT_OBJECT_TYPE_FRAMEBUFFER_EXT );
     }
 #endif
+
+    // motion blur
+    if ( vk.motionBlurActive )
+    {
+        desc.attachmentCount = 1;
+
+        desc.renderPass = vk.render_pass.motionBlur.velocity.handle;
+        desc.width = glConfig.vidWidth;
+        desc.height = glConfig.vidHeight;
+        attachments[0] = vk.motionBlur.velocity.image_view;
+        VK_CHECK( qvkCreateFramebuffer( vk.device, &desc, NULL, &vk.motionBlur.velocity.framebuffer ) );
+
+        desc.width = vk.motionBlur.tile_width;
+        desc.height = vk.motionBlur.tile_height;
+        attachments[0] = vk.motionBlur.tile.image_view;
+        VK_CHECK( qvkCreateFramebuffer( vk.device, &desc, NULL, &vk.motionBlur.tile.framebuffer ) );
+        attachments[0] = vk.motionBlur.neighbor.image_view;
+        VK_CHECK( qvkCreateFramebuffer( vk.device, &desc, NULL, &vk.motionBlur.neighbor.framebuffer ) );
+
+        desc.renderPass = vk.render_pass.motionBlur.result.handle;
+        desc.width = glConfig.vidWidth;
+        desc.height = glConfig.vidHeight;
+        attachments[0] = vk.motionBlur.result.image_view;
+        VK_CHECK( qvkCreateFramebuffer( vk.device, &desc, NULL, &vk.motionBlur.result.framebuffer ) );
+    }
 }
 
 static void vk_destroy_framebuffer( VkFramebuffer *framebuffer )
@@ -399,6 +424,10 @@ void vk_destroy_framebuffers( void )
         vk_destroy_framebuffer( &vk.framebuffers.ssao.blur );
     }
 #endif
+    vk_destroy_framebuffer( &vk.motionBlur.velocity.framebuffer );
+    vk_destroy_framebuffer( &vk.motionBlur.tile.framebuffer );
+    vk_destroy_framebuffer( &vk.motionBlur.neighbor.framebuffer );
+    vk_destroy_framebuffer( &vk.motionBlur.result.framebuffer );
 #endif
 }
 

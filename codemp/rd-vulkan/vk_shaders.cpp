@@ -191,6 +191,16 @@ void vk_create_shader_modules( void )
     vk.shaders.filtercube_gm = SHADER_MODULE(filtercube_geom_spv);
     VK_SET_OBJECT_NAME(vk.shaders.filtercube_gm, "filter cube geometry shader", VK_DEBUG_REPORT_OBJECT_TYPE_SHADER_MODULE_EXT);
 
+    // motion blur
+    if ( vk.motionBlurActive )
+    {
+        vk.shaders.motionblur_velocity_fs = SHADER_MODULE(motionblur_velocity_frag_spv);
+        vk.shaders.motionblur_tile_fs = SHADER_MODULE(motionblur_tile_frag_spv);
+        vk.shaders.motionblur_neighbor_fs = SHADER_MODULE(motionblur_neighbor_frag_spv);
+        vk.shaders.motionblur_gather_fs = SHADER_MODULE(motionblur_gather_frag_spv);
+        vk.shaders.motionblur_copy_fs = SHADER_MODULE(motionblur_copy_frag_spv);
+    }
+
 #ifdef USE_VK_SSAO
     // SSAO
     if ( vk.ssaoActive )
@@ -318,6 +328,15 @@ void vk_destroy_shader_modules( void )
     qvkDestroyShaderModule(vk.device, vk.lightgrid.shader_fs, NULL);
     qvkDestroyShaderModule(vk.device, vk.lightgrid.shader_vs, NULL);
 #endif
+
+    if ( vk.motionBlurActive )
+    {
+        qvkDestroyShaderModule(vk.device, vk.shaders.motionblur_velocity_fs, NULL);
+        qvkDestroyShaderModule(vk.device, vk.shaders.motionblur_tile_fs, NULL);
+        qvkDestroyShaderModule(vk.device, vk.shaders.motionblur_neighbor_fs, NULL);
+        qvkDestroyShaderModule(vk.device, vk.shaders.motionblur_gather_fs, NULL);
+        qvkDestroyShaderModule(vk.device, vk.shaders.motionblur_copy_fs, NULL);
+    }
 
 #ifdef USE_VK_SSAO
     // SSAO

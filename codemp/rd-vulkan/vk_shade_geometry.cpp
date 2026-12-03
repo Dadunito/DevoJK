@@ -737,6 +737,31 @@ void vk_update_attachment_descriptors( void ) {
 			qvkUpdateDescriptorSets( vk.device, 1, &desc, 0, NULL );
 		}
 #endif
+		// motion blur (all read with texelFetch)
+		if ( vk.motionBlurActive )
+		{
+			sd.gl_mag_filter = sd.gl_min_filter = GL_NEAREST;
+			sd.max_lod_1_0 = qtrue;
+			sd.noAnisotropy = qtrue;
+			info.sampler = vk_find_sampler( &sd );
+			info.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+
+			info.imageView = vk.motionBlur.velocity.image_view;
+			desc.dstSet = vk.motionBlur.velocity.descriptor;
+			qvkUpdateDescriptorSets( vk.device, 1, &desc, 0, NULL );
+
+			info.imageView = vk.motionBlur.tile.image_view;
+			desc.dstSet = vk.motionBlur.tile.descriptor;
+			qvkUpdateDescriptorSets( vk.device, 1, &desc, 0, NULL );
+
+			info.imageView = vk.motionBlur.neighbor.image_view;
+			desc.dstSet = vk.motionBlur.neighbor.descriptor;
+			qvkUpdateDescriptorSets( vk.device, 1, &desc, 0, NULL );
+
+			info.imageView = vk.motionBlur.result.image_view;
+			desc.dstSet = vk.motionBlur.result.descriptor;
+			qvkUpdateDescriptorSets( vk.device, 1, &desc, 0, NULL );
+		}
 #endif
 	}
 }
@@ -770,6 +795,17 @@ void vk_init_descriptors( void ) {
 	desc.pTexelBufferView = NULL;
 
 	qvkUpdateDescriptorSets( vk.device, 1, &desc, 0, NULL );
+
+	// motion blur: one frame's moving models, picked by a dynamic offset
+	if ( vk.motionBlurActive && vk.motionBlur.models.buffer != VK_NULL_HANDLE )
+	{
+		VK_CHECK( qvkAllocateDescriptorSets( vk.device, &alloc, &vk.motionBlur.models.descriptor ) );
+		info.buffer = vk.motionBlur.models.buffer;
+		info.offset = 0;
+		info.range = sizeof( float ) * 8 * MB_MAX_SPHERES;
+		desc.dstSet = vk.motionBlur.models.descriptor;
+		qvkUpdateDescriptorSets( vk.device, 1, &desc, 0, NULL );
+	}
 
 	for ( i = 0; i < NUM_COMMAND_BUFFERS; i++ )
 	{
@@ -834,6 +870,13 @@ void vk_init_descriptors( void ) {
 			VK_CHECK( qvkAllocateDescriptorSets( vk.device, &alloc, &vk.ssao.blur.descriptor ) );
 		}
 #endif
+		// motion blur
+		if ( vk.motionBlurActive ) {
+			VK_CHECK( qvkAllocateDescriptorSets( vk.device, &alloc, &vk.motionBlur.velocity.descriptor ) );
+			VK_CHECK( qvkAllocateDescriptorSets( vk.device, &alloc, &vk.motionBlur.tile.descriptor ) );
+			VK_CHECK( qvkAllocateDescriptorSets( vk.device, &alloc, &vk.motionBlur.neighbor.descriptor ) );
+			VK_CHECK( qvkAllocateDescriptorSets( vk.device, &alloc, &vk.motionBlur.result.descriptor ) );
+		}
 #endif
 
 		vk_update_attachment_descriptors();

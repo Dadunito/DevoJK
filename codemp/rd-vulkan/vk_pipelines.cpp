@@ -33,6 +33,11 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 #define VK_POSTFX_PIPELINE_SSAO_EXTRACT		7
 #define VK_POSTFX_PIPELINE_SSAO_BLUR		8
 #define VK_POSTFX_PIPELINE_SSAO_BLEND		9
+#define VK_POSTFX_PIPELINE_MB_VELOCITY		10
+#define VK_POSTFX_PIPELINE_MB_TILE			11
+#define VK_POSTFX_PIPELINE_MB_NEIGHBOR		12
+#define VK_POSTFX_PIPELINE_MB_GATHER		13
+#define VK_POSTFX_PIPELINE_MB_COPY			14
 
 #define ALLOC_SPEC_ENTRY( arr, index, struct_type, struct_data, member ) \
     arr[index].constantID = (index); \
@@ -118,12 +123,13 @@ void vk_create_descriptor_layout( void )
             pool_size[0].descriptorCount += 1 + ( MAX_DRAWIMAGES * 2 ); // + 1:  brdf-lut | MAX_DRAWIMAGES * (physical + normal)
 
         pool_size[0].descriptorCount += NUM_COMMAND_BUFFERS;	// DevoGI sun shadow map in each uniform set
+        pool_size[0].descriptorCount += 4;	// motion blur: velocity, tile, neighbour, result
 
         pool_size[1].type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
         pool_size[1].descriptorCount = VK_DESC_UNIFORM_COUNT * NUM_COMMAND_BUFFERS;
 
         pool_size[2].type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC;
-        pool_size[2].descriptorCount = 1;
+        pool_size[2].descriptorCount = 1 + 1;	// flares, motion blur models
 #ifdef USE_VBO_SS
         pool_size[2].descriptorCount += (MAX_SUB_BSP + 1);
 #endif
@@ -294,6 +300,33 @@ void vk_create_pipeline_layout( void )
         VK_SET_OBJECT_NAME(vk.ssao.blur.pipeline_layout, "pipeline layout - ssao blur", VK_DEBUG_REPORT_OBJECT_TYPE_PIPELINE_LAYOUT_EXT);
     }
 #endif
+
+    // motion blur: up to four images (colour, velocity, neighbourhood, depth) and one push block
+    if ( vk.motionBlurActive )
+    {
+        set_layouts[0] = vk.set_layout_sampler;
+        set_layouts[1] = vk.set_layout_sampler;
+        set_layouts[2] = vk.set_layout_sampler;
+        set_layouts[3] = vk.set_layout_sampler;
+
+        push_range.stageFlags   = VK_SHADER_STAGE_FRAGMENT_BIT;
+        push_range.offset       = 0;
+        push_range.size         = sizeof(vkMotionBlur_t);
+
+        desc.setLayoutCount         = 4;
+        desc.pSetLayouts            = set_layouts;
+        desc.pushConstantRangeCount = 1;
+        desc.pPushConstantRanges    = &push_range;
+
+        VK_CHECK(qvkCreatePipelineLayout(vk.device, &desc, NULL, &vk.motionBlur.pipeline_layout));
+        VK_SET_OBJECT_NAME(vk.motionBlur.pipeline_layout, "pipeline layout - motion blur", VK_DEBUG_REPORT_OBJECT_TYPE_PIPELINE_LAYOUT_EXT);
+
+        // the velocity pass: the depth image and the moving models
+        set_layouts[1] = vk.set_layout_storage;
+        desc.setLayoutCount = 2;
+        VK_CHECK(qvkCreatePipelineLayout(vk.device, &desc, NULL, &vk.motionBlur.velocity_layout));
+        VK_SET_OBJECT_NAME(vk.motionBlur.velocity_layout, "pipeline layout - motion blur velocity", VK_DEBUG_REPORT_OBJECT_TYPE_PIPELINE_LAYOUT_EXT);
+    }
 #endif
 
 }
@@ -1641,6 +1674,40 @@ static void vk_create_post_process_pipeline( int program_index, uint32_t width, 
 			blend               = qfalse; // used specialized blend case below
 			break;
 #endif
+		case VK_POSTFX_PIPELINE_MB_VELOCITY:
+		case VK_POSTFX_PIPELINE_MB_TILE:
+		case VK_POSTFX_PIPELINE_MB_NEIGHBOR:
+			pipeline            = program_index == VK_POSTFX_PIPELINE_MB_VELOCITY ? &vk.motionBlur.velocity_pipeline
+								: program_index == VK_POSTFX_PIPELINE_MB_TILE ? &vk.motionBlur.tile_pipeline : &vk.motionBlur.neighbor_pipeline;
+			fs_module           = program_index == VK_POSTFX_PIPELINE_MB_VELOCITY ? vk.shaders.motionblur_velocity_fs
+								: program_index == VK_POSTFX_PIPELINE_MB_TILE ? vk.shaders.motionblur_tile_fs : vk.shaders.motionblur_neighbor_fs;
+			renderpass          = vk.render_pass.motionBlur.velocity.handle;
+			layout              = program_index == VK_POSTFX_PIPELINE_MB_VELOCITY ? vk.motionBlur.velocity_layout : vk.motionBlur.pipeline_layout;
+			samples             = VK_SAMPLE_COUNT_1_BIT;
+			pipeline_name       = "motion blur velocity pipeline";
+			blend               = qfalse;
+			dynamic_state_count = 2;
+			break;
+		case VK_POSTFX_PIPELINE_MB_GATHER:
+			pipeline            = &vk.motionBlur.gather_pipeline;
+			fs_module           = vk.shaders.motionblur_gather_fs;
+			renderpass          = vk.render_pass.motionBlur.result.handle;
+			layout              = vk.motionBlur.pipeline_layout;
+			samples             = VK_SAMPLE_COUNT_1_BIT;
+			pipeline_name       = "motion blur gather pipeline";
+			blend               = qfalse;
+			dynamic_state_count = 2;
+			break;
+		case VK_POSTFX_PIPELINE_MB_COPY:
+			pipeline            = &vk.motionBlur.copy_pipeline;
+			fs_module           = vk.shaders.motionblur_copy_fs;
+			renderpass          = vk.render_pass.postfx.blend.handle;
+			layout              = vk.motionBlur.pipeline_layout;
+			samples             = (VkSampleCountFlagBits)vkSamples;
+			pipeline_name       = "motion blur copy pipeline";
+			blend               = qfalse;
+			dynamic_state_count = 2;
+			break;
 #endif
         default: // VK_POSTFX_PIPELINE_GAMMA
             pipeline            = &vk.gamma_pipeline;
@@ -2507,6 +2574,14 @@ void vk_update_post_process_pipelines( void )
         vk_create_post_process_pipeline( VK_POSTFX_PIPELINE_SSAO_BLEND, width, height );
     }
 #endif
+    // motion blur
+    if ( vk.motionBlurActive ) {
+        vk_create_post_process_pipeline( VK_POSTFX_PIPELINE_MB_VELOCITY, glConfig.vidWidth, glConfig.vidHeight );
+        vk_create_post_process_pipeline( VK_POSTFX_PIPELINE_MB_TILE, vk.motionBlur.tile_width, vk.motionBlur.tile_height );
+        vk_create_post_process_pipeline( VK_POSTFX_PIPELINE_MB_NEIGHBOR, vk.motionBlur.tile_width, vk.motionBlur.tile_height );
+        vk_create_post_process_pipeline( VK_POSTFX_PIPELINE_MB_GATHER, glConfig.vidWidth, glConfig.vidHeight );
+        vk_create_post_process_pipeline( VK_POSTFX_PIPELINE_MB_COPY, glConfig.vidWidth, glConfig.vidHeight );
+    }
 #endif
 }
 
@@ -2559,5 +2634,10 @@ void vk_destroy_pipelines( qboolean reset )
     vk_destroy_pipeline( &vk.ssao.blur.pipeline );
     vk_destroy_pipeline( &vk.ssao.blend.pipeline );
 #endif
+    vk_destroy_pipeline( &vk.motionBlur.velocity_pipeline );
+    vk_destroy_pipeline( &vk.motionBlur.tile_pipeline );
+    vk_destroy_pipeline( &vk.motionBlur.neighbor_pipeline );
+    vk_destroy_pipeline( &vk.motionBlur.gather_pipeline );
+    vk_destroy_pipeline( &vk.motionBlur.copy_pipeline );
 #endif
 }

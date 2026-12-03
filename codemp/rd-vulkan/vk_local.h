@@ -98,7 +98,7 @@ typedef unsigned int uvec4_t[4];
 #define USE_DEDICATED_ALLOCATION
 #endif
 // depth + msaa + msaa-resolve + screenmap.msaa + screenmap.resolve + screenmap.depth + (bloom_extract + blur pairs + dglow_extract + blur pairs) + dglow-msaa
-#define MAX_ATTACHMENTS_IN_POOL			( 9 + ( ( 1 + VK_NUM_BLUR_PASSES * 2 ) * 2 ) + 1 ) + 1 + (3) // (6+3=9: cubemap.msaa + cubemap.resolve + cubemap.depth) + refraction_extract + (depth_extract + ssao_extract + ssao_blur)
+#define MAX_ATTACHMENTS_IN_POOL			( 9 + ( ( 1 + VK_NUM_BLUR_PASSES * 2 ) * 2 ) + 1 ) + 1 + (3) + 4 // (motion blur: velocity, tile, neighbour, result) (6+3=9: cubemap.msaa + cubemap.resolve + cubemap.depth) + refraction_extract + (depth_extract + ssao_extract + ssao_blur)
 
 #define GLOBAL_SHADER_C
 #include "shaders/glsl/global.h"
@@ -823,6 +823,33 @@ typedef struct {
 	} ssao;
 #endif
 
+	// motion blur: per-pixel velocity, its largest value per tile and per 3x3 tiles,
+	// the blurred picture, and the passes that make them (see vk_motionblur.cpp)
+	struct vkMotionBlurImage_t {
+		VkImage			image;
+		VkImageView		image_view;
+		VkDescriptorSet descriptor;
+		VkFramebuffer	framebuffer;
+	};
+	struct {
+		vkMotionBlurImage_t velocity;
+		vkMotionBlurImage_t tile;
+		vkMotionBlurImage_t neighbor;
+		vkMotionBlurImage_t result;
+		VkPipeline		velocity_pipeline;
+		VkPipeline		tile_pipeline;
+		VkPipeline		neighbor_pipeline;
+		VkPipeline		gather_pipeline;
+		VkPipeline		copy_pipeline;
+		VkPipelineLayout pipeline_layout;
+		VkPipelineLayout velocity_layout;	// depth image + the moving-model buffer
+		vk_storage_buffer_t models;			// MB_MAX_SPHERES spheres and motions per frame in flight
+		uint32_t		models_stride;
+		uint32_t		tile_size;
+		uint32_t		tile_width;
+		uint32_t		tile_height;
+	} motionBlur;
+
 	// render passes
 	struct {
 		struct {
@@ -869,6 +896,10 @@ typedef struct {
 			vkRenderPass_t extract;
 		} ssao;
 #endif
+		struct {
+			vkRenderPass_t velocity;	// two-channel float targets (velocity, tiles)
+			vkRenderPass_t result;		// the blurred colour
+		} motionBlur;
 	} render_pass;
 
 	struct {
@@ -1106,6 +1137,11 @@ typedef struct {
 		VkShaderModule ssao_fs;
 		VkShaderModule ssao_blur_fs;
 		VkShaderModule ssao_blend_fs;
+		VkShaderModule motionblur_velocity_fs;
+		VkShaderModule motionblur_tile_fs;
+		VkShaderModule motionblur_neighbor_fs;
+		VkShaderModule motionblur_gather_fs;
+		VkShaderModule motionblur_copy_fs;
 #endif
 	} shaders;
 
@@ -1153,6 +1189,7 @@ typedef struct {
 #endif
 	qboolean refractionActive;
 	qboolean ssaoActive;
+	qboolean motionBlurActive;
 
 	qboolean	offscreenRender;
 	qboolean	windowAdjusted;
@@ -1463,6 +1500,9 @@ void		GfxInfo_f( void );
 void		vk_ssao_extract_blur( void );
 void		vk_ssao_blend( void );
 #endif
+
+// motion blur
+void		vk_motion_blur( void );
 
 // debug
 void		vk_set_object_name( uint64_t obj, const char *objName, VkDebugReportObjectTypeEXT objType );
