@@ -3,9 +3,24 @@ DevoJK is a Jedi Knight: Jedi Academy multiplayer client by **Devoted**. It's bu
 
 Its heart is **DevoGI**, a new ray-traced lighting system.
 
-> **Status:** beta 0.1.2. Things may still change; feedback is very welcome under [issues](https://github.com/Dadunito/DevoJK/issues).
+> **Status:** 1.5.3. Things may still change; feedback is very welcome under [issues](https://github.com/Dadunito/DevoJK/issues).
 
-## What's new in 0.1.2
+## What's new in 1.5.3
+* **Every light source knows where its light reaches:** each one gets a baked mask, so live light never shows through walls and highlights no longer fade in and out across rooms as you walk. Each spot shows the highlights of its 8 strongest light sources, with soft handovers and no seams.
+* **High spec:** coloured light sources and fire are baked with live highlights on top, and the bounce light is as colourful as low spec's. The high spec bake no longer needs the low spec bake.
+* **Low spec looks like high spec without the live lights:** the same bounce light, contact shadows, exposure and tone. Normal and height maps are shaded along each spot's baked light direction, for relief like high spec's. Characters near light sources throw soft real-time shadows.
+* **Much faster light sources:** light culling by screen tiles and by distance, a depth pre-pass so each pixel is lit only once, depth-only shadow maps, and baked masks read first, so light sources behind walls cost nothing. About 10 ms less per frame at 1080p on an integrated GPU.
+* **Cleaner highlights and reflections:** live light fades out softly at the edge of its reach, glowing strips blend smoothly from their exact shape into the point formula, and round walls, curved floors and map models share the reflection of what they touch. No more round seams or hard curved lines on shiny floors.
+* **Light flares** no longer go out and fade back in as you walk up to them.
+* **Frame timing:** `r_devoProfile 1` shows on screen how long the graphics card spends on each part of a frame.
+
+| | |
+|---|---|
+| ![](docs/gallery/v153_01.jpg) | ![](docs/gallery/v153_02.jpg) |
+| ![](docs/gallery/v153_03.jpg) | ![](docs/gallery/v153_04.jpg) |
+| ![](docs/gallery/v153_05.jpg) | ![](docs/gallery/v153_06.jpg) |
+
+## 0.1.2
 * **Dirt mapping:** baked contact AO (stored in the lamp masks' alpha channel) for tight corners and ledges, plus large-scale AO with a wider radius and a softer falloff.
 * **Cubemap reflections:** per-floor cubemap probes replace the legacy `tcGen environment` shine stages; glass, metals and polished floors reflect the room, with specular occlusion from baked and live shadows.
 * **PBR pipeline:** `.mtr` materials (roughness/metalness, normal and height maps) feed both the bake and the live shading; normal maps shape the baked lightmaps, parallax only for real height maps.

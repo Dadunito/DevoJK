@@ -30,7 +30,7 @@ High spec also needs **Normal maps**, **Specular maps** and the **GPU dynamic li
 The work is split by distance, so far-away light sources cost nothing:
 
 * **Far away:** the light source's light and its soft shadows are baked.
-* **In view:** the light source is also drawn live for its shine, but it keeps its baked shadows.
+* **In view:** the light source is also drawn live for its shine, but it keeps its baked shadows. Every light source gets a baked mask of where its light really reaches, so its live light never shows through walls. Each spot shows the highlights of its 8 strongest light sources.
 * **Right by you:** up to 4 nearby light sources (the map's lights, sabers, blaster bolts) also throw the shadows of anything that moves: players including yourself, weapons and doors. The level itself never has to be drawn for these shadows, since its own are baked. That keeps them cheap.
 
 ## Baking
@@ -139,6 +139,10 @@ For the console or an autoexec.
 | `r_devoGI_itemShadowRange` | 3072 | Pickup items (weapons, medpacks, ammo) throw shadows from lights this far away |
 | `r_resolutionScale` | 100 | With Desktop Resolution: draw at this percent of the desktop resolution, stretched to the screen (below 100 faster, above 100 sharper). In Setup, Video: Resolution Scaling |
 | `r_devoLights` | 0 | Preview the map's lights as plain dynamic lights (for mappers) |
+| `r_devoDepthPrepass` | 1 | Draw the map's depth first, so each pixel is lit only once (same picture, faster) |
+| `r_devoShadowDepthOnly` | 1 | Draw shadow maps with a depth-only program (same shadows, faster) |
+| `r_devoProfile` | 0 | Show on screen how many milliseconds the graphics card spends on each part of a frame |
+| `r_devoGI_tileStats` | 0 | Print how many light sources the screen tiles carry |
 
 ## For mappers
 
