@@ -3,9 +3,26 @@ DevoJK is a Jedi Knight: Jedi Academy multiplayer client by **Devoted**. It's bu
 
 Its heart is **DevoGI**, a new ray-traced lighting system.
 
-> **Status:** 0.1.53. Things may still change; feedback is very welcome under [issues](https://github.com/Dadunito/DevoJK/issues).
+> **Status:** 0.1.54. Things may still change; feedback is very welcome under [issues](https://github.com/Dadunito/DevoJK/issues).
 
-## What's new in 0.1.53
+## What's new in 0.1.54
+* **Motion blur** (`r_motionBlur`): per-pixel reconstruction filter after McGuire et al., "A Reconstruction Filter for Plausible Motion Blur" (I3D 2012), as five full-screen passes between the world and the HUD:
+  * **Velocity:** each pixel's eye position is reconstructed from linear depth and reprojected with the previous frame's view-projection, giving the camera's share of the screen-space motion. Up to 32 moving ghoul2 models (players and NPCs, matched across frames by model instance) are passed as body and leg spheres with their own eye-space motion in a per-frame storage buffer; pixels inside a sphere are reprojected from the model's previous position, giving the model's share.
+  * **Separate strengths:** camera (`r_motionBlurCamera`, default 0.5), other characters (`r_motionBlurCharacters`, default 3) and the player's own model in third person (`r_motionBlurPlayer`, default 0.1). The own model is tracked from frame to frame by distance and direction to the camera, so fast camera swings around it leave it sharp.
+  * **Tile max and neighbour max:** the longest motion per tile and across its 3x3 neighbourhood bound the gather radius (`r_motionBlurRadius` pixels at 1080p, scaled with the resolution).
+  * **Gather:** `r_motionBlurSamples` jittered samples along the dominant motion, weighted by soft depth comparison and by cone and cylinder coverage of each sample's own motion, so foreground objects keep sharp silhouettes against blurred backgrounds and vice versa.
+  * **Frame-rate independent:** blur length is the motion during `r_motionBlurShutter` milliseconds. The first-person weapon stays sharp; the sky blurs only with camera rotation; camera cuts, teleports and map changes reset the history.
+* **Menu:** motion blur, its three strengths and the longest blur length under Setup → DJK Settings → DevoGI, in the main and the in-game menu.
+* No rebake needed: 0.1.53 bakes (v53) load as they are.
+
+| | |
+|---|---|
+| ![](docs/gallery/v0154_01.jpg) | ![](docs/gallery/v0154_02.jpg) |
+| ![](docs/gallery/v0154_03.jpg) | ![](docs/gallery/v0154_04.jpg) |
+
+![](docs/gallery/v0154_05.jpg)
+
+## 0.1.53
 * **Per-light occlusion masks:** every light source gets a baked mask channel (up to 15 channels in up to 4 RGBA mask layers, channels assigned by DSATUR graph colouring); live lighting is clipped to the baked visibility, so no light leaks through walls and no popping across rooms. Each texel keeps the masks of its 8 strongest light sources, with a smoothstep handover against the 9th to avoid seams in specular highlights.
 * **High spec bake:** coloured light sources and fire baked with live specular on top; bounce light saturation matched to low spec; the high spec bake stores its own dominant light directions (LDIR) and no longer depends on the low spec bake.
 * **Low spec bake:** same bounce light, contact AO, exposure and tone mapping as high spec, with all light sources baked in; per-texel dominant light direction stored, so normal and height maps are shaded along it (relief and highlights without live lights); real-time character shadows from nearby light sources.

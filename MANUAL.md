@@ -1,6 +1,6 @@
 # DevoJK manual
 
-A short guide to what DevoJK adds and how to set it up. Everything here can be changed in the game under **Setup → DJK Settings**, which has two pages: **Vulkan** (the renderer) and **DevoGI** (lighting, baking and sabers).
+A short guide to what DevoJK adds and how to set it up. Everything here can be changed in the game under **Setup → DJK Settings**, which has two pages: **Vulkan** (the renderer) and **DevoGI** (lighting, baking, sabers and motion blur).
 
 ## What is DevoGI?
 
@@ -102,6 +102,18 @@ On the DevoGI page:
 * **Saber trail length** `cg_saberTrailLength`: 1 is normal, 2 is twice as long.
 * **SFX saber core / glow width / glow strength** `cg_shaderSaberCore`, `cg_shaderSaberGlow`, `cg_shaderSaberGlowAlpha`: lower the glow strength if the white core disappears against bright, sunlit walls.
 
+## Motion blur
+
+On the DevoGI page, below the saber settings. Off by default.
+
+* **Motion blur** `r_motionBlur`: blurs the 3D view along each pixel's motion on screen. The HUD and your first-person weapon stay sharp. Takes effect after Apply.
+* **Camera blur** `r_motionBlurCamera`: blur from moving and turning the view (0.5).
+* **Character blur** `r_motionBlurCharacters`: blur of other players and NPCs moving (3).
+* **Own character blur** `r_motionBlurPlayer`: blur of your own character in third person (0.1), so it stays nearly sharp even when the camera swings around it.
+* **Longest blur** `r_motionBlurRadius`: the longest blur in pixels at 1080p (48). Higher allows longer streaks on fast characters. Takes effect after Apply.
+
+The blur is as long as the motion during `r_motionBlurShutter` milliseconds (8), so it looks the same at any frame rate. `r_motionBlurSamples` (12) sets how smooth it is.
+
 ## All DevoJK settings
 
 For the console or an autoexec.
@@ -143,6 +155,13 @@ For the console or an autoexec.
 | `r_devoShadowDepthOnly` | 1 | Draw shadow maps with a depth-only program (same shadows, faster) |
 | `r_devoProfile` | 0 | Show on screen how many milliseconds the graphics card spends on each part of a frame |
 | `r_devoGI_tileStats` | 0 | Print how many light sources the screen tiles carry |
+| `r_motionBlur` | 0 | Motion blur of the 3D view |
+| `r_motionBlurCamera` | 0.5 | Strength of the camera's blur, 0 to 2 |
+| `r_motionBlurCharacters` | 3 | Strength of other players' and NPCs' blur, 0 to 6 |
+| `r_motionBlurPlayer` | 0.1 | Strength of your own character's blur in third person, 0 to 2 |
+| `r_motionBlurRadius` | 48 | Longest blur in pixels at 1080p, 8 to 64 |
+| `r_motionBlurShutter` | 8 | Blur length: the motion during this many milliseconds |
+| `r_motionBlurSamples` | 12 | Samples per pixel, 4 to 32 |
 
 ## For mappers
 
