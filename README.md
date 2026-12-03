@@ -6,13 +6,17 @@ Its heart is **DevoGI**, a new ray-traced lighting system.
 > **Status:** 1.5.3. Things may still change; feedback is very welcome under [issues](https://github.com/Dadunito/DevoJK/issues).
 
 ## What's new in 1.5.3
-* **Every light source knows where its light reaches:** each one gets a baked mask, so live light never shows through walls and highlights no longer fade in and out across rooms as you walk. Each spot shows the highlights of its 8 strongest light sources, with soft handovers and no seams.
-* **High spec:** coloured light sources and fire are baked with live highlights on top, and the bounce light is as colourful as low spec's. The high spec bake no longer needs the low spec bake.
-* **Low spec looks like high spec without the live lights:** the same bounce light, contact shadows, exposure and tone. Normal and height maps are shaded along each spot's baked light direction, for relief like high spec's. Characters near light sources throw soft real-time shadows.
-* **Much faster light sources:** light culling by screen tiles and by distance, a depth pre-pass so each pixel is lit only once, depth-only shadow maps, and baked masks read first, so light sources behind walls cost nothing. About 10 ms less per frame at 1080p on an integrated GPU.
-* **Cleaner highlights and reflections:** live light fades out softly at the edge of its reach, glowing strips blend smoothly from their exact shape into the point formula, and round walls, curved floors and map models share the reflection of what they touch. No more round seams or hard curved lines on shiny floors.
-* **Light flares** no longer go out and fade back in as you walk up to them.
-* **Frame timing:** `r_devoProfile 1` shows on screen how long the graphics card spends on each part of a frame.
+* **Per-light occlusion masks:** every light source gets a baked mask channel (up to 15 channels in up to 4 RGBA mask layers, channels assigned by DSATUR graph colouring); live lighting is clipped to the baked visibility, so no light leaks through walls and no popping across rooms. Each texel keeps the masks of its 8 strongest light sources, with a smoothstep handover against the 9th to avoid seams in specular highlights.
+* **High spec bake:** coloured light sources and fire baked with live specular on top; bounce light saturation matched to low spec; the high spec bake stores its own dominant light directions (LDIR) and no longer depends on the low spec bake.
+* **Low spec bake:** same bounce light, contact AO, exposure and tone mapping as high spec, with all light sources baked in; per-texel dominant light direction stored, so normal and height maps are shaded along it (relief and highlights without live lights); real-time character shadows from nearby light sources.
+* **Clustered light culling:** screen tiles split into 32 depth slices, lights listed per cluster only within their effective reach (attenuated contribution > 0.001); per-pixel light loop walks only the mask channels that light it, with mask rejection before any shading work and a back-facing early-out. Mask reads via selects keep them in registers (about 10 ms less per frame at 1080p on an integrated GPU).
+* **Depth pre-pass** for opaque world geometry (`r_devoDepthPrepass`) and **depth-only shadow map passes** (`r_devoShadowDepthOnly`).
+* **Light attenuation:** smooth falloff from 0.001 to 0.0005 at the end of a light's reach instead of a hard cutoff; tile culling radius matched.
+* **Area lights:** rectangle lights blend from the exact form factor to the point approximation between 3x and 4x their size, using the direction to the nearest point on the rectangle (no circular discontinuity in highlights and reflections).
+* **Cubemap assignment:** patches, triangle soups and map models inherit the cubemap of the adjacent surfaces they touch and face; faces shaded as one smooth surface share one probe (no hard reflection seams on curved geometry).
+* **Flares:** visibility test tolerates 24 units of depth behind the flare origin, as in the original renderer (no flicker when approaching).
+* **GPU profiler:** `r_devoProfile 1` draws per-stage GPU timings (timestamp queries: sun shadows, light shadows, depth pre-pass, main view, glow, bloom and post), averaged over 0.5 s. `r_devoGI_tileStats` reports light counts per cluster.
+* **Bake format v53:** maps baked with 0.1.2 (v51) are rebuilt on load.
 
 | | |
 |---|---|
