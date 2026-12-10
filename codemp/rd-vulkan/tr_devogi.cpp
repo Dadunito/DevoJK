@@ -80,8 +80,10 @@ static cvar_t *r_devoGI_lowShadows;
 static cvar_t *r_devoGI_sunShadowSize;
 static cvar_t *r_devoGI_sunShadowRange;
 static cvar_t *r_devoGI_sunShadowRangeFar;
+static cvar_t *r_devoGI_sunShadowFar;
 static cvar_t *r_devoGI_lampShadows;
 static cvar_t *r_devoGI_lampBoost;
+static cvar_t *r_devoGI_guessLights;
 static cvar_t *r_devoGI_normalMaps;
 static cvar_t *r_devoGI_prebake;
 static cvar_t *r_devoGI_prebakeSet;
@@ -116,9 +118,11 @@ void R_DevoGI_Register( void )
 	r_devoGI_sunStrength	= ri.Cvar_Get( "r_devoGI_sunStrength",	"1",	CVAR_ARCHIVE, "DevoGI live lighting (high spec): strength of the live sun, 1 = as baked (no rebake needed)" );
 	r_devoGI_lowShadows		= ri.Cvar_Get( "r_devoGI_lowShadows",	"1",	CVAR_ARCHIVE | CVAR_LATCH, "DevoGI low spec: characters cast soft real-time shadows from the sun and from light sources close by; everything else stays baked (0 = off)" );
 	r_devoGI_sunShadowSize	= ri.Cvar_Get( "r_devoGI_sunShadowSize",	"2048",	CVAR_ARCHIVE | CVAR_LATCH, "DevoGI live lighting: sun shadow map resolution (1024, 2048 or 4096 - sharper but slower)" );
-	r_devoGI_sunShadowRange	= ri.Cvar_Get( "r_devoGI_sunShadowRange",	"768",	CVAR_ARCHIVE, "DevoGI live lighting: reach of the sharp sun shadow map around the player, in game units (256-2048; the coarser one takes over further away)" );
+	r_devoGI_sunShadowRange	= ri.Cvar_Get( "r_devoGI_sunShadowRange",	"1024",	CVAR_ARCHIVE, "DevoGI live lighting: reach of the sharp sun shadow map around the player, in game units (256-2048; the coarser one takes over further away)" );
 	r_devoGI_sunShadowRangeFar = ri.Cvar_Get( "r_devoGI_sunShadowRangeFar", "4096", CVAR_ARCHIVE, "DevoGI live lighting: reach of the second, coarser sun shadow map, in game units (up to 8192; beyond it the baked shadows take over)" );
+	r_devoGI_sunShadowFar	= ri.Cvar_Get( "r_devoGI_sunShadowFar",	"0",	CVAR_ARCHIVE, "DevoGI live lighting: distant live sun shadows - a second, coarser live sun shadow map beyond the sharp one\n 0: off - beyond the sharp live shadows around the player (r_devoGI_sunShadowRange) only the baked sun shadows (one sun view less per frame)\n 1: on, live out to r_devoGI_sunShadowRangeFar" );
 	r_devoGI_lampBoost		= ri.Cvar_Get( "r_devoGI_lampBoost",	"1.5",	CVAR_ARCHIVE | CVAR_LATCH, "DevoGI: how much brighter than the original map the light sources are (1 = the same, 1.5 = half again, up to 4); their reach grows with it. Needs a rebake" );
+	r_devoGI_guessLights	= ri.Cvar_Get( "r_devoGI_guessLights",	"1",	CVAR_ARCHIVE, "DevoGI in-game bake: the light guesser - 1-2 big, dim filler lights per room where the map came out clearly darker than the original (light entities the old compile removed; never where the sun or sky is seen). 0 = off. Takes effect on the next bake (the external Precompile tool keeps it off unless ticked)" );
 	r_devoGI_normalMaps		= ri.Cvar_Get( "r_devoGI_normalMaps",	"1",	CVAR_ARCHIVE | CVAR_LATCH, "DevoGI: how strongly the surfaces' normal maps (.mtr normalMap, or a texture's _n / _nh twin) shape the baked light (0 = not at all, 1 = like the live light). Needs a rebake" );
 	r_devoGI_lampShadows	= ri.Cvar_Get( "r_devoGI_lampShadows",	"4",	CVAR_ARCHIVE, "DevoGI live lighting: how many light sources right by the player (the map's lights, sabers, blaster bolts) throw the shadows of moving things - players, weapons, doors (0 = none, up to 4)" );
 	r_devoGI_lampShadowSize	= ri.Cvar_Get( "r_devoGI_lampShadowSize",	"512",	CVAR_ARCHIVE | CVAR_LATCH, "DevoGI live lighting: resolution of each near-light shadow view (256, 512 or 1024)" );
@@ -161,6 +165,7 @@ static dgSettings R_DevoGI_Settings( void )
 	s.liveSky		= r_devoGI_liveSky->value;
 	s.lampBoost		= r_devoGI_lampBoost->value;
 	s.normalMaps	= r_devoGI_normalMaps->value;
+	s.guessLights	= r_devoGI_guessLights->integer ? 1 : 0;
 	s.liveOnly		= r_devoGI_live->integer ? 1 : 0;	// live lighting needs only the live layer
 	return s;
 }
@@ -1040,6 +1045,10 @@ qboolean R_DevoGI_SunShadowView( const viewParms_t *mainView, viewParms_t *out, 
 	if ( !( gi_liveActive || gi_lowShadows ) || !gi_live.hasSun || !r_devoGI_sunShadow->integer || !vk_devoShadow.active
 		|| ( tr.refdef.rdflags & RDF_NOWORLDMODEL ) || cascade < 0 || cascade > 1 )
 		return qfalse;
+	// (the coarse one only with r_devoGI_sunShadowFar: without it the sharp one fades
+	// straight into the baked shadows at its border)
+	if ( cascade == 1 && !r_devoGI_sunShadowFar->integer )
+		return qfalse;
 
 	// The shadow map has a fixed number of pixels, so the wider a cascade reaches, the
 	// bigger each pixel gets. Both are kept in a range where a shadow pixel stays small
@@ -1692,10 +1701,19 @@ void R_DevoGI_FillLights( const trRefdef_t *refdef, vkUniformLight_t *u )
 			u->light[i].origin[3] = 1000.0f * ( k + 1 );
 	}
 
-	// the sun's real-time shadow maps, when both cascades have been drawn
-	if ( gi_shadowValid[0] && gi_shadowValid[1] && r_devoGI_sunShadow->integer && gi_live.hasSun ) {
+	// the sun's real-time shadow maps, when the cascades in use have been drawn
+	const bool sunFar = r_devoGI_sunShadowFar->integer != 0;
+	if ( gi_shadowValid[0] && ( gi_shadowValid[1] || !sunFar ) && r_devoGI_sunShadow->integer && gi_live.hasSun ) {
 		Com_Memcpy( u->devo_shadow_mvp0, gi_shadowMvp[0], sizeof( gi_shadowMvp[0] ) );
-		Com_Memcpy( u->devo_shadow_mvp1, gi_shadowMvp[1], sizeof( gi_shadowMvp[1] ) );
+		if ( sunFar ) {
+			Com_Memcpy( u->devo_shadow_mvp1, gi_shadowMvp[1], sizeof( gi_shadowMvp[1] ) );
+		} else {
+			// no coarse cascade: a matrix that puts every spot far outside it, so the
+			// shader skips its lookups and the sharp one fades into the bake
+			Com_Memset( u->devo_shadow_mvp1, 0, sizeof( gi_shadowMvp[1] ) );
+			u->devo_shadow_mvp1[12] = 10.0f;
+			u->devo_shadow_mvp1[15] = 1.0f;
+		}
 		u->devo_shadow_params[0] = 1.0f;
 		u->devo_shadow_params[3] = 0.85f;	// start blending to the next cascade here
 		// push lookups off the surface by about one and a half pixels (no "acne")

@@ -55,6 +55,9 @@ struct dgSettings {
 	int		threads		= 0;		// worker threads (0 = all CPU cores)
 	int		gpu			= 1;		// trace the bake's rays on the GPU when there is one (same result, faster)
 	float	normalMaps	= 1.0f;		// how strongly normal maps bend the baked light (0 = not at all)
+	int		guessLights	= 0;		// 1: put back light entities an old map's compile removed (the light
+								// guesser) - for maps made before DevoJK; not in the settings hash,
+								// so the game takes a bake made either way
 };
 
 // What the core needs from whoever runs it (the renderer or the compiler).
