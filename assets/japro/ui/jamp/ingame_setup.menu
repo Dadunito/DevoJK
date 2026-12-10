@@ -1665,11 +1665,42 @@
 			}
 		}
 
+		// Motion blur on/off (strengths are in the DJK menu). It works with DevoGI off too. r_motionBlur is latched, so the click restarts the video.
+		itemDef
+		{
+			name				motionblur_toggle
+			group				video
+			type				ITEM_TYPE_MULTI
+			text				"Motion Blur:"
+			cvar				"r_motionBlur"
+			cvarFloatList
+			{
+				@MENUS_OFF 0
+				@MENUS_ON 1
+			}
+			rect				220 303 300 20
+			textalign			ITEM_ALIGN_RIGHT
+			textalignx			165
+			textaligny			0
+			font				4
+			textscale			1
+			forecolor			.615 .615 .956 1
+			visible				0
+			descText			"Blurs moving players, NPCs and the view along their motion. Restarts the video."
+			action
+			{
+				play			"sound/interface/button1" ;
+				exec			"vid_restart" ;
+			}
+			mouseenter			{ show highlight14 }
+			mouseexit			{ hide highlight14 }
+		}
+
 		itemDef
 		{
 			name				advancedvideobutton_glow
 			style				WINDOW_STYLE_SHADER
-			rect				260 305 200 16
+			rect				260 325 200 16
 			background			"gfx/menus/menu_blendbox"
 			forecolor			1 0.5 0.5 1
 			visible				0
@@ -1682,7 +1713,7 @@
 			group				video
 	  		type				ITEM_TYPE_BUTTON
 			text				"Advanced Video Options"
-			rect				260 303 200 20
+			rect				260 323 200 20
 				textalign			ITEM_ALIGN_CENTER
 			textalignx			100
 			textaligny			0
@@ -1707,7 +1738,7 @@
 		{
 			name				applybutton_glow
 			style				WINDOW_STYLE_SHADER
-			rect				260 335 200 18
+			rect				260 350 200 18
 			background			"gfx/menus/menu_blendbox"
 			forecolor			1 0.5 0.5 1
 			visible			0
@@ -1722,7 +1753,7 @@
 			text				@MENUS_APPLY_CHANGES
 			type				ITEM_TYPE_BUTTON
 			style				WINDOW_STYLE_EMPTY
-			rect				260 330 200 30
+			rect				260 345 200 30
 			font				4
 			textscale			1
 			textalignx			100
@@ -2345,11 +2376,42 @@
 			}
 		}
 
+		// DevoGI on/off (the same switch as in the DJK menu). r_devoGI is latched, so the click restarts the video to apply it.
+		itemDef
+		{
+			name				devogi_toggle
+			group				lighting
+			type				ITEM_TYPE_MULTI
+			text				"Global Illumination:"
+			cvar				"r_devoGI"
+			cvarFloatList
+			{
+				@MENUS_OFF 0
+				@MENUS_ON 1
+			}
+			rect				220 243 300 20
+			textalign			ITEM_ALIGN_RIGHT
+			textalignx			165
+			textaligny			0
+			font				4
+			textscale			1
+			forecolor			.615 .615 .956 1
+			visible				0
+			descText			"DevoGI baked lighting for every map. Off = each map's original lighting. Restarts the video."
+			action
+			{
+				play			"sound/interface/button1" ;
+				exec			"vid_restart" ;
+			}
+			mouseenter			{ show highlight11 }
+			mouseexit			{ hide highlight11 }
+		}
+
 		itemDef
 		{
 			name				advancedlightingbutton_glow
 			style				WINDOW_STYLE_SHADER
-			rect				260 245 200 16
+			rect				260 265 200 16
 			background			"gfx/menus/menu_blendbox"
 			forecolor			1 0.5 0.5 1
 			visible				0
@@ -2362,7 +2424,7 @@
 			group				lighting
 	  		type				ITEM_TYPE_BUTTON
 			text				"Advanced Lighting Options"
-			rect				260 243 200 20
+			rect				260 263 200 20
 			textalign			ITEM_ALIGN_CENTER
 			textalignx			100
 			textaligny			0

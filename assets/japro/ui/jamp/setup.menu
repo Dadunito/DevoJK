@@ -1421,6 +1421,68 @@
 			} 
 		}
 
+		// DevoGI on/off (the same switch as in the DJK menu). r_devoGI is latched, so the click restarts the video to apply it.
+		itemDef
+		{
+			name				devogi_toggle
+			group				video
+			type				ITEM_TYPE_MULTI
+			text				"Global Illumination:"
+			cvar				"r_devoGI"
+			cvarFloatList
+			{
+				@MENUS_OFF	0
+				@MENUS_ON	1
+			}
+			rect				260 342 340 14
+			textalign			ITEM_ALIGN_RIGHT
+			textalignx			174
+			textaligny			0
+			font				4
+			textscale			1
+			forecolor			0.65 0.65 1 1
+			visible				0
+			descText			"DevoGI baked lighting for every map. Off = each map's original lighting. Restarts the video."
+			action
+			{
+				play			"sound/interface/button1.wav" ;
+				exec			"vid_restart" ;
+			}
+			mouseenter			{ show highlight12 }
+			mouseexit			{ hide highlight12 }
+		}
+
+		// Motion blur on/off (strengths are in the DJK menu). It works with DevoGI off too. r_motionBlur is latched, so the click restarts the video.
+		itemDef
+		{
+			name				motionblur_toggle
+			group				video2
+			type				ITEM_TYPE_MULTI
+			text				"Motion Blur:"
+			cvar				"r_motionBlur"
+			cvarFloatList
+			{
+				@MENUS_OFF	0
+				@MENUS_ON	1
+			}
+			rect				260 370 340 14
+			textalign			ITEM_ALIGN_RIGHT
+			textalignx			174
+			textaligny			0
+			font				4
+			textscale			1
+			forecolor			0.65 0.65 1 1
+			visible				0
+			descText			"Blurs moving players, NPCs and the view along their motion. Restarts the video."
+			action
+			{
+				play			"sound/interface/button1.wav" ;
+				exec			"vid_restart" ;
+			}
+			mouseenter			{ show highlight14 }
+			mouseexit			{ hide highlight14 }
+		}
+
 		// APPLY CHANGES BUTTON
 		itemDef 
 		{
