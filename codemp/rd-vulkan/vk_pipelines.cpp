@@ -1577,8 +1577,9 @@ static void vk_create_post_process_pipeline( int program_index, uint32_t width, 
         int depth_r;
         int depth_g;
         int depth_b;
+        float tone_knee;
     } frag_spec_data;
-    VkSpecializationMapEntry frag_spec_entries[11];
+    VkSpecializationMapEntry frag_spec_entries[12];
     VkSpecializationInfo frag_spec_info;
 
     VkPipelineDynamicStateCreateInfo dynamic_state;
@@ -1597,7 +1598,8 @@ static void vk_create_post_process_pipeline( int program_index, uint32_t width, 
             break;
         case VK_POSTFX_PIPELINE_BLOOM_BLEND:
             pipeline            = &vk.bloom_blend_pipeline;
-            fs_module           = vk.shaders.blend_fs;
+            // DevoJK: added as "screen" where the GPU can, so bright areas glow without burning out
+            fs_module           = vk.shaders.bloom_screen_fs != VK_NULL_HANDLE ? vk.shaders.bloom_screen_fs : vk.shaders.blend_fs;
             renderpass          = vk.render_pass.bloom.blend.handle;
             layout              = vk.pipeline_layout_blend;
             samples             = (VkSampleCountFlagBits)vkSamples;
@@ -1759,11 +1761,18 @@ static void vk_create_post_process_pipeline( int program_index, uint32_t width, 
     frag_spec_data.bloom_threshold_mode = r_bloom_threshold_mode->integer;
     frag_spec_data.bloom_modulate = r_bloom_modulate->integer;
     frag_spec_data.dither = r_dither->integer;
+    frag_spec_data.tone_knee = r_devoToneKnee->value;
 
     if ( program_index == VK_POSTFX_PIPELINE_DGLOW_BLEND ) 
     {
-        // adjust for legacy bias: r_DynamicGlowIntensity default ~1.13, subtract 1.0 to align with old bloom intensity defaults
-        frag_spec_data.bloom_intensity = MAX( 0.01f, MIN( (r_DynamicGlowIntensity->value - 1.0f), 4.0f ) );
+        /*
+        DevoJK fix: the glow's strength grows with r_DynamicGlowIntensity from 0 (no glow) up.
+        It was the value minus 1.0 (fitted to the old default 1.13), so every value up to 1.0 -
+        our default 0.8 and the whole lower half of the menu slider - gave the 1% floor and no
+        glow was seen anywhere on the map. Now 1.13 still gives the old 0.13, and 0.8 a little
+        less (0.09), as in vanilla JA, where the value scales the glow directly.
+        */
+        frag_spec_data.bloom_intensity = MAX( 0.0f, MIN( r_DynamicGlowIntensity->value * ( 0.13f / 1.13f ), 4.0f ) );
     }
 
     if ( !vk_surface_format_color_depth( vk.present_format.format, &frag_spec_data.depth_r, &frag_spec_data.depth_g, &frag_spec_data.depth_b ) )
@@ -1780,6 +1789,7 @@ static void vk_create_post_process_pipeline( int program_index, uint32_t width, 
     INIT_SPEC_ENTRY_FRAG( 8,    depth_r )
     INIT_SPEC_ENTRY_FRAG( 9,    depth_g )
     INIT_SPEC_ENTRY_FRAG( 10,   depth_b )
+    INIT_SPEC_ENTRY_FRAG( 11,   tone_knee )
 
     frag_spec_info.mapEntryCount = ARRAY_LEN( frag_spec_entries );
     frag_spec_info.pMapEntries = frag_spec_entries;
@@ -1871,6 +1881,8 @@ static void vk_create_post_process_pipeline( int program_index, uint32_t width, 
         attachment_blend_state.blendEnable = VK_TRUE;
         attachment_blend_state.srcColorBlendFactor = VK_BLEND_FACTOR_ONE;
         attachment_blend_state.dstColorBlendFactor = VK_BLEND_FACTOR_ONE;
+        if ( program_index == VK_POSTFX_PIPELINE_BLOOM_BLEND && vk.shaders.bloom_screen_fs != VK_NULL_HANDLE )
+            attachment_blend_state.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC1_COLOR;
     }
 #ifdef USE_VK_SSAO
     else if ( program_index == VK_POSTFX_PIPELINE_SSAO_BLEND ) {

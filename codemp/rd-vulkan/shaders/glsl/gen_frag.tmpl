@@ -757,13 +757,9 @@ void main() {
 			if ( incident > knee )
 				out_color.rgb *= ( knee + room * ( 1.0 - exp( -( incident - knee ) / room ) ) ) / incident;
 
-			// The screen clips too: the final picture is this colour times the overbright
-			// scale (devo_shadow_offset.z). Rolling off from 80% of white, all channels
-			// together, keeps sunlit pale walls textured instead of flat.
-			float screen = max( out_color.r, max( out_color.g, out_color.b ) ) * u_lights.devo_shadow_offset.z;
-			const float white = 0.8;
-			if ( screen > white )
-				out_color.rgb *= ( white + ( 1.0 - white ) * ( 1.0 - exp( -( screen - white ) / ( 1.0 - white ) ) ) ) / screen;
+			// (The screen's own roll-off - everything from 80% of white up squeezed into the
+			// last 20% - is gone: light above white is kept in the float colour buffer, the
+			// bloom glows from it and the tone curve at the very end, in gamma.frag, shapes it.)
 		}
 
 		/*

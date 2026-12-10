@@ -410,8 +410,15 @@ void RE_BeginFrame( stereoFrame_t stereoFrame ) {
 	//
 	// gamma stuff
 	//
-	if ( r_gamma->modified || r_greyscale->modified || r_dither->modified ) {
+	// DevoJK: the highlight roll-off and the bloom settings are baked into the post-process
+	// pipelines as specialization constants, so a change rebuilds those pipelines here - the
+	// menu sliders then work live, without a video restart
+	if ( r_gamma->modified || r_greyscale->modified || r_dither->modified || r_devoToneKnee->modified || r_bloom_intensity->modified || r_bloom_threshold->modified || r_bloom_threshold_mode->modified ) {
 		r_gamma->modified = qfalse;
+		r_devoToneKnee->modified = qfalse;
+		r_bloom_intensity->modified = qfalse;
+		r_bloom_threshold->modified = qfalse;
+		r_bloom_threshold_mode->modified = qfalse;
 		r_greyscale->modified = qfalse;
 		r_dither->modified = qfalse;
 

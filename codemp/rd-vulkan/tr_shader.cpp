@@ -3778,7 +3778,9 @@ static int CollapseMultitexture( unsigned int st0bits, shaderStage_t *st0, shade
 	// in case this makes sense: ..
 	// vanilla only collapses first 2 stages and skips non matching color gen ..
 	// so, if the first shader stage is not glow but the second stage is and has matching color gen, disable glow stage
-	if ( !r_DynamicGlowAllStages->integer 
+	// DevoJK: not any more - a stage the shader marks "glow" glows (the vanilla skip is
+	// only kept for r_DynamicGlowAllStages -1, to compare with how vanilla JA looks)
+	if ( r_DynamicGlowAllStages->integer < 0
 		&& firstStage && !st0->mtEnv && !nonIdenticalColors && !st0->glow && st1->glow )
 	{
 			st1->glow = st1->bundle[0].glow = false;
@@ -3847,8 +3849,17 @@ static int CollapseMultitexture( unsigned int st0bits, shaderStage_t *st0, shade
 
 	st0->numTexBundles++;
 
-	//if ( st1->glow )
-	//	st0->glow = st1->glow;
+	/*
+	DevoJK fix: a glow stage merged into the stage before it keeps glowing. The usual JA
+	lamp (lightmap, texture, then an added glow stage: doomgiver/light_whited and most
+	others) is merged into one stage of three textures, and with only the bundle marked
+	as glowing the dynamic glow pass skipped the whole stage: no glow on any of them. The
+	stage now counts as glowing; in the glow pass its other textures are drawn black (see
+	RB_StageIteratorGeneric), so only the glow layer reaches the glow. (A glow stage that
+	vanilla JA leaves out was already unmarked above, so that rule still holds.)
+	*/
+	if ( st1->glow )
+		st0->glow = qtrue;
 
 	if ( st1->vk_pbr_flags ) 
 	{

@@ -1121,6 +1121,7 @@ typedef struct {
 		VkShaderModule bloom_fs;
 		VkShaderModule blur_fs;
 		VkShaderModule blend_fs;
+		VkShaderModule bloom_screen_fs;	// DevoJK: bloom added as "screen" (needs dualSrcBlend)
 #ifdef VK_PBR_BRDFLUT
 		VkShaderModule brdflut_fs;
 #endif
@@ -1155,6 +1156,7 @@ typedef struct {
 	qboolean clearAttachment;		// requires VK_IMAGE_USAGE_TRANSFER_DST_BIT
 	qboolean fboActive;
 	qboolean blitEnabled;
+	qboolean dualSrcBlend;	// DevoJK: dual-source blending (the screen-blended bloom)
 
 	qboolean vboWorldActive;
 	qboolean vboGhoul2Active;

@@ -376,7 +376,7 @@ static VkFormat get_hdr_format( VkFormat base_format )
         case -1: 
             return VK_FORMAT_B4G4R4A4_UNORM_PACK16;
         case 1: 
-            return VK_FORMAT_R16G16B16A16_UNORM;
+            return VK_FORMAT_R16G16B16A16_SFLOAT;	// DevoJK: half floats - light above white survives to the end (bloom, tone curve in gamma.frag)
         default: 
             return base_format;
     }
@@ -524,7 +524,9 @@ qboolean vk_select_surface_format( VkPhysicalDevice physical_device, VkSurfaceKH
 {
     vk.color_format		= get_hdr_format(vk.base_format.format);
     vk.depth_format		= get_depth_format(physical_device);
-    vk.bloom_format		= vk.base_format.format;
+    // DevoJK: with the float colour buffer the bloom buffers are float too, so the bloom
+    // carries the full brightness above white and glows further from it
+    vk.bloom_format		= ( vk.color_format == VK_FORMAT_R16G16B16A16_SFLOAT ) ? vk.color_format : vk.base_format.format;
     vk.ssao_format		= VK_FORMAT_R8_UNORM;
     vk.capture_format	= VK_FORMAT_R8G8B8A8_UNORM;
     vk.blitEnabled		= vk_blit_enabled(physical_device, vk.color_format, vk.capture_format);
@@ -737,6 +739,13 @@ static qboolean vk_create_device( VkPhysicalDevice physical_device, int device_i
 		if (device_features.shaderStorageImageMultisample) {
 			features.shaderStorageImageMultisample = VK_TRUE;
 			vk.shaderStorageImageMultisample = qtrue;
+		}
+
+		// DevoJK: the bloom is added as "screen" (bloom_screen.frag), which needs it
+		vk.dualSrcBlend = qfalse;
+		if ( device_features.dualSrcBlend ) {
+			features.dualSrcBlend = VK_TRUE;
+			vk.dualSrcBlend = qtrue;
 		}
 
 		if ( device_features.fragmentStoresAndAtomics && device_features.vertexPipelineStoresAndAtomics ) {

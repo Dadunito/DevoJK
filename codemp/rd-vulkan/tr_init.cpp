@@ -199,6 +199,7 @@ cvar_t	*r_bloom_threshold;
 cvar_t	*r_bloom_intensity;
 cvar_t	*r_bloom_threshold_mode;
 cvar_t	*r_bloom_modulate; 
+cvar_t	*r_devoToneKnee;
 cvar_t	*r_renderWidth;
 cvar_t	*r_renderHeight;
 cvar_t	*r_renderScale;
@@ -973,11 +974,14 @@ void R_Register( void )
 	ri.Cvar_CheckRange(r_presentBits, 16, 30, qtrue);
 	r_bloom								= ri.Cvar_Get("r_bloom",							"1",						CVAR_ARCHIVE_ND | CVAR_LATCH, "Enable bloom effect");
 	ri.Cvar_CheckRange(r_bloom, 0, 1, qtrue);
-	r_bloom_threshold					= ri.Cvar_Get("r_bloom_threshold",					"0.05",						CVAR_ARCHIVE_ND | CVAR_LATCH, "Color level to extract to bloom texture, default is 0.05");
-	ri.Cvar_CheckRange(r_bloom_threshold, 0.01f, 1, qfalse);
-	r_bloom_threshold_mode				= ri.Cvar_Get("r_bloom_threshold_mode",				"0",						CVAR_ARCHIVE_ND, "Color extraction mode:\n 0: (r|g|b) >= threshold\n 1: (r + g + b ) / 3 >= threshold\n 2: luma(r, g, b) >= threshold");
-	r_bloom_intensity					= ri.Cvar_Get("r_bloom_intensity",					"0.03",						CVAR_ARCHIVE_ND | CVAR_LATCH, "Final bloom blend factor, default is 0.03 (0.005 subtle, 0.08 very strong)");
+	r_bloom_threshold					= ri.Cvar_Get("r_bloom_threshold",					"0.05",						CVAR_ARCHIVE_ND, "Color level to extract to bloom texture (1 = white on screen), default is 0.05; with mode 3 only the light above it blooms");
+	ri.Cvar_CheckRange(r_bloom_threshold, 0.01f, 2, qfalse);
+	r_bloom_threshold_mode				= ri.Cvar_Get("r_bloom_threshold_mode",				"0",						CVAR_ARCHIVE_ND, "Color extraction mode:\n 0: (r|g|b) >= threshold\n 1: (r + g + b ) / 3 >= threshold\n 2: luma(r, g, b) >= threshold\n 3: only the light above the threshold (DevoJK, soft knee)");
+	r_bloom_intensity					= ri.Cvar_Get("r_bloom_intensity",					"0.06",						CVAR_ARCHIVE_ND, "Final bloom blend factor, default is 0.06 (0.01 subtle, 0.25 very strong; screen-blended, never past white)");
 	ri.Cvar_CheckRange(r_bloom_intensity, 0.001f, 2, qfalse);
+	// DevoJK: where the highlight roll-off at the end of the frame (gamma.frag) starts
+	r_devoToneKnee						= ri.Cvar_Get("r_devoToneKnee",						"0.9",						CVAR_ARCHIVE_ND, "Highlight roll-off: brightness (share of white) where the soft shoulder starts; 1 = off, default 0.9");
+	ri.Cvar_CheckRange(r_devoToneKnee, 0.3f, 1, qfalse);
 	r_bloom_modulate					= ri.Cvar_Get("r_bloom_modulate",					"0",						CVAR_ARCHIVE_ND, "Modulate extracted color:\n 0: off (color = color, i.e. no changes)\n 1: by itself (color = color * color)\n 2: by intensity (color = color * luma(color))");
 #ifdef HDR_DELUXE_LIGHTMAP
 	r_deluxeMapping						= ri.Cvar_Get("r_deluxeMapping",					"1",						CVAR_ARCHIVE, "Reading deluxemaps when compiled with q3map2:\n 0: off (approximated from lightgrid)\n 1: on (compiled deluxemaps)");

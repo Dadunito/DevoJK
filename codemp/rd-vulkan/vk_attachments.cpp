@@ -415,7 +415,9 @@ void vk_create_attachments( void )
         }
 
     // SSAA
-    if ( r_ext_supersample->integer ) {
+    // DevoJK: also with the float colour buffer - screenshots then go through the final
+    // pass (gamma, overbright, highlight roll-off) like the screen, not straight from the buffer
+    if ( r_ext_supersample->integer || vk.color_format == VK_FORMAT_R16G16B16A16_SFLOAT ) {
         // capture buffer
         usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
         create_color_attachment( gls.captureWidth, gls.captureHeight, VK_SAMPLE_COUNT_1_BIT, vk.capture_format,

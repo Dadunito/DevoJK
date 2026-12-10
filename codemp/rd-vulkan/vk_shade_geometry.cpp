@@ -2953,7 +2953,7 @@ void RB_StageIteratorGeneric( void )
 
 			// sunny forgot why this is here.. @!&!%!
 			/*
-			DevoJK: now it's clear why, here's the explanation. Everything drawn as an
+			DevoJK: why it is here. Everything drawn as an
 			entity without a model buffer lands here: sprites, beams, shot and impact
 			effects, old-style models - geometry built on the fly that has no proper normals,
 			tangents or light directions for the per-pixel lit shaders, so they were switched
@@ -2974,7 +2974,13 @@ void RB_StageIteratorGeneric( void )
 				if ( !mapSurface )
 					def.vk_light_flags = 0;
 			}
-		
+
+			// DevoJK: the glow pass draws a glowing stage's glow layer only (its other textures
+			// are black there), so without the per-pixel lighting: the room's reflection, the
+			// lamps' highlights and the sun's shine would otherwise glow too
+			if ( backEnd.isGlowPass )
+				def.vk_light_flags = 0;
+
 			pipeline = vk_find_pipeline_ext( 0, &def, qfalse );
 		}
 	

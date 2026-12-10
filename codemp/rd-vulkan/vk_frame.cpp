@@ -1150,6 +1150,7 @@ void vk_read_pixels( byte *buffer, uint32_t width, uint32_t height )
     switch (vk.capture_format) {
         case VK_FORMAT_B4G4R4A4_UNORM_PACK16: pixel_width = 2; break;
         case VK_FORMAT_R16G16B16A16_UNORM: pixel_width = 8; break;
+        case VK_FORMAT_R16G16B16A16_SFLOAT: pixel_width = 16; break;	// (DevoJK: half floats, see below)
         default: pixel_width = 4; break;
     }
 
@@ -1171,6 +1172,20 @@ void vk_read_pixels( byte *buffer, uint32_t width, uint32_t height )
                 //buffer_ptr[n*3+0] = data[n*4+0];
                 //buffer_ptr[n*3+1] = data[n*4+1];
                 //buffer_ptr[n*3+2] = data[n*4+2];
+            }
+        } break;
+
+        case 16: {
+            // half floats: decode, clamp to 0..1, to 8 bits
+            const uint16_t* src = (uint16_t*)data;
+            for (n = 0; n < width; n++) {
+                for (int k = 0; k < 3; k++) {
+                    const uint16_t h = src[n * 4 + k];
+                    const int e = (h >> 10) & 0x1F, m = h & 0x3FF;
+                    float f = (h & 0x8000) ? 0.0f : ( e == 0 ? m / 16777216.0f : e == 31 ? 1.0f : ldexpf( 1.0f + m / 1024.0f, e - 15 ) );
+                    if ( f > 1.0f ) f = 1.0f;
+                    buffer_ptr[n * 3 + k] = (byte)( f * 255.0f + 0.5f );
+                }
             }
         } break;
 

@@ -159,6 +159,9 @@ void vk_create_shader_modules( void )
     vk.shaders.bloom_fs = SHADER_MODULE(bloom_frag_spv);
     vk.shaders.blur_fs = SHADER_MODULE(blur_frag_spv);
     vk.shaders.blend_fs = SHADER_MODULE(blend_frag_spv);
+    // DevoJK: the "screen" bloom blend needs dual-source blending; without it the plain
+    // additive blend shader is used (see vk_pipelines.cpp, BLOOM_BLEND)
+    vk.shaders.bloom_screen_fs = vk.dualSrcBlend ? SHADER_MODULE(bloom_screen_frag_spv) : VK_NULL_HANDLE;
     VK_SET_OBJECT_NAME(vk.shaders.bloom_fs, "bloom extraction fragment module", VK_DEBUG_REPORT_OBJECT_TYPE_SHADER_MODULE_EXT);
     VK_SET_OBJECT_NAME(vk.shaders.blur_fs, "gaussian blur fragment module", VK_DEBUG_REPORT_OBJECT_TYPE_SHADER_MODULE_EXT);
     VK_SET_OBJECT_NAME(vk.shaders.blend_fs, "final bloom blend fragment module", VK_DEBUG_REPORT_OBJECT_TYPE_SHADER_MODULE_EXT);
@@ -300,6 +303,9 @@ void vk_destroy_shader_modules( void )
     qvkDestroyShaderModule(vk.device, vk.shaders.bloom_fs, NULL);
     qvkDestroyShaderModule(vk.device, vk.shaders.blur_fs, NULL);
     qvkDestroyShaderModule(vk.device, vk.shaders.blend_fs, NULL);
+    if ( vk.shaders.bloom_screen_fs != VK_NULL_HANDLE )
+        qvkDestroyShaderModule(vk.device, vk.shaders.bloom_screen_fs, NULL);
+    vk.shaders.bloom_screen_fs = VK_NULL_HANDLE;
 
     qvkDestroyShaderModule(vk.device, vk.shaders.gamma_vs, NULL);
     qvkDestroyShaderModule(vk.device, vk.shaders.gamma_fs, NULL);

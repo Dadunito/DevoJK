@@ -14,6 +14,7 @@ layout(constant_id = 7) const int ditherMode = 0; // 0 - disabled, 1 - ordered
 layout(constant_id = 8) const int depth_r = 255;
 layout(constant_id = 9) const int depth_g = 255;
 layout(constant_id = 10) const int depth_b = 255;
+layout(constant_id = 11) const float toneKnee = 0.6;	// DevoJK: r_devoToneKnee
 
 const vec3 sRGB = { 0.2126, 0.7152, 0.0722 };
 
@@ -66,6 +67,18 @@ void main() {
 	else
 	{
 		out_color = vec4(base * obScale, 1);
+	}
+
+	/*
+	DevoJK highlight roll-off (r_devoToneKnee): up to the knee nothing
+	changes; above it a soft shoulder towards 97% of white, so light above white (the colour
+	buffer holds it) fades instead of clipping flat. 1 = off. All channels together.
+	*/
+	if ( toneKnee < 0.999 ) {
+		const float knee = min( toneKnee, 0.96 ), room = 0.97 - knee;
+		float m = max( out_color.r, max( out_color.g, out_color.b ) );
+		if ( m > knee )
+			out_color.rgb *= ( knee + room * ( 1.0 - exp( -( m - knee ) / room ) ) ) / m;
 	}
 
 	if ( ditherMode == 1 ) {

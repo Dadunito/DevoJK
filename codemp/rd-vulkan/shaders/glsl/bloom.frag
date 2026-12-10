@@ -66,6 +66,22 @@ void main() {
 			out_color = vec4( 0.0 );
 		}
 	}
+	else if ( extract_mode == 3 )
+	{
+		/*
+		DevoJK: only the light above the threshold blooms (with a soft knee), not the whole
+		colour of every pixel over it. With the float colour buffer a sunlit wall or the sky
+		then glows by how much it is brighter than the threshold - a little around a bright
+		wall, a lot around a lamp or the sun's glare - instead of every bright pixel washing
+		its full colour over its surroundings.
+		*/
+		const float knee = 0.1;
+		float m = max( base.r, max( base.g, base.b ) );
+		float soft = clamp( m - threshold + knee, 0.0, 2.0 * knee );
+		soft = soft * soft / ( 4.0 * knee );
+		float above = max( soft, m - threshold );
+		out_color = vec4( base * ( above / max( m, 1e-4 ) ), 1.0 );
+	}
 	else // default case
 	{
 		if ( base.r >= threshold || base.g >= threshold || base.b >= threshold ) // (r|g|b) >= threshold

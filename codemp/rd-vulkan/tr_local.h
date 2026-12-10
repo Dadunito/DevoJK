@@ -2091,6 +2091,8 @@ extern cvar_t	*r_mapGreyScale;
 extern cvar_t	*r_ext_max_anisotropy;
 extern cvar_t	*r_greyscale;
 extern cvar_t	*r_dither;
+extern cvar_t	*r_devoToneKnee;
+extern cvar_t	*r_bloom_intensity;
 extern cvar_t	*r_presentBits;
 extern cvar_t	*r_bloom;
 extern cvar_t	*r_bloom_threshold;
