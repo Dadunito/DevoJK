@@ -823,6 +823,20 @@ typedef struct {
 	} ssao;
 #endif
 
+	// DevoJK: screen-space reflections - the last frame's picture and eye depth, copied
+	// once the world is drawn (vk_ssr_capture), and the camera they were seen with
+	struct {
+		VkImage			color_image;
+		VkImageView		color_image_view;
+		VkDescriptorSet color_descriptor;
+		VkImage			depth_image;
+		VkImageView		depth_image_view;
+		VkDescriptorSet depth_descriptor;
+		qboolean		valid;			// a frame has been copied since the images were made
+		const void		*world;			// the map it showed
+		float			clip[16];		// its projection * view (column-major, y flipped)
+	} ssr;
+
 	// motion blur: per-pixel velocity, its largest value per tile and per 3x3 tiles,
 	// the blurred picture, and the passes that make them (see vk_motionblur.cpp)
 	struct vkMotionBlurImage_t {
@@ -1192,6 +1206,7 @@ typedef struct {
 	qboolean refractionActive;
 	qboolean ssaoActive;
 	qboolean motionBlurActive;
+	qboolean ssrActive;			// DevoJK: screen-space reflections (see vk_ssr_capture)
 
 	qboolean	offscreenRender;
 	qboolean	windowAdjusted;
@@ -1505,6 +1520,7 @@ void		vk_ssao_blend( void );
 
 // motion blur
 void		vk_motion_blur( void );
+void		vk_ssr_capture( void );
 
 // debug
 void		vk_set_object_name( uint64_t obj, const char *objName, VkDebugReportObjectTypeEXT objType );

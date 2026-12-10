@@ -373,6 +373,17 @@ static void vk_update_camera_constants( const trRefdef_t *refdef, const viewParm
 	Com_Memcpy( uniform.viewOrigin, refdef->vieworg, sizeof( vec3_t) );
 	uniform.viewOrigin[3] = refdef->floatTime;
 
+	// DevoJK: screen-space reflections look into the last frame's picture (vk_ssr_capture):
+	// only in the player's own view of the same map - not while the cubemaps are taken, in
+	// a portal, a sky portal or a view without the map
+	if ( vk.ssrActive && vk.ssr.valid && vk.ssr.world == tr.world && tr.world
+		&& viewParms->targetCube == NULL && viewParms->portalView == PV_NONE
+		&& !( refdef->rdflags & ( RDF_NOWORLDMODEL | RDF_SKYBOXPORTAL ) ) ) {
+		Com_Memcpy( uniform.ssrPrevClip, vk.ssr.clip, sizeof( vk.ssr.clip ) );
+		uniform.ssrParams[0] = 1.0f;
+		uniform.ssrParams[1] = Com_Clamp( 0.0f, 2.0f, r_devoSSR->value );
+	}
+
 	/*
 	const float* p = viewParms->projectionMatrix;
 	float proj[16];
@@ -1464,6 +1475,11 @@ static void vk_postfx_pass(void)
 
 	// ~sunny, transition to z-prepass later
 	vk_depth_extract( glConfig.vidWidth, glConfig.vidHeight );
+
+	// DevoJK: this frame's picture and depth, for the next frame's screen-space
+	// reflections (before the SSAO and the motion blur change the picture)
+	if ( mainView )
+		vk_ssr_capture();
 
 	// extract
 #ifdef USE_VK_SSAO

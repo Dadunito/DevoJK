@@ -132,9 +132,147 @@ layout (constant_id = 9) const float identity_color = 1.0;
 	layout (set = VK_DESC_PBR_CUBEMAP,	binding = 0) uniform samplerCube env_texture;
 	layout (set = VK_DESC_PBR_DELUXE,	binding = 0) uniform sampler2D deluxe_texture;
 	layout (set = VK_DESC_DEVO_MASK,	binding = 0) uniform sampler2D devo_mask_texture;	// DevoGI lamp shadow masks
+	layout (set = VK_DESC_DEVO_SSR_COLOR,	binding = 0) uniform sampler2D devo_ssr_color;	// DevoJK: last frame's picture
+	layout (set = VK_DESC_DEVO_SSR_DEPTH,	binding = 0) uniform sampler2D devo_ssr_depth;	// DevoJK: last frame's eye depth (0 = sky)
 
 	//layout(set = 10, binding = 0) uniform samplerCube irradiance_texture;
 	#include "common/pbr.glsl"
+
+	/*
+	DevoJK: screen-space reflection (see vk_ssr_capture). Follows the reflected ray R from
+	the world spot wp through the last frame's picture: where the ray goes behind what
+	that picture showed, it has hit that thing - the reflection is the colour there.
+	rgb = that colour, a = how much to trust it (0: keep the cubemap's reflection).
+
+	The ray is walked across the screen, not through the world: both ends are put on the
+	last frame's screen (the far end cut back to stay in front of the camera, then to the
+	screen's border) and the line between them is walked in up to 48 even steps, at most
+	one per pixel, with the depth along it kept perspective-correct. Steps that grew
+	through the world skipped thin lamps at a grazing angle (gaps far away, a floor's
+	reflection breaking into steps where neighbouring pixels landed on different steps);
+	even steps on the screen give neighbours the same chances.
+
+	A step that lands behind something checks how far behind: close (within the depth
+	the step itself covers and a little more) is a hit, refined by halving six times; far
+	behind means the ray only passed behind something thin (a railing, a player, the lip
+	of a ledge) and the walk goes on - giving up there left holes in the reflection. The
+	sky (depth 0) is never hit: the cubemap shows it.
+
+	It fades out right at the screen's edges (what lies beyond is not on the copy) and
+	with roughness (the cubemap's blurred levels give a rough floor's blur). On a slightly
+	rough floor the colour is taken from a small disc around the spot, as wide as the
+	roughness spreads the reflection at that distance.
+	*/
+	vec4 DevoSSR( vec3 wp, vec3 R, float roughness )
+	{
+		if ( u_camera.ssrParams.x < 0.5 || u_global.devoSSR.x < 0.5 || roughness > 0.8 )
+			return vec4( 0.0 );
+
+		// both ends on the last frame's screen: the start, and the end up to 3000 units away
+		// (sooner if the ray heads back past the camera - cut 2 units in front of it)
+		vec4 c0 = u_camera.ssrPrevClip * vec4( wp, 1.0 );
+		vec4 cR = u_camera.ssrPrevClip * vec4( R, 0.0 );
+		if ( c0.w <= 1.0 )
+			return vec4( 0.0 );
+		float L = 3000.0;
+		if ( cR.w < 0.0 )
+			L = min( L, ( c0.w - 2.0 ) / -cR.w );
+		vec4 c1 = c0 + cR * L;
+		float k0 = 1.0 / c0.w, k1 = 1.0 / c1.w;	// 1 / eye depth: straight along the screen
+		vec2 uv0 = c0.xy * k0 * 0.5 + 0.5;
+		vec2 d = c1.xy * k1 * 0.5 + 0.5 - uv0;
+
+		// (a spot that was off the last frame's screen - just turned into view - has nothing
+		// to walk from; and with no start on the screen the cut below would run backwards)
+		if ( any( lessThan( uv0, vec2( 0.0 ) ) ) || any( greaterThan( uv0, vec2( 1.0 ) ) ) )
+			return vec4( 0.0 );
+
+		// stop where the line leaves the screen: nothing beyond to find
+		float fEnd = 1.0;
+		if ( d.x > 1e-6 )  fEnd = min( fEnd, ( 1.0 - uv0.x ) / d.x );
+		if ( d.x < -1e-6 ) fEnd = min( fEnd, -uv0.x / d.x );
+		if ( d.y > 1e-6 )  fEnd = min( fEnd, ( 1.0 - uv0.y ) / d.y );
+		if ( d.y < -1e-6 ) fEnd = min( fEnd, -uv0.y / d.y );
+
+		vec2 res = vec2( textureSize( devo_ssr_depth, 0 ) );
+		float pixels = length( d * fEnd * res );
+		if ( !( fEnd > 0.0 ) || !( pixels >= 2.0 ) )
+			return vec4( 0.0 );
+		float df = fEnd / min( 48.0, pixels );
+
+		// (counted in whole steps, never more than 48: a loop over the float itself never
+		// ended when the step came out backwards, and stalled the graphics card)
+		float fPrev = 0.0, zPrev = c0.w, fHit = -1.0;
+		for ( int i = 1; i <= 48; i++ ) {
+			float f = df * float( i );
+			if ( f > fEnd + 1e-5 )
+				break;
+			float z = 1.0 / mix( k0, k1, f );
+			float scene = textureLod( devo_ssr_depth, uv0 + d * f, 0.0 ).r;
+			if ( scene > 0.0 && z > scene ) {
+				// behind what the screen showed - close enough behind to have met it?
+				float thick = max( 10.0, scene * 0.03 ) + abs( z - zPrev );
+				if ( z - scene < thick ) {
+					float lo = fPrev, hi = f;
+					for ( int j = 0; j < 6; j++ ) {
+						float mid = 0.5 * ( lo + hi );
+						float zm = 1.0 / mix( k0, k1, mid );
+						float dm = textureLod( devo_ssr_depth, uv0 + d * mid, 0.0 ).r;
+						if ( dm > 0.0 && zm > dm )
+							hi = mid;
+						else
+							lo = mid;
+					}
+					fHit = hi;
+					break;
+				}
+				// (far behind: it only passed behind something thin - walk on)
+			}
+			fPrev = f;
+			zPrev = z;
+		}
+		if ( fHit < 0.0 )
+			return vec4( 0.0 );
+
+		vec2 uv = uv0 + d * fHit;
+		vec3 h = vec3( uv, 1.0 / mix( k0, k1, fHit ) );
+		// how far along the ray (in world units) the hit lies, for the blur's width
+		float tHit = L * fHit * k1 / mix( k0, k1, fHit );
+
+		// the colour there; slightly rough surfaces spread it over a small disc: 12 samples
+		// on a sunflower spiral, the outer ones weighing less, so the spread is a soft blur
+		// (five samples in a plus showed as faint V-shaped copies beside each lamp's
+		// reflection). Half as wide as tall: a floor's blur runs mostly away from the eye.
+		vec3 colour = textureLod( devo_ssr_color, uv, 0.0 ).rgb;
+		float spread = roughness * roughness * tHit / max( h.z, 1.0 ) * 0.5;
+		spread = min( spread, 0.02 );
+		if ( spread > 0.0015 ) {
+			float weights = 1.0;
+			for ( int k = 0; k < 12; k++ ) {
+				float r = sqrt( ( float( k ) + 0.5 ) / 12.0 );
+				float a = float( k ) * 2.39996323;
+				vec2 o = vec2( cos( a ) * 0.5, sin( a ) ) * r * spread;
+				float w = 1.0 - 0.7 * r * r;
+				colour += textureLod( devo_ssr_color, uv + o, 0.0 ).rgb * w;
+				weights += w;
+			}
+			colour /= weights;
+		}
+
+		// (only the last half percent of the screen at the sides and 2% at the top and
+		// bottom: a lamp right at the edge still shows on the copy, and a floor's reflection
+		// lies straight below its lamp, so it is rarely the sides that run out. Over 8% of
+		// the screen the lamps along the left edge had no reflection at all, and over 2%
+		// the lamp nearest the right edge lost its reflection or had it cut off.)
+		vec2 edge = min( uv, 1.0 - uv );
+		float trust = smoothstep( 0.0, 0.005, edge.x ) * smoothstep( 0.0, 0.02, edge.y );
+		trust *= 1.0 - smoothstep( 0.45, 0.8, roughness );
+		// (no fade for rays heading back towards the camera: looking down at the floor near
+		// the feet, the reflected ray points steeply up and back, and such a fade left the
+		// floor without reflections for a stretch in front of the player; a ray that really
+		// goes behind the camera is stopped in the loop above)
+		return vec4( colour, trust );
+	}
 
 	// DevoGI: where one band of the lamp mask image (see R_DevoGI_MaskBands) holds lightmap
 	// coordinates uv - each lookup stays half a pixel inside its band, so bands never blend
@@ -791,7 +929,34 @@ void main() {
 		if ( env_texture_set > -1 && !devoGlassDone && ( int( u_lights.devo_far.z ) & 4 ) == 0 ) {
 			// (an eighth stronger than the plain cubemap: polished floors and metals read as
 			// shiny under the baked light's dimming below)
-			vec3 ibl = CalcIBLContribution( roughness, N, E, NE, specular.rgb * AO ) * 1.125;
+			vec3 ibl;
+			if ( u_global.devoCube.w > 0.0 ) {
+				// DevoJK: the cubemap is a photo from one spot. Looked up along the reflected
+				// ray alone it acts as if the room were endlessly far away, so a lamp's
+				// reflection lands skewed and slides as the player moves. As in rend2, the
+				// room is taken to lie a set distance away instead (devoCube.w): the cubemap
+				// is looked at, from where it was photographed, towards the point that far
+				// along the reflected ray. Lamps at about that distance reflect right under
+				// themselves; nearer and farther ones are a little off, smoothly - nothing
+				// here can streak, step or break at the screen's edges.
+				vec3 dir = reflect( -E, N ) * u_global.devoCube.w
+					+ ( u_camera.viewOrigin.xyz - var_ViewDir.xyz ) - u_global.devoCube.xyz;
+				dir.y *= -1.0;
+				vec2 envBRDF = texture( brdflut_texture, vec2( NE, 1.0 - roughness ) ).rg;
+				ibl = textureLod( env_texture, dir, roughness * 6.0 ).rgb
+					* ( specular.rgb * AO * envBRDF.x + envBRDF.y ) * 1.125;
+			} else
+				ibl = CalcIBLContribution( roughness, N, E, NE, specular.rgb * AO ) * 1.125;
+			// DevoJK: what the screen itself shows in the reflected direction (see DevoSSR),
+			// weighed like the cubemap's colour; it replaces the cubemap's reflection below,
+			// once the cubemap has been dimmed to the light at this spot - the screen's own
+			// picture is already lit as it really is
+			vec4 devoSsr = DevoSSR( u_camera.viewOrigin.xyz - var_ViewDir.xyz, reflect( -E, N ), roughness );
+			vec3 devoSsrIbl = vec3( 0.0 );
+			if ( devoSsr.a > 0.0 ) {
+				vec2 envBRDF = texture( brdflut_texture, vec2( NE, 1.0 - roughness ) ).rg;
+				devoSsrIbl = devoSsr.rgb * ( specular.rgb * AO * envBRDF.x + envBRDF.y ) * u_camera.ssrParams.y;
+			}
 			// DevoJK: on the map, the baked light lies over everything, reflections included.
 			// The room's reflection (the cubemap) was taken somewhere else, in other light:
 			// added as it is, a metal floor in deep shadow shone as if lit, with a hard edge
@@ -819,6 +984,19 @@ void main() {
 				#endif
 			}
 			#endif
+			// DevoJK: where the screen showed what the reflected ray meets, its colour stands
+			// in for the cubemap's (see DevoSSR above)
+			ibl = mix( ibl, devoSsrIbl, devoSsr.a );
+			// (test switches: 131072 = the screen-space reflections alone, no cubemap under
+			// them; 262144 = how much each spot trusts them, green full, red none, blue for
+			// surfaces that don't try)
+			if ( ( int( u_lights.devo_far.z ) & 131072 ) != 0 && u_camera.ssrParams.x > 0.5 )
+				ibl = devoSsrIbl;
+			if ( ( int( u_lights.devo_far.z ) & 262144 ) != 0 ) {
+				out_color.rgb = u_global.devoSSR.x > 0.5 && u_camera.ssrParams.x > 0.5
+					? mix( vec3( 1.0, 0.0, 0.0 ), vec3( 0.0, 1.0, 0.0 ), devoSsr.a ) : vec3( 0.0, 0.0, 1.0 );
+				ibl = vec3( 0.0 );
+			}
 			// DevoJK: see-through materials (glass: a faint colour stage, alpha well below 1)
 			// reflect at full strength - only their own colour is faint. Added to the colour
 			// and blended like it, the reflection faded with the transparency and the glass

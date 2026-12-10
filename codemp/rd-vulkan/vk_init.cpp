@@ -588,9 +588,16 @@ void vk_initialize( void )
 	if ( r_motionBlur->integer && vk.fboActive )
 		vk.motionBlurActive = qtrue;
 
+	// DevoJK: screen-space reflections (the framebuffer path too: they copy the main
+	// colour buffer; and they add to the cubemap reflections, so they need those)
+#ifdef VK_CUBEMAP
+	if ( r_devoSSR->value > 0.0f && vk.fboActive && vk.cubemapActive )
+		vk.ssrActive = qtrue;
+#endif
+
 	// enable/disable depth extraction for optional postfx
 	// ~sunny, replace with z-prepass later
-	if (vk.ssaoActive || vk.motionBlurActive)
+	if (vk.ssaoActive || vk.motionBlurActive || vk.ssrActive)
 	{
 		vk.depth.extract.enabled = qtrue;
 	}

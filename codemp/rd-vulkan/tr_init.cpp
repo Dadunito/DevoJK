@@ -242,6 +242,8 @@ cvar_t	*r_ssao_bias;
 cvar_t	*r_ssao_falloff;
 #endif
 cvar_t	*r_motionBlur;
+cvar_t	*r_devoSSR;
+cvar_t	*r_devoCubeRadius;
 cvar_t	*r_motionBlurShutter;
 cvar_t	*r_motionBlurSamples;
 cvar_t	*r_motionBlurRadius;
@@ -1042,6 +1044,8 @@ void R_Register( void )
 	r_ssao_falloff						= ri.Cvar_Get("r_ssao_falloff",						 "0.08",					CVAR_ARCHIVE, "" );
 #endif
 	r_motionBlur						= ri.Cvar_Get("r_motionBlur",						"0",						CVAR_ARCHIVE | CVAR_LATCH, "Motion blur of the 3D view: each pixel is blurred along its own motion on screen (camera, players and NPCs), the HUD stays sharp (0 = off, 1 = on)" );
+	r_devoSSR							= ri.Cvar_Get("r_devoSSR",							"0",						CVAR_ARCHIVE | CVAR_LATCH, "Screen-space reflections: shiny floors and walls reflect what is on screen, so a lamp's reflection lies right under the lamp; what the screen doesn't show still comes from the room's cubemap (0 = off: cubemaps only, 1 = on; values up to 2 make them stronger)" );
+	r_devoCubeRadius					= ri.Cvar_Get("r_devoCubeRadius",					"1000",						CVAR_ARCHIVE, "How far away the room's reflection (cubemap) is taken to be from where it was photographed, in map units: a lamp at about that distance reflects right under itself, nearer and farther ones a little off (0 = endlessly far, as in 0.1.55)" );
 	r_motionBlurShutter					= ri.Cvar_Get("r_motionBlurShutter",				"8",						CVAR_ARCHIVE, "Motion blur length: the motion during this many milliseconds, the same at any frame rate (8 is about a half-open shutter at 60 fps)" );
 	r_motionBlurSamples					= ri.Cvar_Get("r_motionBlurSamples",				"12",						CVAR_ARCHIVE, "Motion blur samples per pixel, 4 to 32: more is smoother and slower" );
 	r_motionBlurRadius					= ri.Cvar_Get("r_motionBlurRadius",					"48",						CVAR_ARCHIVE | CVAR_LATCH, "Longest motion blur in pixels at 1080p (scaled with the resolution), 8 to 64" );

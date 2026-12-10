@@ -737,6 +737,26 @@ void vk_update_attachment_descriptors( void ) {
 			qvkUpdateDescriptorSets( vk.device, 1, &desc, 0, NULL );
 		}
 #endif
+		// DevoJK: screen-space reflections - the picture blended between pixels (a
+		// reflection seldom lands on a pixel's centre), the depth read pixel by pixel
+		if ( vk.ssrActive )
+		{
+			sd.gl_mag_filter = sd.gl_min_filter = GL_LINEAR;
+			sd.max_lod_1_0 = qtrue;
+			sd.noAnisotropy = qtrue;
+			info.sampler = vk_find_sampler( &sd );
+			info.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+			info.imageView = vk.ssr.color_image_view;
+			desc.dstSet = vk.ssr.color_descriptor;
+			qvkUpdateDescriptorSets( vk.device, 1, &desc, 0, NULL );
+
+			sd.gl_mag_filter = sd.gl_min_filter = GL_NEAREST;
+			info.sampler = vk_find_sampler( &sd );
+			info.imageView = vk.ssr.depth_image_view;
+			desc.dstSet = vk.ssr.depth_descriptor;
+			qvkUpdateDescriptorSets( vk.device, 1, &desc, 0, NULL );
+		}
+
 		// motion blur (all read with texelFetch)
 		if ( vk.motionBlurActive )
 		{
@@ -870,6 +890,11 @@ void vk_init_descriptors( void ) {
 			VK_CHECK( qvkAllocateDescriptorSets( vk.device, &alloc, &vk.ssao.blur.descriptor ) );
 		}
 #endif
+		// DevoJK: screen-space reflections
+		if ( vk.ssrActive ) {
+			VK_CHECK( qvkAllocateDescriptorSets( vk.device, &alloc, &vk.ssr.color_descriptor ) );
+			VK_CHECK( qvkAllocateDescriptorSets( vk.device, &alloc, &vk.ssr.depth_descriptor ) );
+		}
 		// motion blur
 		if ( vk.motionBlurActive ) {
 			VK_CHECK( qvkAllocateDescriptorSets( vk.device, &alloc, &vk.motionBlur.velocity.descriptor ) );
@@ -3061,8 +3086,17 @@ void RB_StageIteratorGeneric( void )
 
 			if ( !has_cubemap || backEnd.viewParms.targetCube != nullptr )
 				vk_update_descriptor( VK_DESC_PBR_CUBEMAP, tr.emptyCubemap->descriptor_set );
-			else 	
+			else {
 				vk_update_descriptor( VK_DESC_PBR_CUBEMAP, tr.cubemaps[tess.cubemapIndex-1].prefiltered_image->descriptor_set );
+				// DevoJK: where the cubemap was photographed and how far away its room is taken
+				// to be, so the shader can look at the reflection from there (see gen_frag).
+				// Map surfaces only: the shader needs the spot in world space, which a moving
+				// model's surfaces don't give - they keep the plain look-up.
+				if ( backEnd.currentEntity == &tr.worldEntity && r_devoCubeRadius->value > 0.0f ) {
+					VectorCopy( tr.cubemaps[tess.cubemapIndex-1].origin, uniform_global.devoCube );
+					uniform_global.devoCube[3] = r_devoCubeRadius->value;
+				}
+			}
 		
 			if ( def.vk_light_flags & LIGHTDEF_USE_LIGHTMAP && def.vk_pbr_flags & PBR_HAS_DELUXEMAP )
 				vk_update_descriptor(  VK_DESC_PBR_DELUXE, pStage->bundle[1].deluxeMap->descriptor_set );
@@ -3077,6 +3111,21 @@ void RB_StageIteratorGeneric( void )
 				vk_update_descriptor(  VK_DESC_DEVO_MASK, pStage->bundle[1].image[0]->devoMask->descriptor_set );
 			else
 				vk_update_descriptor(  VK_DESC_DEVO_MASK, tr.whiteImage->descriptor_set );
+
+			// DevoJK: the last frame's picture and depth for screen-space reflections (see
+			// vk_ssr_capture); white stand-ins without them - the camera's ssrParams.x then
+			// tells the shader not to look
+			if ( vk.ssrActive ) {
+				vk_update_descriptor( VK_DESC_DEVO_SSR_COLOR, vk.ssr.color_descriptor );
+				vk_update_descriptor( VK_DESC_DEVO_SSR_DEPTH, vk.ssr.depth_descriptor );
+			} else {
+				vk_update_descriptor( VK_DESC_DEVO_SSR_COLOR, tr.whiteImage->descriptor_set );
+				vk_update_descriptor( VK_DESC_DEVO_SSR_DEPTH, tr.whiteImage->descriptor_set );
+			}
+			// (the map's own surfaces only: the shader puts the spot back into the world
+			// from the view direction, which is in the model's own space on a moving model)
+			if ( backEnd.currentEntity == &tr.worldEntity )
+				uniform_global.devoSSR[0] = 1.0f;
 		}
 
 		Vk_Depth_Range depthRange = tess.depthRange;

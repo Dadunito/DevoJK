@@ -40,8 +40,10 @@
 #define VK_DESC_PBR_CUBEMAP				8
 #define VK_DESC_PBR_DELUXE				9
 #define VK_DESC_DEVO_MASK				10	// DevoJK: DevoGI lamp shadow masks of the lightmap
-//#define VK_DESC_PBR_IRRADIANCE		11
-#define VK_DESC_COUNT					11	// use 12 for irradiance testing
+#define VK_DESC_DEVO_SSR_COLOR			11	// DevoJK: the last frame's picture, for screen-space reflections
+#define VK_DESC_DEVO_SSR_DEPTH			12	// DevoJK: the last frame's eye depth, for screen-space reflections
+//#define VK_DESC_PBR_IRRADIANCE		13
+#define VK_DESC_COUNT					13	// use 14 for irradiance testing
 #else
 #define VK_DESC_COUNT					5
 #endif
@@ -129,8 +131,14 @@ STRUCT(
 , vkUniformBones_t)
 
 // camera
+// DevoJK: ssrPrevClip takes a point in the world to where it was on the last frame's
+// screen (that frame's projection * view, y flipped as the pipelines draw it); ssrParams.x
+// is 1 when this view may use screen-space reflections (the player's own view, with a
+// last frame of the same map to look into), y = how strong they are (r_devoSSR)
 STRUCT(
     VEC4( viewOrigin )
+    MAT4( ssrPrevClip )
+    VEC4( ssrParams )
 , vkUniformCamera_t)
 
 // fog
@@ -224,6 +232,12 @@ STRUCT (
         PAD3                ( pad0 )
 		VEC4				( specularScale )
 		VEC4				( normalScale )
+		// DevoJK: x = 1 for the map's own surfaces, which may use screen-space reflections
+		// (the shader needs the spot in world space, which a moving model doesn't give)
+		VEC4				( devoSSR )
+		// DevoJK: where this surface's cubemap was photographed (xyz) and how far away the
+		// room it shows is taken to be (w, r_devoCubeRadius; 0 = endlessly far)
+		VEC4				( devoCube )
     , vkUniformGlobal_t )
 
     #undef TCMOD_T

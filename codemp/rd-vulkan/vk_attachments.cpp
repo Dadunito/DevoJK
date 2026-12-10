@@ -426,8 +426,8 @@ void vk_create_attachments( void )
 
     // depth
     {
-	    const qboolean allowSampled = (vk.ssaoActive || vk.motionBlurActive) ? qtrue : qfalse;
-	    const qboolean allowTransient = (vk.fboActive && ( vk.bloomActive || vk.dglowActive || vk.ssaoActive || vk.motionBlurActive)) ? qfalse : qtrue;
+	    const qboolean allowSampled = (vk.ssaoActive || vk.motionBlurActive || vk.ssrActive) ? qtrue : qfalse;
+	    const qboolean allowTransient = (vk.fboActive && ( vk.bloomActive || vk.dglowActive || vk.ssaoActive || vk.motionBlurActive || vk.ssrActive)) ? qfalse : qtrue;
 
         create_depth_attachment( glConfig.vidWidth, glConfig.vidHeight, (VkSampleCountFlagBits)vkSamples,
             &vk.depth.image, &vk.depth.image_view, allowTransient, allowSampled );
@@ -437,7 +437,8 @@ void vk_create_attachments( void )
     // depth extract
     if ( vk.depth.extract.enabled )
     {
-        create_color_attachment( glConfig.vidWidth, glConfig.vidHeight, VK_SAMPLE_COUNT_1_BIT, VK_FORMAT_R32_SFLOAT, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, 
+        // (DevoJK: copied from as well, for the screen-space reflections)
+        create_color_attachment( glConfig.vidWidth, glConfig.vidHeight, VK_SAMPLE_COUNT_1_BIT, VK_FORMAT_R32_SFLOAT, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT, 
             &vk.depth.extract.image, &vk.depth.extract.image_view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, qfalse, 0 );
     }
 
@@ -463,6 +464,18 @@ void vk_create_attachments( void )
                 &vk.ssao.blur.image, &vk.ssao.blur.image_view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, qfalse, 0 );
         }
     #endif
+
+    // DevoJK: screen-space reflections - copies of the last frame's picture and eye depth
+    // (see vk_ssr_capture)
+    if ( vk.ssrActive )
+    {
+        const VkImageUsageFlags ssrUsage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+        create_color_attachment( glConfig.vidWidth, glConfig.vidHeight, VK_SAMPLE_COUNT_1_BIT, vk.color_format, ssrUsage,
+            &vk.ssr.color_image, &vk.ssr.color_image_view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, qfalse, 0 );
+        create_color_attachment( glConfig.vidWidth, glConfig.vidHeight, VK_SAMPLE_COUNT_1_BIT, VK_FORMAT_R32_SFLOAT, ssrUsage,
+            &vk.ssr.depth_image, &vk.ssr.depth_image_view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, qfalse, 0 );
+        vk.ssr.valid = qfalse;
+    }
 
     // motion blur: velocity, its tiles and their neighbourhoods, and the blurred picture
     if ( vk.motionBlurActive )
@@ -664,6 +677,9 @@ void vk_destroy_attachments( void )
         vk_destroy_image( &vk.ssao.blur.image, &vk.ssao.blur.image_view );
     }
 #endif
+    vk_destroy_image( &vk.ssr.color_image, &vk.ssr.color_image_view );
+    vk_destroy_image( &vk.ssr.depth_image, &vk.ssr.depth_image_view );
+    vk.ssr.valid = qfalse;
     vk_destroy_image( &vk.motionBlur.velocity.image, &vk.motionBlur.velocity.image_view );
     vk_destroy_image( &vk.motionBlur.tile.image, &vk.motionBlur.tile.image_view );
     vk_destroy_image( &vk.motionBlur.neighbor.image, &vk.motionBlur.neighbor.image_view );

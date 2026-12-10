@@ -2147,6 +2147,8 @@ extern cvar_t	*r_ssao_bias;
 extern cvar_t	*r_ssao_falloff;
 #endif
 extern cvar_t	*r_motionBlur;
+extern cvar_t	*r_devoSSR;
+extern cvar_t	*r_devoCubeRadius;
 extern cvar_t	*r_motionBlurShutter;
 extern cvar_t	*r_motionBlurSamples;
 extern cvar_t	*r_motionBlurRadius;

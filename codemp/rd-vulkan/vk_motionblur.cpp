@@ -393,3 +393,59 @@ void vk_motion_blur( void )
 	MB_RestoreState();
 	vk_devo_profile_mark( profPrev );
 }
+
+/*
+DevoJK: screen-space reflections, the copy they look into.
+
+A shiny floor reflects what is really in the room: a lamp on the wall shows right under
+the lamp, and the reflection stays put as the camera moves. The cubemaps can't give that -
+each is one picture of the room taken from one spot, and moved to any other spot it lands
+skewed and stretched (on duel2's walkway the lamps' reflections slid across the floor).
+The screen itself knows where everything is: each pixel's colour and its depth. So once
+the world is drawn, its picture and its eye depth are copied here; on the next frame the
+shiny surfaces follow their reflected ray through that copy (DevoSSR in gen_frag) and take
+the colour where the ray goes behind what the screen showed. Where the screen didn't show
+it - off the edges, behind the camera, hidden - the cubemap's reflection stays.
+
+Last frame's picture, not this frame's: this frame is still being drawn while the shiny
+surfaces need it. The camera of that frame is kept with it, so every point is looked up
+where it was then; one frame late is too short to see.
+
+Called from vk_postfx_pass for the player's own view, outside any render pass (the main
+pass and the depth extraction have just ended).
+*/
+static void SSR_Copy( VkCommandBuffer cb, VkImage from, VkImage to )
+{
+	VkImageCopy region;
+	Com_Memset( &region, 0, sizeof( region ) );
+	region.srcSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+	region.srcSubresource.layerCount = 1;
+	region.dstSubresource = region.srcSubresource;
+	region.extent.width = glConfig.vidWidth;
+	region.extent.height = glConfig.vidHeight;
+	region.extent.depth = 1;
+
+	// (both are read by shaders the rest of the time)
+	vk_record_image_layout_transition( cb, from, VK_IMAGE_ASPECT_COLOR_BIT,
+		VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, 0, 0 );
+	vk_record_image_layout_transition( cb, to, VK_IMAGE_ASPECT_COLOR_BIT,
+		VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0, 0 );
+	qvkCmdCopyImage( cb, from, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, to, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region );
+	vk_record_image_layout_transition( cb, from, VK_IMAGE_ASPECT_COLOR_BIT,
+		VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, 0, 0 );
+	vk_record_image_layout_transition( cb, to, VK_IMAGE_ASPECT_COLOR_BIT,
+		VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, 0, 0 );
+}
+
+void vk_ssr_capture( void )
+{
+	if ( !vk.ssrActive || !vk.ssr.color_image || !vk.ssr.depth_image )
+		return;
+
+	SSR_Copy( vk.cmd->command_buffer, vk.color_image, vk.ssr.color_image );
+	SSR_Copy( vk.cmd->command_buffer, vk.depth.extract.image, vk.ssr.depth_image );
+
+	MB_CurrentClip( vk.ssr.clip );
+	vk.ssr.world = tr.world;
+	vk.ssr.valid = qtrue;
+}
