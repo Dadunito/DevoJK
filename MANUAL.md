@@ -63,6 +63,8 @@ The computer doesn't go to sleep while a bake runs. Under **Settings**:
 * **Close to tray**: closing the window keeps the bake running in the notification area.
 * **Go to sleep after the bake is finished**: when the bake is done, a small window counts down 30 seconds and then puts the computer to sleep. **Cancel** (or Esc) keeps it awake, **Sleep now** doesn't wait.
 
+**Guess missing lights** (off every time the tool starts): for old maps made before DevoJK. Where a map comes out clearly darker than the original, because the original compile removed its light entities, it adds one or two big, dim filler lights per room, never out in the sun or under the sky. Maps lit for DevoJK don't need it. The game's own bake does this by default (`r_devoGI_guessLights`).
+
 Rend2 maps show up in the list as **Rend2 map, \*.HDR and \*.RAW detected, not recommended to bake**, and **All** skips them. The game keeps their own lighting either way.
 
 ### Texture packs
@@ -104,7 +106,7 @@ On the DevoGI page:
 
 ## Motion blur
 
-On the DevoGI page, below the saber settings. Off by default.
+On the DevoGI page, below the saber settings. Off by default. It works with DevoGI off too, so the on/off switch is also in **Setup → More Video** (main menu) and **Setup → Video** (in-game menu); clicking it there restarts the video.
 
 * **Motion blur** `r_motionBlur`: blurs the 3D view along each pixel's motion on screen. The HUD and your first-person weapon stay sharp. Takes effect after Apply.
 * **Camera blur** `r_motionBlurCamera`: blur from moving and turning the view (0.5).
@@ -113,6 +115,17 @@ On the DevoGI page, below the saber settings. Off by default.
 * **Longest blur** `r_motionBlurRadius`: the longest blur in pixels at 1080p (48). Higher allows longer streaks on fast characters. Takes effect after Apply.
 
 The blur is as long as the motion during `r_motionBlurShutter` milliseconds (8), so it looks the same at any frame rate. `r_motionBlurSamples` (12) sets how smooth it is.
+
+## Brightness and glow
+
+The picture is drawn in a floating-point colour buffer (`r_hdr 1`), so light brighter than white is kept until the very end instead of being cut flat.
+
+* **Bloom strength** `r_bloom_intensity` (DJK Settings, Vulkan page): how strongly bright surfaces glow, 0.06 by default (0.01 to 0.25). The glow keeps the colour of what it comes from, never turns white and never pushes anything past white: sunlit sand glows warm with a fine edge. Changes show at once.
+* **Highlight roll-off** `r_devoToneKnee`: where a soft shoulder starts for the brightest parts of the picture, as a share of white (0.9 by default, 1 = off). Brightness above it bends gently towards white instead of clipping. Changes show at once.
+
+## Switching DevoGI off and on
+
+Besides the DJK Settings, **Global Illumination** sits in **Setup → Video** (main menu) and **Setup → Lighting** (in-game menu). Off shows each map's original lighting; clicking it restarts the video.
 
 ## All DevoJK settings
 
@@ -142,9 +155,12 @@ For the console or an autoexec.
 | `r_devoGI_sunShadow` | 1 | Live sun shadows (high spec) |
 | `r_devoGI_lowShadows` | 1 | Low spec: players and NPCs cast soft real-time shadows from the sun and nearby light sources; everything else stays baked. Light sources need a bake made with this version |
 | `r_devoGI_sunStrength` | 1 | Brightness of the live sun (high spec), no rebake needed |
-| `r_bloom_intensity` | 0.03 | With bloom on: how strongly bright spots glow (0.005 subtle, 0.08 very strong) |
+| `r_bloom_intensity` | 0.06 | With bloom on: how strongly bright surfaces glow, in their own colour (0.01 subtle, 0.25 very strong) |
+| `r_devoToneKnee` | 0.9 | Highlight roll-off: where the soft shoulder for the brightest parts starts, 1 = off |
+| `r_devoGI_guessLights` | 1 | In-game bake: one or two dim filler lights per room where an old map came out much darker than the original |
 | `r_devoGI_sunShadowSize` | 2048 | Sun shadow detail |
-| `r_devoGI_sunShadowRange` / `...RangeFar` | 768 / 4096 | Reach of the sharp and the coarse sun shadows |
+| `r_devoGI_sunShadowRange` / `...RangeFar` | 1024 / 4096 | Reach of the sharp and the coarse sun shadows |
+| `r_devoGI_sunShadowFar` | 0 | Distant live sun shadows: a second, coarser sun shadow map beyond the sharp one (off: baked sun shadows further out, one sun view less per frame) |
 | `r_devoGI_lampShadows` | 4 | Lights close to you that throw moving shadows, 0 to 4 |
 | `r_devoGI_lampShadowSize` | 512 | Their shadow detail |
 | `r_devoGI_lampShadowRange` | 4096 | How close a light must be |

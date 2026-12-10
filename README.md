@@ -3,9 +3,33 @@ DevoJK is a Jedi Knight: Jedi Academy multiplayer client by **Devoted**. It's bu
 
 Its heart is **DevoGI**, a new ray-traced lighting system.
 
-> **Status:** 0.1.54. Things may still change; feedback is very welcome under [issues](https://github.com/Dadunito/DevoJK/issues).
+> **Status:** 0.1.55. Things may still change; feedback is very welcome under [issues](https://github.com/Dadunito/DevoJK/issues).
 
-## What's new in 0.1.54
+## What's new in 0.1.55
+* **Float colour buffer** (`r_hdr 1`): `R16G16B16A16_SFLOAT` instead of `R16G16B16A16_UNORM`, which clipped everything above 2x white. Light above white now survives to the final pass; the per-surface roll-off at 80% of white in the fragment shader is gone. Screenshots go through the final pass like the screen (gamma, overbright, roll-off) and half floats are decoded on the CPU where the GPU can't blit.
+* **Highlight roll-off** (`r_devoToneKnee`, default 0.9): one curve at the end of `gamma.frag` on the brightest channel, all channels scaled together: unchanged up to the knee, then an exponential shoulder towards 97% of white, so sunlit walls keep their texture instead of clipping flat. 1 = off.
+* **Bloom:**
+  * Blended as "screen" (`1 - (1 - a)(1 - b)`, dual-source blending in `bloom_screen.frag`; plain additive where the GPU lacks it), so the glow can never push anything past white.
+  * Bloom buffers are half float with the float colour buffer, so the glow carries the real over-white brightness. It keeps its source's hue (saturation x1.35), the fine blur levels weigh most (1.6 / 1.0 / 0.6 / 0.35) and it is capped at 0.95 of white.
+  * `r_bloom_intensity` default 0.06 (menu 0.01 to 0.25). Strength, threshold and extraction mode rebuild the post-process pipelines on change: live, no `vid_restart`.
+  * New extraction mode `r_bloom_threshold_mode 3`: only the light above the threshold blooms, with a soft knee.
+* **Dynamic glow fix:** a glow stage merged into the stage before it (the usual JA lamp: lightmap, texture, added glow) keeps glowing; the glow pass draws only its glow layer and no per-pixel lighting. Glow strength now scales from 0 with `r_DynamicGlowIntensity` (it was the value minus 1, so the default 0.8 gave no glow at all).
+* **Bake (bake version 55, rebake needed):**
+  * **Light floor:** worldspawn's `_minlight` is honoured as a soft fill of 0.7x its value where DevoGI's own light is 0, fading out (`floor * exp(-lit / floor)`) as the light grows. Corridors no lamp reaches are dim instead of black (28 original maps have a `_minlight`).
+  * **Light guesser** (`r_devoGI_guessLights`, default 1 in the game, off in Precompile unless **Guess missing lights** is ticked; `mapcompiler -guesslights`): where an old map relit by DevoGI comes out clearly darker than its original lightmaps (below 70% and at least 12 levels darker), because the original compile removed its light entities, the lamps are found where the grid's light directions cross, and at most 64 dim, very soft filler lights are added, 1 or 2 per room, never in the sun or under the sky. The exposure match is unchanged.
+  * **Island padding:** lightmap islands are padded by copying the nearest edge texel outwards over 8 passes (straight neighbours before diagonals) instead of averaging, like texture painters do it.
+  * **Wall-foot leaks:** downsampled bounce and light-direction maps average only real texels; surfaces packed tight against another one move to a padded spot of their own; buried texels take their light from the nearest neighbour with a clear line of sight; texels hidden behind walls keep no more light than the room side; contact shadows padded within +-2 texels.
+  * **Stable calibration:** lamp calibration samples are picked by a hash of world position instead of the texel index, so moving surfaces in the atlas no longer changes the brightness.
+* **Live sun shadows:** sharp range `r_devoGI_sunShadowRange` 768 -> 1024. The coarse second cascade is off by default (`r_devoGI_sunShadowFar 0`, one sun view less per frame): beyond the sharp range the baked sun shadow takes over. **Distant live sun shadows** in both DJK menus turns it back on.
+* **Menus:** **Global Illumination** on/off in Setup → Video (main menu) and Setup → Lighting (in-game menu); **Motion Blur** on/off in Setup → More Video (main menu) and Setup → Video (in-game menu), since it works with DevoGI off too. Bloom strength and highlight roll-off sliders on the DJK Vulkan page.
+* Bakes from 0.1.54 (v53) are rebuilt on first load, or prebake them with **Precompile Shaders**.
+
+| | |
+|---|---|
+| ![](docs/gallery/v0155_01.jpg) | ![](docs/gallery/v0155_02.jpg) |
+| ![](docs/gallery/v0155_03.jpg) | ![](docs/gallery/v0155_04.jpg) |
+
+## 0.1.54
 * **Motion blur** (`r_motionBlur`): per-pixel reconstruction filter after McGuire et al., "A Reconstruction Filter for Plausible Motion Blur" (I3D 2012), as five full-screen passes between the world and the HUD:
   * **Velocity:** each pixel's eye position is reconstructed from linear depth and reprojected with the previous frame's view-projection, giving the camera's share of the screen-space motion. Up to 32 moving ghoul2 models (players and NPCs, matched across frames by model instance) are passed as body and leg spheres with their own eye-space motion in a per-frame storage buffer; pixels inside a sphere are reprojected from the model's previous position, giving the model's share.
   * **Separate strengths:** camera (`r_motionBlurCamera`, default 0.5), other characters (`r_motionBlurCharacters`, default 3) and the player's own model in third person (`r_motionBlurPlayer`, default 0.1). The own model is tracked from frame to frame by distance and direction to the camera, so fast camera swings around it leave it sharp.
@@ -103,6 +127,7 @@ DevoJK only exists thanks to the people who brought Vulkan and incredible graphi
 * **[eternal](https://github.com/eternalcodes)**, for creating and maintaining EternalJK, and **[bucky](https://github.com/Bucky21659)** for contributing to it.
 * **[loda](https://github.com/videoP)**, for jaPRO and the client-side features EternalJK is built around.
 * **The [OpenJK](https://github.com/JACoders/OpenJK) team** (JACoders), including ensiform, Razish, xycaleth, eezstreet, mrwonko and many more, for years of engine fixes and improvements.
+* **anti2**, for the [Jedi Academy PBR Retexture](https://jkhub.org/files/file/4240-jedi-academy-pbr-retexture/), the recommended texture pack for DevoJK.
 * **redsaurus and [JKEnhanced](https://github.com/JKEnhanced/OpenJK)**, for SFX sabers.
 * **The [q3map2](https://github.com/isRyven/map-compiler) authors**, id Software, ydnar, the NetRadiant team, Aciz and ryven, whose compiler DevoQ3Map2 builds on.
 * **Raven Software and Activision**, for making Jedi Academy and releasing its source code.
@@ -112,6 +137,13 @@ DevoJK only exists thanks to the people who brought Vulkan and incredible graphi
 2. Copy the files into your Jedi Academy `GameData` folder. For Steam, that's `<Steam Folder>/steamapps/common/Jedi Academy/GameData/`.
 3. Run `eternaljk.x86_64.exe`. The Vulkan renderer is selected with `cl_renderer rd-vulkan`.
 4. Go to Setup → DevoJK and pick your **Performance mode**. The [manual](MANUAL.md) explains the rest.
+
+### Recommended: Jedi Academy PBR Retexture by anti2
+[Jedi Academy PBR Retexture](https://jkhub.org/files/file/4240-jedi-academy-pbr-retexture/) by **anti2** is the recommended texture pack for DevoJK. It gives most single-player and many multiplayer textures and models PBR materials (`.mtr`: base colour, roughness/metalness, normal and height maps), which DevoJK's live shading and the DevoGI bake both use. They are drawn by DevoJK's renderer, which improves on the Vulkan renderer [JKSunny](https://github.com/JKSunny/EternalJK) created.
+* **Download:** from [its JKHub page](https://jkhub.org/files/file/4240-jedi-academy-pbr-retexture/), or the `assets8_pbr*.pk3` files of the separate **PBR Retexture add-on** on the [releases page](https://github.com/Dadunito/DevoJK/releases). The add-on is version 0.8 of the pack, unchanged, only split into files under 2 GB for GitHub.
+* **Install:** put all `assets8_pbr*.pk3` files in `GameData/base`.
+* Its base colour textures replace the default ones and are made for PBR renderers: with the old renderer (`rd-eternaljk`) the game looks flat.
+* Used under its author's terms: free to use as is in non-commercial projects. Fixes to its shaders or textures go back to anti2, to keep the pack up to date. Please rate and comment on the JKHub page.
 
 ## For developers
 ### Building
