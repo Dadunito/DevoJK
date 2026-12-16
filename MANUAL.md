@@ -131,6 +131,17 @@ On the DevoGI page, above motion blur.
 * Glass shoots its own ray for every pixel, whatever the quality, and always keeps a faint grey body, so a pane never looks like an empty frame.
 * Players, NPCs and the map's own pieces all show in the reflections. Players and NPCs are rough shapes there, about their size and colour. Doors and lifts are not in the reflections yet.
 * The cubemaps are taken once when the map loads (256 pixels a side) and only fill in where the rays find nothing.
+* Reflections follow the material: they bend with its normal map, blur where it is rough, and fade in its dents, its AO and in shadow. With a PBR texture pack this shows most: worn metal and wood look like metal and wood, not like glass over them.
+* With ray-traced reflections off, the cubemap reflections are a little stronger, so surfaces look about as shiny as with the rays.
+
+## Renders
+
+`fullrender` (console) saves one picture at the highest quality the renderer can make, whatever your settings say. Nothing in your config is changed: the video restarts into the highest settings, the picture is taken, and the video restarts back to yours.
+
+* `fullrender image`: the current view, as `screenshots/render_<date>.jpg`.
+* `fullrender spots x y z yaw [x y z yaw ...]`: the same at up to 32 places in one go, given as `setviewpos` takes them (`viewpos` shows where you stand). Needs cheats, so load the map with `devmap`. The files end in `_spot1`, `_spot2` and so on.
+
+What the picture gets: the window's full size (even with a lower resolution scale), the most anti-aliasing that fits a fifth of the graphics memory, the sharpest sun shadows with the far range, all four near-light shadows, ray-traced reflections at one ray per pixel with the longest reach, the sharpest texture filtering, motion blur with 64 samples and a light ambient occlusion. The game stands still for a few seconds per picture, longer on weak graphics cards.
 
 ## Brightness and glow
 

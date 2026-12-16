@@ -3,9 +3,34 @@ DevoJK is a Jedi Knight: Jedi Academy multiplayer client by **Devoted**. It's bu
 
 Its heart is **DevoGI**, a new ray-traced lighting system.
 
-> **Status:** 0.1.56. Things may still change; feedback is very welcome under [issues](https://github.com/Dadunito/DevoJK/issues).
+> **Status:** 0.1.57. Things may still change; feedback is very welcome under [issues](https://github.com/Dadunito/DevoJK/issues).
 
-## What's new in 0.1.56
+## What's new in 0.1.57
+* **Renders** (`fullrender`): a console command that saves one picture at the highest quality the renderer can make, whatever your settings say, and puts everything back afterwards. Your config is never changed.
+  * `fullrender image` saves the current view as `screenshots/render_<date>.jpg`.
+  * `fullrender spots x y z yaw [x y z yaw ...]` does the same at up to 32 places in one go (as `setviewpos` takes them; needs `devmap`), as `render_<date>_spot1.jpg`, `_spot2` and so on.
+  * The picture is drawn at the window's full size whatever the resolution scale, with the most anti-aliasing the card has. Anti-aliasing and the bigger shadow maps share a budget of a fifth of the graphics memory, so integrated graphics don't run out (on an integrated AMD Radeon: 1920x1080, 8x, sun shadows 8192, near-light shadows 1024).
+  * Sun shadows at their sharpest with the far range on, all four near-light shadows, ray-traced reflections at one ray per pixel with four times the reach and the least blur, the sharpest texture filtering, motion blur with 64 samples and a light ambient occlusion (GTAO).
+  * It takes two video restarts, one in and one out. The game stands still for a few seconds per picture, longer on weak cards.
+* **Reflections are calmer:**
+  * Every reflection is a fifth fainter, rays and cubemaps alike. Only their strength changed, not their sharpness or what they show; glass keeps its own.
+  * Ray-traced reflections a further 15% fainter: they are more exact than the cubemaps, and at the same strength they made floors look freshly waxed.
+  * Ray-traced reflections fade with depth: the further the reflected thing lies behind the mirror, the fainter it gets, down to a little over half. Whatever stands on the floor still reflects fully at its foot. No extra cost.
+* **Reflections belong to the material**, not to a pane of glass over it. Most visible on maps with a PBR texture pack, whose textures bring normal, height, roughness and AO maps:
+  * **They bend with the normal map:** each reflection pixel looks where the bumped surface points, not the flat one, so reflections ripple over grooves, plates and planks, and bevelled edges catch thin lines of light.
+  * **Rough spots blur them:** the blur width follows each pixel's roughness (8 samples on two rings, from about a pixel on polished spots to several on worn ones), so worn patches look matte instead of only dimmer.
+  * **Hollows and shadow hide them:** the material's AO map (as specular occlusion), the height map's dents (down to a quarter in the deepest), the baked shadows of corners and contact and the shadows of players now darken ray-traced reflections too, not only the cubemap.
+  * All of it a third stronger than the plain formulas (`DEVO_MATERIAL_STRENGTH` 1.3), for the cubemap as well.
+  * **With ray-traced reflections off**, the cubemap is 30% stronger, so surfaces reflect about as much as with the rays. With rays on it only fills in where they find nothing, unchanged.
+  * A few extra texture reads per shiny pixel, no extra rays.
+* **Dynamic glow reaches a little less far**, at the same strength: of its four blur sizes the widest counts a quarter less and the narrower ones a little more.
+* No rebake needed: bakes from 0.1.56 (v56) are used as they are.
+
+![](docs/gallery/v0157_01.jpg)
+
+![](docs/gallery/v0157_02.jpg)
+
+## 0.1.56
 * **Ray-traced reflections** (`r_devoRT`, on by default): shiny floors, walls and glass now reflect the map itself instead of only what is on screen.
   * At map load the world's triangles go into a bounding volume tree (duel2: 34,000 triangles, 23,000 boxes, built in 26 ms) that lives in one storage buffer on the graphics card. Every reflection pixel follows its ray through that tree, so reflections carry on past the screen's edges and show what is behind the camera too.
   * Where the hit was visible in the last frame (its depth matches), the colour is taken from the picture itself; elsewhere from the hit triangle's texture (its average colour), lit by the baked DevoGI light (the full bake pages at half size) plus its glow. Where a ray hits nothing, the map's cubemap fills in.
