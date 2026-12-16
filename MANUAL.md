@@ -12,7 +12,7 @@ Some maps are made for rend2 and bring their own modern lighting: HDR lightmaps 
 
 ## Performance mode
 
-The most important setting, at the top of the DevoGI page.
+The most important setting, at the top of the DevoGI page. High spec is the default; choose Low spec on older PCs and integrated graphics.
 
 | | Low spec | High spec |
 |---|---|---|
@@ -39,6 +39,8 @@ The first time a map loads with a performance mode it hasn't been baked for, the
 
 Settings marked **(rebake)** in the menu change the baked file. A map bakes again the next time it loads after you change one.
 
+The game always makes a standard quality bake. **For the best lighting, an EQ bake with the Precompile tool is strongly recommended** (see below): it takes hours per map, but its light is smoother and more exact, with less grain in corners and coloured light.
+
 ### Bake in the game, and the prebake set
 
 * **Bake in the game** (`r_devoGI_prebake`): On bakes missing maps as they load. Off never bakes in the game. A map without a baked file then keeps its original lighting, and you prepare files with the Precompile tool instead.
@@ -52,9 +54,12 @@ Settings marked **(rebake)** in the menu change the baked file. A map bakes agai
 `Precompile Shaders.exe` sits in the game folder next to `mapcompiler.exe`. It bakes many maps in one go, outside the game, while you do something else.
 
 1. Start it. It lists every map it finds: the original game's, and those in any map packs (pk3 files) in `base` and `EternalJK`.
-2. Tick the maps you want (or press **All**).
-3. Choose **High spec**, **Low spec** or **Both**.
-4. Press **Prebake**. The maps bake one after another, and **Stop** ends the bake that's running.
+2. Tick **High spec** and/or **Low spec** for the maps you want (a column's title ticks the whole column).
+3. Press one of the bake buttons. The maps bake one after another, and **Stop** ends the bake that's running.
+   * **Bake**: standard quality, the same as the game's own bake.
+   * **Fast bake**: a quick, rough preview.
+   * **EQ bake**: extreme quality. It takes hours per map, so leave it running overnight. This is the recommended bake for the best picture.
+   * **Delete**: moves the ticked bakes to the Recycle Bin.
 
 It reads your settings from `EternalJK/eternaljk.cfg`, so the files it makes are exactly what the game expects. Change bake settings in the game first, then prebake.
 
@@ -90,7 +95,8 @@ These are the defaults, and what DevoJK was tuned with.
 | Sun shadow detail | 2048 | 4096 for very sharp sun shadows |
 | Near-light shadows | 4, detail 512, range 4096 | Fewer or a shorter range for more frames per second |
 | Reflections (cube mapping) | On | |
-| Bloom and dynamic glow | On, glow 0.8 | |
+| Ray-traced reflections | On, quality 0.5 | Quality 0.25 or Off on integrated graphics; 1 on a strong card |
+| Bloom and dynamic glow | On, glow 0.4 | |
 | Anti-aliasing | 4x | 8x is smoother but slower |
 | Anisotropic filtering | 8x | |
 | Supersampling | Off | Very slow |
@@ -100,32 +106,42 @@ These are the defaults, and what DevoJK was tuned with.
 
 On the DevoGI page:
 
-* **Saber trail** `cg_saberTrail`: SFX (3) is the modern look. Its trail now only shows while you swing, like the classic one.
-* **Saber trail length** `cg_saberTrailLength`: 1 is normal, 2 is twice as long.
+* **Saber trail** `cg_saberTrail`: SFX (3, the default) is the modern look. Its trail now only shows while you swing, like the classic one.
+* **Saber trail length** `cg_saberTrailLength`: 1 is normal, 2 is twice as long (1.68 by default).
 * **SFX saber core / glow width / glow strength** `cg_shaderSaberCore`, `cg_shaderSaberGlow`, `cg_shaderSaberGlowAlpha`: lower the glow strength if the white core disappears against bright, sunlit walls.
 
 ## Motion blur
 
-On the DevoGI page, below the saber settings. Off by default. It works with DevoGI off too, so the on/off switch is also in **Setup → More Video** (main menu) and **Setup → Video** (in-game menu); clicking it there restarts the video.
+On the DevoGI page, below the reflection settings. On by default. It works with DevoGI off too.
 
 * **Motion blur** `r_motionBlur`: blurs the 3D view along each pixel's motion on screen. The HUD and your first-person weapon stay sharp. Takes effect after Apply.
 * **Camera blur** `r_motionBlurCamera`: blur from moving and turning the view (0.5).
 * **Character blur** `r_motionBlurCharacters`: blur of other players and NPCs moving (3).
 * **Own character blur** `r_motionBlurPlayer`: blur of your own character in third person (0.1), so it stays nearly sharp even when the camera swings around it.
-* **Longest blur** `r_motionBlurRadius`: the longest blur in pixels at 1080p (48). Higher allows longer streaks on fast characters. Takes effect after Apply.
+* **Longest blur** `r_motionBlurRadius`: the longest blur in pixels at 1080p (32). Higher allows longer streaks on fast characters. Takes effect after Apply.
 
 The blur is as long as the motion during `r_motionBlurShutter` milliseconds (8), so it looks the same at any frame rate. `r_motionBlurSamples` (12) sets how smooth it is.
+
+## Reflections
+
+On the DevoGI page, above motion blur.
+
+* **Ray-traced reflections** `r_devoRT`: on by default. Shiny floors, walls and glass reflect the map itself. Each reflection is a ray shot into the map's geometry, so a reflection doesn't stop at the edge of the screen, and things behind you or around a corner show up too. Where the reflected spot was on screen in the last frame, its colour comes straight from the picture; elsewhere it comes from the map's textures and baked light. Where a ray hits nothing (the sky, or very far away), the map's cubemap shows. Off: cubemap reflections only. Takes effect after Apply.
+* **Reflection quality** `r_devoRTQuality`: how many rays are shot. 0.5 (the default) is one ray for every 2x2 pixels, 0.25 one for every 4x4, 1 one for every pixel. Higher gives sharper reflections, lower softer and faster ones. On integrated graphics 0.25 is a good start; on a strong graphics card 1 is affordable. Takes effect after Apply.
+* Glass shoots its own ray for every pixel, whatever the quality, and always keeps a faint grey body, so a pane never looks like an empty frame.
+* Players, NPCs and the map's own pieces all show in the reflections. Players and NPCs are rough shapes there, about their size and colour. Doors and lifts are not in the reflections yet.
+* The cubemaps are taken once when the map loads (256 pixels a side) and only fill in where the rays find nothing.
 
 ## Brightness and glow
 
 The picture is drawn in a floating-point colour buffer (`r_hdr 1`), so light brighter than white is kept until the very end instead of being cut flat.
 
 * **Bloom strength** `r_bloom_intensity` (DJK Settings, Vulkan page): how strongly bright surfaces glow, 0.06 by default (0.01 to 0.25). The glow keeps the colour of what it comes from, never turns white and never pushes anything past white: sunlit sand glows warm with a fine edge. Changes show at once.
-* **Highlight roll-off** `r_devoToneKnee`: where a soft shoulder starts for the brightest parts of the picture, as a share of white (0.9 by default, 1 = off). Brightness above it bends gently towards white instead of clipping. Changes show at once.
+* **Highlight roll-off** `r_devoToneKnee`: where a soft shoulder starts for the brightest parts of the picture, as a share of white (1 by default, which is off; 0.9 gives a gentle shoulder). Brightness above it bends gently towards white instead of clipping. Changes show at once.
 
 ## Switching DevoGI off and on
 
-Besides the DJK Settings, **Global Illumination** sits in **Setup → Video** (main menu) and **Setup → Lighting** (in-game menu). Off shows each map's original lighting; clicking it restarts the video.
+**DevoGI lighting** `r_devoGI` (DJK Settings, DevoGI page). Off shows each map's original lighting. Takes effect after Apply.
 
 ## All DevoJK settings
 
@@ -134,7 +150,7 @@ For the console or an autoexec.
 | Cvar | Default | What it does |
 |---|---|---|
 | `r_devoGI` | 1 | DevoGI on or off |
-| `r_devoGI_live` | 0 | Performance mode: 0 low spec, 1 high spec |
+| `r_devoGI_live` | 1 | Performance mode: 0 low spec, 1 high spec |
 | `r_devoGI_prebake` | 1 | Bake missing maps in the game |
 | `r_devoGI_prebakeSet` | 0 | 0 current mode, 1 high spec too, 2 low spec too, 3 both |
 | `r_devoGI_scale` | 12 | Lightmap detail, 1 to 16 |
@@ -156,10 +172,10 @@ For the console or an autoexec.
 | `r_devoGI_lowShadows` | 1 | Low spec: players and NPCs cast soft real-time shadows from the sun and nearby light sources; everything else stays baked. Light sources need a bake made with this version |
 | `r_devoGI_sunStrength` | 1 | Brightness of the live sun (high spec), no rebake needed |
 | `r_bloom_intensity` | 0.06 | With bloom on: how strongly bright surfaces glow, in their own colour (0.01 subtle, 0.25 very strong) |
-| `r_devoToneKnee` | 0.9 | Highlight roll-off: where the soft shoulder for the brightest parts starts, 1 = off |
+| `r_devoToneKnee` | 1 | Highlight roll-off: where the soft shoulder for the brightest parts starts, 1 = off |
 | `r_devoGI_guessLights` | 1 | In-game bake: one or two dim filler lights per room where an old map came out much darker than the original |
 | `r_devoGI_sunShadowSize` | 2048 | Sun shadow detail |
-| `r_devoGI_sunShadowRange` / `...RangeFar` | 1024 / 4096 | Reach of the sharp and the coarse sun shadows |
+| `r_devoGI_sunShadowRange` / `...RangeFar` | 1382 / 4096 | Reach of the sharp and the coarse sun shadows |
 | `r_devoGI_sunShadowFar` | 0 | Distant live sun shadows: a second, coarser sun shadow map beyond the sharp one (off: baked sun shadows further out, one sun view less per frame) |
 | `r_devoGI_lampShadows` | 4 | Lights close to you that throw moving shadows, 0 to 4 |
 | `r_devoGI_lampShadowSize` | 512 | Their shadow detail |
@@ -171,11 +187,14 @@ For the console or an autoexec.
 | `r_devoShadowDepthOnly` | 1 | Draw shadow maps with a depth-only program (same shadows, faster) |
 | `r_devoProfile` | 0 | Show on screen how many milliseconds the graphics card spends on each part of a frame |
 | `r_devoGI_tileStats` | 0 | Print how many light sources the screen tiles carry |
-| `r_motionBlur` | 0 | Motion blur of the 3D view |
+| `r_devoRT` | 1 | Ray-traced reflections; 0 = cubemaps only |
+| `r_devoRTQuality` | 0.5 | Reflection rays as a share of the screen's size each way, 0.25 to 1 |
+| `r_devoRTView` | 0 | Test views of the reflection rays: 1 how far they went, 2 how much work they were, 3 what they see |
+| `r_motionBlur` | 1 | Motion blur of the 3D view |
 | `r_motionBlurCamera` | 0.5 | Strength of the camera's blur, 0 to 2 |
 | `r_motionBlurCharacters` | 3 | Strength of other players' and NPCs' blur, 0 to 6 |
 | `r_motionBlurPlayer` | 0.1 | Strength of your own character's blur in third person, 0 to 2 |
-| `r_motionBlurRadius` | 48 | Longest blur in pixels at 1080p, 8 to 64 |
+| `r_motionBlurRadius` | 32 | Longest blur in pixels at 1080p, 8 to 64 |
 | `r_motionBlurShutter` | 8 | Blur length: the motion during this many milliseconds |
 | `r_motionBlurSamples` | 12 | Samples per pixel, 4 to 32 |
 

@@ -3,9 +3,45 @@ DevoJK is a Jedi Knight: Jedi Academy multiplayer client by **Devoted**. It's bu
 
 Its heart is **DevoGI**, a new ray-traced lighting system.
 
-> **Status:** 0.1.55. Things may still change; feedback is very welcome under [issues](https://github.com/Dadunito/DevoJK/issues).
+> **Status:** 0.1.56. Things may still change; feedback is very welcome under [issues](https://github.com/Dadunito/DevoJK/issues).
 
-## What's new in 0.1.55
+## What's new in 0.1.56
+* **Ray-traced reflections** (`r_devoRT`, on by default): shiny floors, walls and glass now reflect the map itself instead of only what is on screen.
+  * At map load the world's triangles go into a bounding volume tree (duel2: 34,000 triangles, 23,000 boxes, built in 26 ms) that lives in one storage buffer on the graphics card. Every reflection pixel follows its ray through that tree, so reflections carry on past the screen's edges and show what is behind the camera too.
+  * Where the hit was visible in the last frame (its depth matches), the colour is taken from the picture itself; elsewhere from the hit triangle's texture (its average colour), lit by the baked DevoGI light (the full bake pages at half size) plus its glow. Where a ray hits nothing, the map's cubemap fills in.
+  * Players and NPCs are in the rays as simple capsules of their size and lit colour (up to 32 per frame).
+  * The result is blurred by the surface's roughness and by how far the reflected object is behind the mirror, and blended over frames to keep it steady.
+  * **Reflection quality** (`r_devoRTQuality`, 0.25 to 1, default 0.5): the share of the screen's size each way that gets its own ray. Higher is sharper, lower is softer and faster. Measured on an integrated AMD Radeon on duel2 at quality 0.5: about 2.5 ms at 960x540, 7.6 ms at 1920x1080.
+  * Test views for checking a map: `r_devoRTView 1` how far each ray went, `2` how much work it was, `3` what each ray sees.
+* **Screen-space reflections and the live cubemap are gone:** the rays replace both. With rays off, every shiny surface uses the map's baked cubemaps.
+* **Glass:**
+  * Found by how its shader is written: a blended `tcGen environment` stage, a surface marked as glass with a mostly see-through picture, or a see-through filter and add pair (duel_sundari's windows). Its painted-on fake reflection is replaced by the real one; tint, frost and wire mesh stay.
+  * Glass isn't in the depth image the reflection pass works from, so it shoots its own ray for every pixel while it is drawn. With rays off it uses the same cubemap as everything else.
+  * Clear glass always keeps a thin, cool grey body under its reflection, a little thicker at grazing angles, so a pane never vanishes when it is looked at straight on.
+  * See-through windows that aren't marked as glass (duel_rishi2) keep their tint and lose only their fixed streak picture.
+* **Bake (bake version 56, rebake needed):**
+  * **Glow masks light the map:** glowing parts of a texture (door lights, status panels) now give light from where they actually glow, in their own colour and size, faint ones included. `oneshotanimMap` stages are read too. A budget of 1000 spots per map merges small dots of one colour in one plane, so busy maps stay manageable (vjun3: 2166 lights).
+  * **Coloured light balance:** a coloured lamp is turned down where much light of the same hue already comes together and turned up where it is alone, between 0.15x and 1.6x. Red used to flood some rooms (duel4) and be missing in others (duel2), because the old calibration only looked at brightness, and red has little of it.
+  * **Contact shadows:** reach 56 to 30 units, 20% softer, 48 rays instead of 24, smoothed over neighbouring texels. Fine corners are cleaner and less grainy.
+  * Each bounce now uses its own random numbers.
+* **Bakes over 2 GB load:** big bakes (mp/ffa5 at high detail is 2.2 GB) were seen as missing and baked again at every start, because the engine's file functions hold sizes in 32 bits. They are now read and written directly, and saved to a `.part` file that is swapped in when complete. Bakes over 2 GB must stay loose files, not in a pk3.
+* **Shader files missing their last `}`** are read the way the original game reads them, with the brace added, instead of being dropped (Tokyo lost its sky and its sky light). The game and the bake tool do the same.
+* **New defaults**, the settings DevoJK is tuned with: High spec performance mode (`r_devoGI_live 1`), motion blur on (`r_motionBlur 1`, longest blur 32), SFX saber trail (`cg_saberTrail 3`, length 1.68, glow width 0.525, glow strength 0.58), dynamic glow 0.4, highlight roll-off off (`r_devoToneKnee 1`), no blob shadows under players (`cg_shadows 0`, DevoGI draws real ones), ragdoll deaths (`broadsword 1`). Settings already in your config stay as they are.
+* **EQ bakes recommended:** the game bakes at standard quality. For the best lighting, bake your maps with **EQ bake** in **Precompile Shaders**; it takes hours per map.
+* **Live sun shadows** reach 35% further: `r_devoGI_sunShadowRange` 1024 -> 1382.
+* **Menus:** DevoJK's own settings are on the DJK pages only. Global Illumination and Motion Blur are no longer doubled in the normal video menus. Ray-traced reflections and Reflection quality are on the DevoGI page.
+* Bakes from 0.1.55 (v55) are rebuilt on first load, or prebake them with **Precompile Shaders**.
+
+![](docs/gallery/v0156_01.jpg)
+
+| | |
+|---|---|
+| ![](docs/gallery/v0156_02.jpg) | ![](docs/gallery/v0156_03.jpg) |
+| ![](docs/gallery/v0156_04.jpg) | ![](docs/gallery/v0156_05.jpg) |
+
+![](docs/gallery/v0156_06.jpg)
+
+## 0.1.55
 * **Float colour buffer** (`r_hdr 1`): `R16G16B16A16_SFLOAT` instead of `R16G16B16A16_UNORM`, which clipped everything above 2x white. Light above white now survives to the final pass; the per-surface roll-off at 80% of white in the fragment shader is gone. Screenshots go through the final pass like the screen (gamma, overbright, roll-off) and half floats are decoded on the CPU where the GPU can't blit.
 * **Highlight roll-off** (`r_devoToneKnee`, default 0.9): one curve at the end of `gamma.frag` on the brightest channel, all channels scaled together: unchanged up to the knee, then an exponential shoulder towards 97% of white, so sunlit walls keep their texture instead of clipping flat. 1 = off.
 * **Bloom:**
