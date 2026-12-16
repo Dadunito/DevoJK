@@ -39,7 +39,15 @@ The first time a map loads with a performance mode it hasn't been baked for, the
 
 Settings marked **(rebake)** in the menu change the baked file. A map bakes again the next time it loads after you change one.
 
-The game always makes a standard quality bake. **For the best lighting, an EQ bake with the Precompile tool is strongly recommended** (see below): it takes hours per map, but its light is smoother and more exact, with less grain in corners and coloured light.
+### Which bake should I use?
+
+There are three bake qualities. Pick by this list, top to bottom:
+
+1. **EQ bake** (extreme quality), in the **Precompile tool**: **the best, use it if you can.** Choose it whenever your disk space and time allow it. It takes hours per map (leave it running overnight), and each file is large: about 0.5 GB for a duel map, 1.5 to 2 GB for a big one, per performance mode. Its light is the smoothest and most exact.
+2. **Normal bake**, by the game itself: **if you can't do EQ**, just load the map and let the game bake it (a few minutes). Precompile's plain **Bake** button makes the same thing. It looks good, with a little more grain in corners and coloured light.
+3. **Fast bake**: **don't use it to play.** It is only for testing, and it looks very bad: blotchy, noisy, blurry light at a low resolution. The game keeps using a fast bake until a Bake or EQ bake replaces it, so a map you fast baked stays ugly until you bake it again.
+
+The game always makes a normal bake on its own. It never makes a fast one.
 
 ### Bake in the game, and the prebake set
 
@@ -56,9 +64,9 @@ The game always makes a standard quality bake. **For the best lighting, an EQ ba
 1. Start it. It lists every map it finds: the original game's, and those in any map packs (pk3 files) in `base` and `EternalJK`.
 2. Tick **High spec** and/or **Low spec** for the maps you want (a column's title ticks the whole column).
 3. Press one of the bake buttons. The maps bake one after another, and **Stop** ends the bake that's running.
-   * **Bake**: standard quality, the same as the game's own bake.
-   * **Fast bake**: a quick, rough preview.
-   * **EQ bake**: extreme quality. It takes hours per map, so leave it running overnight. This is the recommended bake for the best picture.
+   * **EQ bake**: extreme quality, **the recommended bake** if you have the disk space and the time. It takes hours per map, so leave it running overnight.
+   * **Bake**: normal quality, the same as the game's own bake. Use it when EQ takes too long or the files would be too big.
+   * **Fast bake**: **for testing only, not for playing.** It looks very bad, and the game keeps using it until you bake the map again with Bake or EQ bake.
    * **Delete**: moves the ticked bakes to the Recycle Bin.
 
 It reads your settings from `EternalJK/eternaljk.cfg`, so the files it makes are exactly what the game expects. Change bake settings in the game first, then prebake.

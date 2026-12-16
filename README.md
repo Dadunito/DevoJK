@@ -3,6 +3,8 @@ DevoJK is a Jedi Knight: Jedi Academy multiplayer client by **Devoted**. It's bu
 
 Its heart is **DevoGI**, a new ray-traced lighting system.
 
+> **Which bake?** If your disk space and time allow it, **EQ bake** your maps with the **Precompile Shaders** tool in the game folder (hours per map, 0.5 to 2 GB per file). If not, just play: the game bakes each map at **normal quality** on its first load. **Never play on a Fast bake:** it is for testing only and looks very bad. See [Which bake should I use?](MANUAL.md#which-bake-should-i-use)
+
 > **Status:** 0.1.57. Things may still change; feedback is very welcome under [issues](https://github.com/Dadunito/DevoJK/issues).
 
 ## What's new in 0.1.57
@@ -25,6 +27,7 @@ Its heart is **DevoGI**, a new ray-traced lighting system.
   * A few extra texture reads per shiny pixel, no extra rays.
 * **Dynamic glow reaches a little less far**, at the same strength: of its four blur sizes the widest counts a quarter less and the narrower ones a little more.
 * No rebake needed: bakes from 0.1.56 (v56) are used as they are.
+* **Which bake to use, made clearer** in the manual, here and in Precompile Shaders: EQ bake if disk space and time allow it, otherwise the game's own normal bake. Fast bake is for testing only and looks very bad.
 
 ![](docs/gallery/v0157_01.jpg)
 
@@ -198,6 +201,7 @@ DevoJK only exists thanks to the people who brought Vulkan and incredible graphi
 2. Copy the files into your Jedi Academy `GameData` folder. For Steam, that's `<Steam Folder>/steamapps/common/Jedi Academy/GameData/`.
 3. Run `eternaljk.x86_64.exe`. The Vulkan renderer is selected with `cl_renderer rd-vulkan`.
 4. Go to Setup → DevoJK and pick your **Performance mode**. The [manual](MANUAL.md) explains the rest.
+5. **Bake your maps.** Best: run **Precompile Shaders** in the game folder, tick your maps and press **EQ bake**, if you have the disk space and time (hours per map, leave it overnight). Otherwise just play: the game bakes each map at normal quality the first time it loads. **Don't use Fast bake** to play: it is for testing only and looks very bad.
 
 ### Recommended: Jedi Academy PBR Retexture by anti2
 [Jedi Academy PBR Retexture](https://jkhub.org/files/file/4240-jedi-academy-pbr-retexture/) by **anti2** is the recommended texture pack for DevoJK. It gives most single-player and many multiplayer textures and models PBR materials (`.mtr`: base colour, roughness/metalness, normal and height maps), which DevoJK's live shading and the DevoGI bake both use. They are drawn by DevoJK's renderer, which improves on the Vulkan renderer [JKSunny](https://github.com/JKSunny/EternalJK) created.
