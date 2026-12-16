@@ -19,7 +19,12 @@ layout(constant_id = 4) const float factor = 0.5;
 
 void main()
 {
-	vec3 base = texture(texture0, tex_coord).rgb + texture(texture1, tex_coord).rgb + texture(texture2, tex_coord).rgb + texture(texture3, tex_coord).rgb;
+	// DevoJK: the four blurred sizes of the glow, each twice as wide as the one before.
+	// The widest one counts a quarter less and the two narrowest a little more, so the
+	// halo reaches slightly less far while the glow as a whole stays as strong (the
+	// weights still add up to 4, as the plain sum did).
+	vec3 base = texture(texture0, tex_coord).rgb * 1.1 + texture(texture1, tex_coord).rgb * 1.1
+		+ texture(texture2, tex_coord).rgb * 1.05 + texture(texture3, tex_coord).rgb * 0.75;
 
 	if ( dot(base,base) == 0.0 )
 	{

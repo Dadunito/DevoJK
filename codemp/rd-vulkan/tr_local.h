@@ -2154,6 +2154,14 @@ extern cvar_t	*r_devoRT;
 extern cvar_t	*r_devoRTView;
 extern cvar_t	*r_devoRTQuality;
 void		R_DevoRT_BuildWorld( const world_t *w );
+// DevoJK fullrender (tr_devo_fullrender.cpp): one picture at the highest quality
+void		R_DevoFullRender_Register( void );
+void		R_DevoFullRender_f( void );
+qboolean	R_DevoFullRender_Active( void );
+void		R_DevoFullRender_WorldScene( void );
+void		R_DevoFullRender_EndFrame( void );
+void		R_DevoFullRender_PlanMemory( uint32_t width, uint32_t height, uint32_t maxImageSide, VkSampleCountFlags *samples );
+qboolean	R_DevoFullRender_ShadowSizes( uint32_t *sun, uint32_t *tile );
 void		R_DevoRT_SetBakedLight( const byte *rgb, int numPages, int pageSize );
 extern cvar_t	*r_motionBlurShutter;
 extern cvar_t	*r_motionBlurSamples;

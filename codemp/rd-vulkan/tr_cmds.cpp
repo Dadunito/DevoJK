@@ -481,6 +481,8 @@ void RE_EndFrame( int *frontEndMsec, int *backEndMsec ) {
 	if ( !tr.registered ) {
 		return;
 	}
+	// DevoJK fullrender: counts the frames and asks for the picture (tr_devo_fullrender.cpp)
+	R_DevoFullRender_EndFrame();
 	cmd = (swapBuffersCommand_t *) R_GetCommandBuffer( sizeof( *cmd ) );
 	if ( !cmd ) {
 		return;

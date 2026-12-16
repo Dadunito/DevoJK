@@ -1174,20 +1174,23 @@ shadow edges stay perfectly still while the player walks around.
 */
 qboolean R_DevoGI_SunShadowView( const viewParms_t *mainView, viewParms_t *out, int cascade )
 {
-	if ( !( gi_liveActive || gi_lowShadows ) || !gi_live.hasSun || !r_devoGI_sunShadow->integer || !vk_devoShadow.active
+	if ( !( gi_liveActive || gi_lowShadows ) || !gi_live.hasSun || !( r_devoGI_sunShadow->integer || R_DevoFullRender_Active() ) || !vk_devoShadow.active
 		|| ( tr.refdef.rdflags & RDF_NOWORLDMODEL ) || cascade < 0 || cascade > 1 )
 		return qfalse;
 	// (the coarse one only with r_devoGI_sunShadowFar: without it the sharp one fades
 	// straight into the baked shadows at its border)
-	if ( cascade == 1 && !r_devoGI_sunShadowFar->integer )
+	// (fullrender: the distant sun shadows always, and both reaches as far as they go)
+	if ( cascade == 1 && !r_devoGI_sunShadowFar->integer && !R_DevoFullRender_Active() )
 		return qfalse;
 
 	// The shadow map has a fixed number of pixels, so the wider a cascade reaches, the
 	// bigger each pixel gets. Both are kept in a range where a shadow pixel stays small
 	// (a few game units at most at 2048): with a far cascade of 16000 one pixel was 16
 	// units, thin casters vanished and shadows jumped as the player moved.
-	const float nearRange = Com_Clamp( 256.0f, 2048.0f, r_devoGI_sunShadowRange->value );
+	const bool fullRender = R_DevoFullRender_Active() != qfalse;
+	const float nearRange = fullRender ? 2048.0f : Com_Clamp( 256.0f, 2048.0f, r_devoGI_sunShadowRange->value );
 	const float range = cascade == 0 ? nearRange
+		: fullRender ? 8192.0f
 		: Com_Clamp( nearRange * 2.0f, 8192.0f, r_devoGI_sunShadowRangeFar->value );	// half the square's side
 	const float distance = range + 4096.0f;		// the sun's camera sits this far away, above every caster
 	const int size = (int)vk_devoShadow.size;
@@ -1333,7 +1336,8 @@ int R_DevoGI_LampShadowViews( viewParms_t *out, int maxViews )
 	gi_numLampShadows = 0;
 	Com_Memset( gi_lampShadowValid, 0, sizeof( gi_lampShadowValid ) );
 	// (low spec picks them exactly as high spec does: the same lights, the same fading)
-	const int wanted = Com_Clampi( 0, DEVO_LAMP_SHADOW_MAX, r_devoGI_lampShadows->integer );
+	const int wanted = R_DevoFullRender_Active() ? DEVO_LAMP_SHADOW_MAX	// (fullrender: all of them)
+		: Com_Clampi( 0, DEVO_LAMP_SHADOW_MAX, r_devoGI_lampShadows->integer );
 	if ( !( gi_liveActive || gi_lowShadows ) || !vk_devoShadow.active || !tr.world || wanted <= 0
 		|| ( tr.refdef.rdflags & RDF_NOWORLDMODEL ) )
 		return 0;
@@ -1383,7 +1387,8 @@ int R_DevoGI_LampShadowViews( viewParms_t *out, int maxViews )
 	struct candidate { float dist; float score; vec3_t origin; float reach; bool itemsOnly; };
 	static std::vector<candidate> cand;
 	cand.clear();
-	const float range = Q_max( 64.0f, r_devoGI_lampShadowRange->value );
+	// (fullrender: every light in sight may throw them)
+	const float range = R_DevoFullRender_Active() ? 16384.0f : Q_max( 64.0f, r_devoGI_lampShadowRange->value );
 	const float itemRange = Q_max( range, r_devoGI_itemShadowRange->value );
 	bool anyPickup = false;
 	for ( const mover &m : movers )
@@ -1834,8 +1839,8 @@ void R_DevoGI_FillLights( const trRefdef_t *refdef, vkUniformLight_t *u )
 	}
 
 	// the sun's real-time shadow maps, when the cascades in use have been drawn
-	const bool sunFar = r_devoGI_sunShadowFar->integer != 0;
-	if ( gi_shadowValid[0] && ( gi_shadowValid[1] || !sunFar ) && r_devoGI_sunShadow->integer && gi_live.hasSun ) {
+	const bool sunFar = r_devoGI_sunShadowFar->integer != 0 || R_DevoFullRender_Active();
+	if ( gi_shadowValid[0] && ( gi_shadowValid[1] || !sunFar ) && ( r_devoGI_sunShadow->integer || R_DevoFullRender_Active() ) && gi_live.hasSun ) {
 		Com_Memcpy( u->devo_shadow_mvp0, gi_shadowMvp[0], sizeof( gi_shadowMvp[0] ) );
 		if ( sunFar ) {
 			Com_Memcpy( u->devo_shadow_mvp1, gi_shadowMvp[1], sizeof( gi_shadowMvp[1] ) );

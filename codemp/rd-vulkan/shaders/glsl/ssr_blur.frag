@@ -57,6 +57,9 @@ void main()
 	// between samples, in this image's pixels - so the blur follows r_devoRTQuality: more
 	// rays, smaller pixels, a sharper reflection; fewer rays, a softer one
 	float spacing = clamp( far * 9.0, 0.3, 2.5 );
+	// (fullrender, push.up.w 1: half as wide, the reflections come out crisper)
+	if ( push.up.w > 0.5 )
+		spacing *= 0.5;
 
 	// how 1 / depth changes per pixel, from the side that lies on the same surface
 	float up = inv_depth( min( p + axis, last ) ) - k;

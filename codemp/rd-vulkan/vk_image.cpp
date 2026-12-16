@@ -419,9 +419,10 @@ VkSampler vk_find_sampler( const Vk_Sampler_Def *def ) {
 		desc.maxAnisotropy = 1.0f;
 	}
 	else {
-		desc.anisotropyEnable = ( r_ext_texture_filter_anisotropic->integer && vk.samplerAnisotropy ) ? VK_TRUE : VK_FALSE;
+		desc.anisotropyEnable = ( ( r_ext_texture_filter_anisotropic->integer || R_DevoFullRender_Active() ) && vk.samplerAnisotropy ) ? VK_TRUE : VK_FALSE;
 		if ( desc.anisotropyEnable ) {
-			desc.maxAnisotropy = MIN( r_ext_max_anisotropy->integer, vk.maxAnisotropy );
+			// (fullrender: the most the card offers)
+			desc.maxAnisotropy = R_DevoFullRender_Active() ? vk.maxAnisotropy : MIN( r_ext_max_anisotropy->integer, vk.maxAnisotropy );
 		}
 	}
 

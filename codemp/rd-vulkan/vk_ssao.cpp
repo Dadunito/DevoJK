@@ -98,6 +98,16 @@ static void vk_ssao_extract( uint32_t width, uint32_t height, uint32_t screen_wi
 		push.slices				= 3;
 		push.steps				= 6;
 
+		// DevoJK fullrender: a light GTAO at its finest, whatever the settings say - many
+		// more directions and steps, and only half the darkening (the exponent on the
+		// occlusion; the bake already darkens corners, this only adds contact shading)
+		if ( R_DevoFullRender_Active() ) {
+			push.mode			= 2;
+			push.slices			= 12;
+			push.steps			= 16;
+			push.intensity		= 0.5f;
+		}
+
 		push.frame_noise		= (float)( tr.frameCount & 63 ) * 0.0625f;
 
 		qvkCmdPushConstants( vk.cmd->command_buffer, vk.ssao.extract.pipeline_layout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof( push ), &push );

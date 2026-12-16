@@ -609,6 +609,9 @@ void RE_RenderScene( const refdef_t *fd ) {
 	if (!tr.world && !(fd->rdflags & RDF_NOWORLDMODEL)) {
 		Com_Error(ERR_DROP, "R_RenderScene: NULL worldmodel");
 	}
+	// DevoJK fullrender: a frame that draws the map counts towards the picture
+	if ( !( fd->rdflags & ( RDF_NOWORLDMODEL | RDF_SKYBOXPORTAL ) ) )
+		R_DevoFullRender_WorldScene();
 
 	RE_BeginScene( fd );
 

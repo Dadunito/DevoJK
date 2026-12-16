@@ -474,7 +474,8 @@ void vk_create_attachments( void )
         // half and a quarter of that: the largest on top, the other two side by side under
         // it (see vk_ssr_capture). (Even sizes: the shaders find where the top part ends
         // as two thirds of the image's height)
-        const float q = Com_Clamp( 0.25f, 1.0f, r_devoRTQuality->value );
+        // (fullrender: a ray for every pixel)
+        const float q = R_DevoFullRender_Active() ? 1.0f : Com_Clamp( 0.25f, 1.0f, r_devoRTQuality->value );
         vk.ssr.w1 = MAX( (int)( glConfig.vidWidth * q ) & ~1, 4 );  vk.ssr.h1 = MAX( (int)( glConfig.vidHeight * q ) & ~1, 4 );
         vk.ssr.w2 = MAX( vk.ssr.w1 / 2, 2 );          vk.ssr.h2 = MAX( vk.ssr.h1 / 2, 2 );
         vk.ssr.w3 = MAX( vk.ssr.w2 / 2, 1 );          vk.ssr.h3 = MAX( vk.ssr.h2 / 2, 1 );

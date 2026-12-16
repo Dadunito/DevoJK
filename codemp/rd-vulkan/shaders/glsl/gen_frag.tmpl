@@ -161,9 +161,20 @@ layout (constant_id = 9) const float identity_color = 1.0;
 	don't leak onto the floor beside it, and what was hidden or off the screen last frame
 	keeps the cubemap.
 
-	The passes know the surfaces only from their depth, as flat; this surface's bumps (its
-	normal map) shift the lookup a little, as bumps in a real mirror would.
+	The passes know the surfaces only from their depth, as flat. This surface's own bumps
+	(its normal map, after parallax) bend the reflection here: the lookup moves to where the
+	flat surface's ray saw what the bumped one sees, so a reflection ripples over grooves,
+	tiles and dents the way it does on a real material, instead of lying over them in one
+	straight sheet like glass.
+
+	And its roughness, pixel by pixel, sets how far apart the samples are: a worn or rough
+	patch of the same floor shows the reflection blurred, not only fainter.
 	*/
+	// how strongly the material shapes its reflections: the bend, the roughness blur and
+	// the occlusion below all scale with it, for the rays and the cubemap alike (1 = the
+	// plain formulas; 1.3 makes worn metal and wood read clearly as such)
+	#define DEVO_MATERIAL_STRENGTH 1.3
+
 	vec4 DevoSSR( vec3 wp, vec3 N, vec3 Ngeom, float roughness )
 	{
 		vec4 c = u_camera.ssrPrevClip * vec4( wp, 1.0 );
@@ -183,17 +194,41 @@ layout (constant_id = 9) const float identity_color = 1.0;
 
 		vec2 size = vec2( textureSize( devo_ssr_color, 0 ) );
 		ivec2 full = textureSize( devo_ssr_depth, 0 );
-		vec2 bump = clamp( ( u_camera.ssrPrevClip * vec4( N - Ngeom, 0.0 ) ).xy * 0.05, vec2( -0.02 ), vec2( 0.02 ) );
+		// The bend. How far the reflected thing is isn't known here (the passes keep only
+		// its colour), so it is taken to lie half as far behind the mirror as the eye is in
+		// front of it (32 to 512 units): the mirror image sits at that depth, and the bumped
+		// ray's hit is moved sideways from the flat ray's by the two directions' difference
+		// times that distance. Its place on the last frame's screen, against the flat image's,
+		// is the shift. (At most 6% of the screen: steep bumps at grazing angles would
+		// otherwise fetch from far away.)
+		vec2 bump = vec2( 0.0 );
+		{
+			vec3 eye = wp - u_camera.viewOrigin.xyz;
+			float dist = length( eye );
+			vec3 V = eye / max( dist, 1e-3 );
+			vec3 Rb = reflect( V, N ), Rf = reflect( V, Ngeom );
+			float d = clamp( dist * 0.5, 32.0, 512.0 ) * DEVO_MATERIAL_STRENGTH;
+			vec3 image = wp + V * d;		// the flat mirror image of the reflected thing
+			vec4 c0 = u_camera.ssrPrevClip * vec4( image, 1.0 );
+			vec4 c1 = u_camera.ssrPrevClip * vec4( image + ( Rb - Rf ) * d, 1.0 );
+			if ( c0.w > 1.0 && c1.w > 1.0 )
+				bump = clamp( ( c1.xy / c1.w - c0.xy / c0.w ) * 0.5, vec2( -0.06 * DEVO_MATERIAL_STRENGTH ), vec2( 0.06 * DEVO_MATERIAL_STRENGTH ) );
+		}
 		vec2 at = ( uv + bump ) * size;
-		// (the blur passes did most of it; in the reflections' pixels, so it follows
-		// r_devoRTQuality as the blur does: sharper with more rays)
-		float spread = 0.5 + 2.0 * roughness;
+		// The blur by roughness, in the reflections' pixels (so it follows r_devoRTQuality as
+		// the passes' own blur does). Squared, as roughness is drawn everywhere else: a
+		// polished spot (0.22) stays within about a pixel, a worn one (0.5) spreads over 4, a
+		// rough one (0.7) over 7. Eight samples on two rings, the inner one half as wide.
+		float spread = 0.5 + 14.0 * DEVO_MATERIAL_STRENGTH * roughness * roughness;
 
 		vec4 sum = vec4( 0.0 );
 		float weights = 0.0;
-		for ( int i = 0; i < 4; i++ ) {
-			// (four corners of a slightly turned square)
-			vec2 o = i == 0 ? vec2( 0.9, 0.4 ) : i == 1 ? vec2( -0.4, 0.9 ) : i == 2 ? vec2( -0.9, -0.4 ) : vec2( 0.4, -0.9 );
+		for ( int i = 0; i < 8; i++ ) {
+			// (the corners of two squares, the inner one turned against the outer one)
+			int j = i & 3;
+			vec2 o = j == 0 ? vec2( 0.9, 0.4 ) : j == 1 ? vec2( -0.4, 0.9 ) : j == 2 ? vec2( -0.9, -0.4 ) : vec2( 0.4, -0.9 );
+			if ( i >= 4 )
+				o = vec2( o.x - o.y, o.x + o.y ) * 0.35;
 			vec2 q = clamp( at + o * spread, vec2( 0.5 ), size - 0.5 );
 			// (each reflection pixel was made from the depth pixel at its own place times the
 			// sizes' ratio - 2 at half size, see r_devoRTQuality)
@@ -937,7 +972,22 @@ void main() {
 			// (an eighth stronger than the plain cubemap: polished floors and metals read as
 			// shiny under the baked light's dimming below)
 			vec3 ibl;
-			ibl = CalcIBLContribution( roughness, N, E, NE, specular.rgb * AO ) * 1.125;
+			// The cubemap gets the material's boost as the rays do (DEVO_MATERIAL_STRENGTH): the
+			// normal map's tilt away from the flat surface goes that much further, and the
+			// blur by roughness that much wider (its picture level grows with roughness
+			// squared, so roughness by the root).
+			vec3 devoNg = normalize( var_Normal.xyz );
+			vec3 devoNcube = normalize( devoNg + ( N - devoNg ) * DEVO_MATERIAL_STRENGTH );
+			if ( any( isnan( devoNcube ) ) )
+				devoNcube = N;
+			float devoRoughCube = clamp( roughness * sqrt( DEVO_MATERIAL_STRENGTH ), 0.0, 1.0 );
+			ibl = CalcIBLContribution( devoRoughCube, devoNcube, E, NE, specular.rgb ) * 1.125;
+			// With the ray-traced reflections off, the cubemap is the only reflection: a third
+			// stronger, so a surface reflects about as much as it does with the rays (whose
+			// small bright highlights the soft cubemap can't show, and whose formula is
+			// stronger anyway). With rays on it only fills in where they find nothing, as is.
+			if ( u_camera.ssrParams.x < 0.5 || u_global.devoSSR.x < 0.5 )
+				ibl *= 1.3;
 			// DevoJK: what the screen itself shows in the reflected direction (see DevoSSR),
 			// weighed like the cubemap's colour; it replaces the cubemap's reflection below,
 			// once the cubemap has been dimmed to the light at this spot - the screen's own
@@ -948,7 +998,10 @@ void main() {
 				vec2 devoBRDF = textureLod( brdflut_texture, vec2( NE, 1.0 - roughness ), 0.0 ).rg;
 				// (a third brighter than the cubemap's formula gives, and they take over a third
 				// sooner: with the wide fade at the screen's borders they read as too faint)
-				devoSsrIbl = devoSsr.rgb * ( specular.rgb * AO * devoBRDF.x + devoBRDF.y ) * u_camera.ssrParams.y * 1.35;
+				// (times 0.85: the ray-traced reflections are sharper and more exact than the
+				// cubemap, so at the same strength they read as polished; a little fainter they
+				// sit in the room - on top of the fifth every reflection loses below)
+				devoSsrIbl = devoSsr.rgb * ( specular.rgb * devoBRDF.x + devoBRDF.y ) * u_camera.ssrParams.y * 1.35 * 0.85;
 			}
 			// DevoJK: on the map, the baked light lies over everything, reflections included.
 			// The room's reflection (the cubemap) was taken somewhere else, in other light:
@@ -956,13 +1009,16 @@ void main() {
 			// where the next floor piece used another cubemap, and no shadow of a player
 			// could show on it. So it fades with the light that really reaches this spot
 			// (baked and live together) - in shadow it goes dark, as the plain texture does.
+			// (the share of the reflection the light at this spot keeps; applied below to the
+			// cubemap and the rays alike)
+			float devoShade = 1.0;
 			#if defined(USE_LIGHTMAP) || defined(USE_LIGHT_VERTEX)
 			// (glass draws no colour of its own - nothing to measure the light by - and keeps
 			// its reflection)
 			if ( max( bakedAlbedo.r, max( bakedAlbedo.g, bakedAlbedo.b ) ) > 0.02 ) {
 				const vec3 lumaW = vec3( 0.2126, 0.7152, 0.0722 );
 				vec3 incoming = out_color.rgb / max( bakedAlbedo, vec3( 0.04 ) );
-				ibl *= smoothstep( 0.0, 0.35, dot( lumaW, incoming ) );
+				devoShade *= smoothstep( 0.0, 0.35, dot( lumaW, incoming ) );
 				// and the shadows of players and items lie over it too: it loses the same
 				// share of itself as the light that the shadow keeps off this spot
 				#ifdef VK_DLIGHT_GPU
@@ -973,13 +1029,34 @@ void main() {
 					// to darken as plainly as a matt one in the same shadow, its reflection
 					// has to lose that share more than once)
 					float share = lit / max( lit + kept, 1e-4 );
-					ibl *= max( share * share, 0.2 );
+					devoShade *= max( share * share, 0.2 );
 				#endif
 			}
 			#endif
 			// DevoJK: where the screen showed what the reflected ray meets, its colour stands
 			// in for the cubemap's (see DevoSSR above)
 			ibl = mix( ibl, devoSsrIbl, min( devoSsr.a * 1.35, 1.0 ) );
+			/*
+			DevoJK: the reflection lies in the material, not on a pane over it. Three things
+			keep it out of where a real surface hides it from itself, for the cubemap and the
+			rays alike:
+			  - the light at this spot (above): the baked shadows of corners and contact, and
+			    the shadows of players and items, darken the reflection as they darken the
+			    texture. (The rays used to skip this, being lit pictures themselves, so they
+			    lay over every shadow like a sheet of glass.)
+			  - the material's occlusion (a PBR pack's AO map), as specular occlusion: fully
+			    looking in, it takes as much as the AO says; at grazing angles and on smooth
+			    spots less, rough spots more (Lagarde and de Rousiers' fit).
+			  - the height map's dents (devoRelief, the same measure that darkens the baked
+			    light in them): a crack or groove keeps a quarter of its reflection at the
+			    deepest, the tops all of it.
+			Nothing here costs more than a few multiplications.
+			*/
+			float devoSpecOcc = clamp( pow( NE + AO, exp2( -16.0 * roughness - 1.0 ) ) - 1.0 + AO, 0.0, 1.0 );
+			float devoDents = mix( 0.25, 1.0, smoothstep( 0.45, 1.0, devoRelief ) );
+			// (what the material takes away grows with DEVO_MATERIAL_STRENGTH too)
+			float devoMatOcc = clamp( 1.0 - ( 1.0 - devoSpecOcc * devoDents ) * DEVO_MATERIAL_STRENGTH, 0.0, 1.0 );
+			ibl *= devoShade * devoMatOcc;
 			// (test switches: 131072 = the screen-space reflections alone, no cubemap under
 			// them; 262144 = how much each spot trusts them, green full, red none, blue for
 			// surfaces that don't try)
@@ -990,6 +1067,10 @@ void main() {
 					? mix( vec3( 1.0, 0.0, 0.0 ), vec3( 0.0, 1.0, 0.0 ), devoSsr.a ) : vec3( 0.0, 0.0, 1.0 );
 				ibl = vec3( 0.0 );
 			}
+			// DevoJK: every surface's reflection a fifth fainter, rays and cubemap alike: at
+			// full strength floors and walls all read as freshly waxed. Only how strong the
+			// reflection is - not how sharp, nor what it shows; glass keeps its own above.
+			ibl *= 0.8;
 			// DevoJK: see-through materials (glass: a faint colour stage, alpha well below 1)
 			// reflect at full strength - only their own colour is faint. Added to the colour
 			// and blended like it, the reflection faded with the transparency and the glass

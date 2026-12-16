@@ -342,7 +342,8 @@ void vk_motion_blur( void )
 	// the motion during the shutter time, whatever the frame rate
 	push.params[1] = Com_Clamp( 0.0f, 1.5f, r_motionBlurShutter->value / (float)dt );
 	push.params[2] = (float)vk.motionBlur.tile_size;
-	push.params[3] = (float)Com_Clampi( 4, 32, r_motionBlurSamples->integer );
+	// (fullrender: twice the setting's most, for one picture the time doesn't matter)
+	push.params[3] = R_DevoFullRender_Active() ? 64.0f : (float)Com_Clampi( 4, 32, r_motionBlurSamples->integer );
 
 	// this frame's moving models, in its own slice of the buffer
 	const uint32_t modelsOffset = vk.cmd_index * vk.motionBlur.models_stride;
@@ -593,7 +594,9 @@ void vk_ssr_capture( void )
 	push.up[0] = mv[8];
 	push.up[1] = mv[9];
 	push.up[2] = mv[10];
-	push.up[3] = 0.0f;	// (not used: reflections reach all the way up)
+	// w: 1 while fullrender makes a picture: the rays reach further and look at more of
+	// the map, and the reflections come out sharper (ssr_rays.frag, ssr_blur.frag)
+	push.up[3] = R_DevoFullRender_Active() ? 1.0f : 0.0f;
 
 	// the rays' steps start elsewhere every frame (the golden ratio spreads them evenly)
 	vk.ssr.frame = ( vk.ssr.frame + 1 ) & 63;

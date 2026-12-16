@@ -348,7 +348,14 @@ void vk_create_window( void ) {
 		//ri.CL_SetScaling(1.0, glConfig.vidWidth, glConfig.vidHeight);	// consolefont and avi capture
 
 		{
-			if (r_renderScale->integer){
+			// DevoJK fullrender: the window's full size, whatever the resolution scale
+			// says (see tr_devo_fullrender.cpp); the picture is saved at this size. (Three
+			// times the size ran out of graphics memory on vjun3 with integrated graphics.)
+			if ( R_DevoFullRender_Active() ) {
+				glConfig.vidWidth = gls.windowWidth;
+				glConfig.vidHeight = gls.windowHeight;
+			}
+			else if (r_renderScale->integer){
 				glConfig.vidWidth = r_renderWidth->integer;
 				glConfig.vidHeight = r_renderHeight->integer;
 			}
@@ -365,7 +372,7 @@ void vk_create_window( void ) {
 		
 			//ri.CL_SetScaling(1.0, gls.captureWidth, gls.captureHeight);	// consolefont and avi capture
 
-			if (r_ext_supersample->integer){
+			if (r_ext_supersample->integer && !R_DevoFullRender_Active()){
 				glConfig.vidWidth *= 2;
 				glConfig.vidHeight *= 2;
 
@@ -543,7 +550,7 @@ void vk_initialize( void )
 #endif
 
 	//if (r_ext_multisample->integer && !r_ext_supersample->integer)
-	if ( r_ext_multisample->integer )
+	if ( r_ext_multisample->integer || R_DevoFullRender_Active() )
 		vk.msaaActive = qtrue;
 
 	// MSAA
@@ -552,8 +559,19 @@ void vk_initialize( void )
 	if ( vk.msaaActive ) {
 		VkSampleCountFlags mask = vkMaxSamples;
 		vkSamples = MAX( log2pad( r_ext_multisample->integer, 1 ), VK_SAMPLE_COUNT_2_BIT );
+		// (fullrender: the most the card offers, 16x where it can, the loop below brings
+		// it down to what the card has)
+		if ( R_DevoFullRender_Active() )
+			vkSamples = VK_SAMPLE_COUNT_64_BIT;
 		while ( vkSamples > mask )
 			vkSamples >>= 1;
+
+		// fullrender: shadows and anti-aliasing share one memory budget (tr_devo_fullrender.cpp)
+		if ( R_DevoFullRender_Active() ) {
+			VkSampleCountFlags samples = vkSamples;
+			R_DevoFullRender_PlanMemory( glConfig.vidWidth, glConfig.vidHeight, props.limits.maxImageDimension2D, &samples );
+			vkSamples = (VkSampleCountFlagBits)samples;
+		}
 	}
 	else {
 		vkSamples = VK_SAMPLE_COUNT_1_BIT;
@@ -576,7 +594,8 @@ void vk_initialize( void )
 #ifdef USE_VK_PBR
 #ifdef USE_VK_SSAO
 	// SSAO
-	if ( r_ssao->integer )
+	// (fullrender: a light GTAO always, see vk_ssao_extract)
+	if ( r_ssao->integer || R_DevoFullRender_Active() )
 		vk.ssaoActive = qtrue;
 #endif
 #ifdef VK_CUBEMAP
@@ -585,7 +604,8 @@ void vk_initialize( void )
 #endif
 
 	// motion blur (needs the framebuffer path: it reads the main colour buffer)
-	if ( r_motionBlur->integer && vk.fboActive )
+	// (fullrender: always, with the most samples, see vk_motion_blur)
+	if ( ( r_motionBlur->integer || R_DevoFullRender_Active() ) && vk.fboActive )
 		vk.motionBlurActive = qtrue;
 
 	// DevoJK: the ray-traced reflections (tr_devo_rt.cpp; the framebuffer path too: they

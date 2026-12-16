@@ -115,11 +115,20 @@ void vk_devo_shadow_create( void )
 {
 	Com_Memset( &vk_devoShadow, 0, sizeof( vk_devoShadow ) );
 	vk_devoShadow.size = vk_devo_shadow_size();
+	// fullrender: the bigger shadow maps its memory plan left room for (none = the player's own)
+	uint32_t fullTile = 0;
+	if ( R_DevoFullRender_Active() ) {
+		uint32_t fullSun = 0;
+		if ( R_DevoFullRender_ShadowSizes( &fullSun, &fullTile ) && fullSun > vk_devoShadow.size )
+			vk_devoShadow.size = fullSun;
+		else
+			fullTile = 0;
+	}
 	const uint32_t size = vk_devoShadow.size;
 	// the cascades side by side on top, then enough rows of near-lamp tiles for
 	// DEVO_LAMP_SHADOW_MAX lights with all six cube sides each
 	vk_devoShadow.width = size * 2;
-	vk_devoShadow.lampTile = Q_min( vk_devo_lamp_tile_size(), vk_devoShadow.width );
+	vk_devoShadow.lampTile = Q_min( fullTile ? fullTile : vk_devo_lamp_tile_size(), vk_devoShadow.width );
 	vk_devoShadow.lampTilesPerRow = vk_devoShadow.width / vk_devoShadow.lampTile;
 	const uint32_t tiles = DEVO_LAMP_SHADOW_MAX * 6;
 	const uint32_t rows = ( tiles + vk_devoShadow.lampTilesPerRow - 1 ) / vk_devoShadow.lampTilesPerRow;

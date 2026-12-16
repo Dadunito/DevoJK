@@ -762,7 +762,8 @@ static qboolean vk_create_device( VkPhysicalDevice physical_device, int device_i
 		if ( device_features.geometryShader )
 			features.geometryShader = VK_TRUE;
 #endif
-		if (r_ext_texture_filter_anisotropic->integer && device_features.samplerAnisotropy) {
+		// (fullrender: always, the textures seen at a slant - floors in reflections - stay sharp)
+		if ((r_ext_texture_filter_anisotropic->integer || R_DevoFullRender_Active()) && device_features.samplerAnisotropy) {
 			features.samplerAnisotropy = VK_TRUE;
 			vk.samplerAnisotropy = qtrue;
 		}

@@ -81,8 +81,10 @@ vec3 picture_level( vec2 uv, int level )
 	return textureLod( picture_texture, off + clamp( uv, inset, 1.0 - inset ) * scale, 0.0 ).rgb;
 }
 
-#define RAY_FAR		4096.0
-#define MAX_VISITS	384		// boxes looked into before a ray gives up (the cost's cap)
+// (fullrender, push.up.w 1: four times the reach and the boxes, for one picture the time
+// doesn't matter)
+#define RAY_FAR		( push.up.w > 0.5 ? 16384.0 : 4096.0 )
+#define MAX_VISITS	( push.up.w > 0.5 ? 1536 : 384 )	// boxes looked into before a ray gives up (the cost's cap)
 
 #include "common/rt_trace.glsl"
 
@@ -181,7 +183,8 @@ void main()
 		// how far behind the mirror it is, compared to the way from the eye (the blur's
 		// width, see ssr_blur.frag)
 		float far = t / ( t + length( P ) );
-		float lod = clamp( far * 8.0, 0.0, 2.0 );
+		// (fullrender: always the sharpest picture; the blur pass still softens far ones)
+		float lod = push.up.w > 0.5 ? 0.0 : clamp( far * 8.0, 0.0, 2.0 );
 
 		// the hit in the picture: on the screen, in front of the eye, and the picture's depth
 		// there is the hit's own (not something standing in front of it)
@@ -200,6 +203,12 @@ void main()
 				colour = mix( seen, picture, onScreen * seenThere );
 			}
 		}
+		// The deeper the reflected thing lies "inside the floor" (far: 0 at the surface, 0.5
+		// when it is as far behind the mirror as the eye is in front), the fainter, down to
+		// a little over half: a real floor's dust and wear swallow the far part of what it
+		// mirrors, while what stands on it reflects fully. Only the strength fades; the
+		// sharpness stays as it is. (In play and in fullrender alike.)
+		colour *= 1.0 - 0.45 * smoothstep( 0.05, 0.6, far );
 		// (no brighter than 8 times white, as the screen trace: one lamp pixel must not
 		// outshine a whole blur)
 		out_color = vec4( min( colour, vec3( 8.0 ) ), DEVO_SSR_PACK( 1.0, far ) );

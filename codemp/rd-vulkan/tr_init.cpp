@@ -787,6 +787,7 @@ static consoleCommand_t	commands[] = {
 	{ "screenshot",			R_ScreenShot_f },
 	{ "screenshot_png",		R_ScreenShot_f },
 	{ "screenshot_tga",		R_ScreenShot_f },
+	{ "fullrender",			R_DevoFullRender_f },	// DevoJK: one picture at the highest quality
 	{ "gfxinfo",			GfxInfo_f },
 	{ "r_we",				R_WorldEffect_f },
 	//{ "imagecacheinfo",		RE_RegisterImages_Info_f },
@@ -1015,6 +1016,7 @@ void R_Register( void )
 	// DevoJK: the settings of the baked lighting and the map light preview (tr_devogi.cpp).
 	// Registered unconditionally, the bake runs on every Vulkan build.
 	R_DevoGI_Register();
+	R_DevoFullRender_Register();	// DevoJK: the fullrender command (tr_devo_fullrender.cpp)
 
 #ifdef VK_CUBEMAP
 	r_cubeMapping					= ri.Cvar_Get("r_cubeMapping",						"1",						CVAR_ARCHIVE | CVAR_LATCH, "" );
