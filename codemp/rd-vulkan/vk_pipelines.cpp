@@ -38,6 +38,9 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 #define VK_POSTFX_PIPELINE_MB_NEIGHBOR		12
 #define VK_POSTFX_PIPELINE_MB_GATHER		13
 #define VK_POSTFX_PIPELINE_MB_COPY			14
+#define VK_POSTFX_PIPELINE_SSR_BLUR			16
+#define VK_POSTFX_PIPELINE_SSR_HISTORY		17
+#define VK_POSTFX_PIPELINE_SSR_RAYS			18	// DevoJK: the ray-traced reflections' trace
 
 #define ALLOC_SPEC_ENTRY( arr, index, struct_type, struct_data, member ) \
     arr[index].constantID = (index); \
@@ -124,6 +127,7 @@ void vk_create_descriptor_layout( void )
 
         pool_size[0].descriptorCount += NUM_COMMAND_BUFFERS;	// DevoGI sun shadow map in each uniform set
         pool_size[0].descriptorCount += 4;	// motion blur: velocity, tile, neighbour, result
+        pool_size[0].descriptorCount += 5;	// DevoJK: screen-space reflections (picture, result, blur, two histories)
 
         pool_size[1].type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
         pool_size[1].descriptorCount = VK_DESC_UNIFORM_COUNT * NUM_COMMAND_BUFFERS;
@@ -189,7 +193,7 @@ void vk_create_pipeline_layout( void )
     set_layouts[10] = vk.set_layout_sampler; // DevoJK: DevoGI lamp shadow masks
     set_layouts[11] = vk.set_layout_sampler; // DevoJK: last frame's picture (screen-space reflections)
     set_layouts[12] = vk.set_layout_sampler; // DevoJK: last frame's eye depth (screen-space reflections)
-    //set_layouts[13] = vk.set_layout_sampler; // irradiance envmap
+    set_layouts[13] = vk_devo_rt_glass_layout(); // DevoJK: glass's own ray-traced reflections (tr_devo_rt.cpp)
 
     desc.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
     desc.pNext = NULL;
@@ -328,6 +332,32 @@ void vk_create_pipeline_layout( void )
         desc.setLayoutCount = 2;
         VK_CHECK(qvkCreatePipelineLayout(vk.device, &desc, NULL, &vk.motionBlur.velocity_layout));
         VK_SET_OBJECT_NAME(vk.motionBlur.velocity_layout, "pipeline layout - motion blur velocity", VK_DEBUG_REPORT_OBJECT_TYPE_PIPELINE_LAYOUT_EXT);
+    }
+
+    // DevoJK: screen-space reflections - the depth, the image the pass reads, the frames
+    // before (only the last pass reads those), the map's triangles, the light atlas and the
+    // moving models for the rays (only their trace reads those, see tr_devo_rt.cpp), one
+    // push block
+    if ( vk.ssrActive )
+    {
+        set_layouts[0] = vk.set_layout_sampler;
+        set_layouts[1] = vk.set_layout_sampler;
+        set_layouts[2] = vk.set_layout_sampler;
+        set_layouts[3] = vk_devo_rt_set_layout();
+        set_layouts[4] = vk.set_layout_sampler;	// (the rays' light atlas)
+        set_layouts[5] = vk.set_layout_storage;	// (the rays' moving models, a slice per frame)
+
+        push_range.stageFlags   = VK_SHADER_STAGE_FRAGMENT_BIT;
+        push_range.offset       = 0;
+        push_range.size         = sizeof(vkSSR_t);
+
+        desc.setLayoutCount         = 6;
+        desc.pSetLayouts            = set_layouts;
+        desc.pushConstantRangeCount = 1;
+        desc.pPushConstantRanges    = &push_range;
+
+        VK_CHECK(qvkCreatePipelineLayout(vk.device, &desc, NULL, &vk.ssr.pipeline_layout));
+        VK_SET_OBJECT_NAME(vk.ssr.pipeline_layout, "pipeline layout - screen-space reflections", VK_DEBUG_REPORT_OBJECT_TYPE_PIPELINE_LAYOUT_EXT);
     }
 #endif
 
@@ -1712,6 +1742,20 @@ static void vk_create_post_process_pipeline( int program_index, uint32_t width, 
 			blend               = qfalse;
 			dynamic_state_count = 2;
 			break;
+		case VK_POSTFX_PIPELINE_SSR_BLUR:
+		case VK_POSTFX_PIPELINE_SSR_HISTORY:
+		case VK_POSTFX_PIPELINE_SSR_RAYS:
+			pipeline            = program_index == VK_POSTFX_PIPELINE_SSR_BLUR ? &vk.ssr.blur_pipeline
+								: program_index == VK_POSTFX_PIPELINE_SSR_RAYS ? &vk.ssr.rays_pipeline : &vk.ssr.history_pipeline;
+			fs_module           = program_index == VK_POSTFX_PIPELINE_SSR_BLUR ? vk.shaders.ssr_blur_fs
+								: program_index == VK_POSTFX_PIPELINE_SSR_RAYS ? vk.shaders.ssr_rays_fs : vk.shaders.ssr_history_fs;
+			renderpass          = vk.render_pass.ssr.handle;
+			layout              = vk.ssr.pipeline_layout;
+			samples             = VK_SAMPLE_COUNT_1_BIT;
+			pipeline_name       = "screen-space reflections pipeline";
+			blend               = qfalse;
+			dynamic_state_count = 2;
+			break;
 #endif
         default: // VK_POSTFX_PIPELINE_GAMMA
             pipeline            = &vk.gamma_pipeline;
@@ -2596,6 +2640,12 @@ void vk_update_post_process_pipelines( void )
         vk_create_post_process_pipeline( VK_POSTFX_PIPELINE_MB_GATHER, glConfig.vidWidth, glConfig.vidHeight );
         vk_create_post_process_pipeline( VK_POSTFX_PIPELINE_MB_COPY, glConfig.vidWidth, glConfig.vidHeight );
     }
+    // DevoJK: screen-space reflections
+    if ( vk.ssrActive ) {
+        vk_create_post_process_pipeline( VK_POSTFX_PIPELINE_SSR_BLUR, vk.ssr.w1, vk.ssr.h1 );
+        vk_create_post_process_pipeline( VK_POSTFX_PIPELINE_SSR_HISTORY, vk.ssr.w1, vk.ssr.h1 );
+        vk_create_post_process_pipeline( VK_POSTFX_PIPELINE_SSR_RAYS, vk.ssr.w1, vk.ssr.h1 );
+    }
 #endif
 }
 
@@ -2653,5 +2703,8 @@ void vk_destroy_pipelines( qboolean reset )
     vk_destroy_pipeline( &vk.motionBlur.neighbor_pipeline );
     vk_destroy_pipeline( &vk.motionBlur.gather_pipeline );
     vk_destroy_pipeline( &vk.motionBlur.copy_pipeline );
+    vk_destroy_pipeline( &vk.ssr.blur_pipeline );
+    vk_destroy_pipeline( &vk.ssr.rays_pipeline );
+    vk_destroy_pipeline( &vk.ssr.history_pipeline );
 #endif
 }

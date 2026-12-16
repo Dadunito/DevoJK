@@ -219,7 +219,7 @@ XCVAR_DEF( cl_timenudgeDuration,				"0",	NULL,					0 )
 XCVAR_DEF( cg_drawTrajectory,					"0",	NULL,					0 )
 
 XCVAR_DEF( bg_fighterAltControl,				"0",					NULL,					CVAR_SYSTEMINFO )
-XCVAR_DEF( broadsword,							"0",					NULL,					CVAR_ARCHIVE )
+XCVAR_DEF( broadsword,							"1",					NULL,					CVAR_ARCHIVE )
 XCVAR_DEF( cg_animBlend,						"1",					NULL,					CVAR_NONE )
 XCVAR_DEF( cg_animSpeed,						"1",					NULL,					CVAR_CHEAT )
 XCVAR_DEF( cg_auraShell,						"1",					NULL,					CVAR_ARCHIVE )
@@ -300,18 +300,18 @@ XCVAR_DEF( cg_saberContact,						"1",					NULL,					CVAR_NONE )
 XCVAR_DEF( cg_saberDynamicMarks,				"0",					NULL,					CVAR_NONE )
 XCVAR_DEF( cg_saberDynamicMarkTime,				"60000",				NULL,					CVAR_NONE )
 XCVAR_DEF( cg_saberModelTraceEffect,			"0",					NULL,					CVAR_NONE )
-XCVAR_DEF( cg_saberTrail,						"1",					NULL,					CVAR_ARCHIVE )
+XCVAR_DEF( cg_saberTrail,						"3",					NULL,					CVAR_ARCHIVE )
 XCVAR_DEF( cg_saberClash,						"1",					NULL,					CVAR_ARCHIVE )
-XCVAR_DEF( cg_saberTrailLength,					"1",					NULL,					CVAR_ARCHIVE )	// DevoJK: trail length, 1 = stock, 2 = twice as long, 0.5 = half
+XCVAR_DEF( cg_saberTrailLength,					"1.68",					NULL,					CVAR_ARCHIVE )	// DevoJK: trail length, 1 = stock, 2 = twice as long, 0.5 = half
 XCVAR_DEF( cg_shaderSaberCore,					"0.625",				NULL,					CVAR_ARCHIVE )	// SFX sabers: thickness of the white core
-XCVAR_DEF( cg_shaderSaberGlow,					"0.625",				NULL,					CVAR_ARCHIVE )	// SFX sabers: width of the coloured glow
-XCVAR_DEF( cg_shaderSaberGlowAlpha,				"1",					NULL,					CVAR_ARCHIVE )	// DevoJK: SFX sabers: strength of the glow, lower keeps the core readable on bright ground
+XCVAR_DEF( cg_shaderSaberGlow,					"0.525",				NULL,					CVAR_ARCHIVE )	// SFX sabers: width of the coloured glow
+XCVAR_DEF( cg_shaderSaberGlowAlpha,				"0.58",					NULL,					CVAR_ARCHIVE )	// DevoJK: SFX sabers: strength of the glow, lower keeps the core readable on bright ground
 XCVAR_DEF( cg_saberTeamColors,					"1",					NULL,					CVAR_ARCHIVE )
 XCVAR_DEF( cg_noRGBSabers,						"0",					NULL,					CVAR_ARCHIVE )
 XCVAR_DEF( disco,								"0",					NULL,					CVAR_INTERNAL ) //xD
 XCVAR_DEF( cg_scorePlums,						"0",					NULL,					CVAR_ARCHIVE )
 XCVAR_DEF( cg_stereoSeparation,					"0.4",					NULL,					CVAR_ARCHIVE )
-XCVAR_DEF( cg_shadows,							"1",					NULL,					CVAR_ARCHIVE )
+XCVAR_DEF( cg_shadows,							"0",					NULL,					CVAR_ARCHIVE )
 XCVAR_DEF( cg_simpleItems,						"0",					NULL,					CVAR_ARCHIVE )
 XCVAR_DEF( cg_showMiss,							"0",					NULL,					CVAR_NONE )
 XCVAR_DEF( cg_showVehBounds,					"0",					NULL,					CVAR_NONE )

@@ -3619,6 +3619,10 @@ void RE_LoadWorldMap_Actual( const char *name, world_t &worldData, int index )
 	R_BuildWorldVBO(s_worldData.surfaces, s_worldData.numsurfaces);
 #endif
 
+	// DevoJK: the map's triangles for the ray-traced reflections (tr_devo_rt.cpp)
+	if ( !index )
+		R_DevoRT_BuildWorld( &worldData );
+
 	if (!index)
 	{
 		// only set tr.world now that we know the entire level has loaded properly

@@ -368,6 +368,23 @@ void vk_create_framebuffers()
         attachments[0] = vk.motionBlur.result.image_view;
         VK_CHECK( qvkCreateFramebuffer( vk.device, &desc, NULL, &vk.motionBlur.result.framebuffer ) );
     }
+
+    // DevoJK: screen-space reflections
+    if ( vk.ssrActive )
+    {
+        desc.attachmentCount = 1;
+        desc.renderPass = vk.render_pass.ssr.handle;
+        desc.width = vk.ssr.w1;
+        desc.height = vk.ssr.h1;
+        attachments[0] = vk.ssr.result.image_view;
+        VK_CHECK( qvkCreateFramebuffer( vk.device, &desc, NULL, &vk.ssr.result.framebuffer ) );
+        attachments[0] = vk.ssr.blur.image_view;
+        VK_CHECK( qvkCreateFramebuffer( vk.device, &desc, NULL, &vk.ssr.blur.framebuffer ) );
+        for ( i = 0; i < 2; i++ ) {
+            attachments[0] = vk.ssr.history[i].image_view;
+            VK_CHECK( qvkCreateFramebuffer( vk.device, &desc, NULL, &vk.ssr.history[i].framebuffer ) );
+        }
+    }
 }
 
 static void vk_destroy_framebuffer( VkFramebuffer *framebuffer )
@@ -428,6 +445,10 @@ void vk_destroy_framebuffers( void )
     vk_destroy_framebuffer( &vk.motionBlur.tile.framebuffer );
     vk_destroy_framebuffer( &vk.motionBlur.neighbor.framebuffer );
     vk_destroy_framebuffer( &vk.motionBlur.result.framebuffer );
+    vk_destroy_framebuffer( &vk.ssr.result.framebuffer );
+    vk_destroy_framebuffer( &vk.ssr.blur.framebuffer );
+    vk_destroy_framebuffer( &vk.ssr.history[0].framebuffer );
+    vk_destroy_framebuffer( &vk.ssr.history[1].framebuffer );
 #endif
 }
 
@@ -644,6 +665,8 @@ _retry:
     if ( devoShadowFirst ) {
         RB_DrawDevoShadowViews();
         vk_end_render_pass();
+    }
+    if ( devoShadowFirst ) {
         if ( vk_find_screenmap_drawsurfs() )
             vk_begin_screenmap_render_pass();
         else
@@ -811,6 +834,10 @@ void vk_end_frame( void )
 
         if ( vk.bloomActive )
             vk_bloom();
+
+        // DevoJK: the ray-traced reflections' test view (r_devoRTView), over the finished
+        // picture - before a screenshot copies it
+        vk_ssr_show_rays();
 
         if ( backEnd.screenshotMask && vk.capture.image )
         {
@@ -1385,11 +1412,11 @@ void R_DevoProfileDraw( void )
 		return;
 	static const char *names[DEVO_PROF_COUNT] = {
 		"2D screen and the rest", "Sun shadows", "Near-lamp shadows", "Depth pre-pass",
-		"Player's view", "Glow", "Other views", "Bloom and gamma"
+		"Player's view", "Glow", "Other views", "Bloom and gamma", "Reflection rays"
 	};
 	static const int order[DEVO_PROF_COUNT] = {
 		DEVO_PROF_SUN, DEVO_PROF_LAMPS, DEVO_PROF_PREPASS, DEVO_PROF_MAIN,
-		DEVO_PROF_GLOW, DEVO_PROF_VIEWS, DEVO_PROF_POST, DEVO_PROF_OTHER
+		DEVO_PROF_GLOW, DEVO_PROF_VIEWS, DEVO_PROF_RAYS, DEVO_PROF_POST, DEVO_PROF_OTHER
 	};
 	const float shade[4] = { 0.0f, 0.0f, 0.0f, 0.6f };
 	const float white[4] = { 1.0f, 1.0f, 1.0f, 1.0f };

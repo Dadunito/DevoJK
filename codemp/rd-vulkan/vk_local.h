@@ -97,8 +97,18 @@ typedef unsigned int uvec4_t[4];
 #ifndef _DEBUG
 #define USE_DEDICATED_ALLOCATION
 #endif
-// depth + msaa + msaa-resolve + screenmap.msaa + screenmap.resolve + screenmap.depth + (bloom_extract + blur pairs + dglow_extract + blur pairs) + dglow-msaa
-#define MAX_ATTACHMENTS_IN_POOL			( 9 + ( ( 1 + VK_NUM_BLUR_PASSES * 2 ) * 2 ) + 1 ) + 1 + (3) + 4 // (motion blur: velocity, tile, neighbour, result) (6+3=9: cubemap.msaa + cubemap.resolve + cubemap.depth) + refraction_extract + (depth_extract + ssao_extract + ssao_blur)
+// How many screen-sized images vk_create_attachments may make, counted with every feature
+// switched on at once. A feature that adds an image there has to add it here too: past the
+// end the game stops at start, and only with the settings that fill the list.
+#define MAX_ATTACHMENTS_IN_POOL			( \
+	4 +										/* main colour, main msaa, depth, capture */ \
+	3 +										/* screenmap: msaa, resolve, depth */ \
+	( 1 + VK_NUM_BLUR_PASSES * 2 ) * 2 + 1 +	/* bloom and dynamic glow: extract + blur pairs each, glow msaa */ \
+	3 +										/* cubemap: msaa, resolve, depth */ \
+	1 +										/* refraction extract */ \
+	4 +										/* depth extract, brdf table, ssao extract and blur */ \
+	5 +										/* screen-space reflections: picture, result, blur, two histories */ \
+	4 )										/* motion blur: velocity, tile, neighbour, result */
 
 #define GLOBAL_SHADER_C
 #include "shaders/glsl/global.h"
@@ -823,28 +833,44 @@ typedef struct {
 	} ssao;
 #endif
 
-	// DevoJK: screen-space reflections - the last frame's picture and eye depth, copied
-	// once the world is drawn (vk_ssr_capture), and the camera they were seen with
-	struct {
-		VkImage			color_image;
-		VkImageView		color_image_view;
-		VkDescriptorSet color_descriptor;
-		VkImage			depth_image;
-		VkImageView		depth_image_view;
-		VkDescriptorSet depth_descriptor;
-		qboolean		valid;			// a frame has been copied since the images were made
-		const void		*world;			// the map it showed
-		float			clip[16];		// its projection * view (column-major, y flipped)
-	} ssr;
-
-	// motion blur: per-pixel velocity, its largest value per tile and per 3x3 tiles,
-	// the blurred picture, and the passes that make them (see vk_motionblur.cpp)
+	// an image that a full-screen pass draws and a later one reads
 	struct vkMotionBlurImage_t {
 		VkImage			image;
 		VkImageView		image_view;
 		VkDescriptorSet descriptor;
 		VkFramebuffer	framebuffer;
 	};
+
+	// DevoJK: screen-space reflections, made once the world is drawn and read by the next
+	// frame's shiny surfaces (see vk_ssr_capture)
+	struct {
+		// the picture the rays look into, kept small and blurred: at the rays' size (half
+		// the screen's by default, r_devoRTQuality), with a half and a quarter of that
+		// beside it, all in this one image
+		VkImage			color_image;
+		VkImageView		color_image_view;
+		VkDescriptorSet color_descriptor;
+		int				w1, h1, w2, h2, w3, h3;
+		vkMotionBlurImage_t result;		// this frame's reflections at the rays' size (w1 x h1, r_devoRTQuality), first as traced, then blurred
+		vkMotionBlurImage_t blur;		// between the two directions of the blur
+		VkPipeline		blur_pipeline;
+		// blended over frames: written in turns, the other one holds the frames before
+		vkMotionBlurImage_t history[2];
+		int				current;		// the one the surfaces read
+		VkPipeline		history_pipeline;
+		VkPipeline		rays_pipeline;	// the trace with rays into the map (r_devoRT)
+		qboolean		showRays;		// the rays' test view is to be shown at the frame's end
+		int				time;			// when it was made (refdef time)
+		int				frame;			// counts the frames, for the trace's changing steps
+		vec3_t			origin;			// where the camera was
+		VkPipelineLayout pipeline_layout;
+		qboolean		valid;			// made at least once since the images were created
+		const void		*world;			// the map it showed
+		float			clip[16];		// its projection * view (column-major, y flipped)
+	} ssr;
+
+	// motion blur: per-pixel velocity, its largest value per tile and per 3x3 tiles,
+	// the blurred picture, and the passes that make them (see vk_motionblur.cpp)
 	struct {
 		vkMotionBlurImage_t velocity;
 		vkMotionBlurImage_t tile;
@@ -914,6 +940,7 @@ typedef struct {
 			vkRenderPass_t velocity;	// two-channel float targets (velocity, tiles)
 			vkRenderPass_t result;		// the blurred colour
 		} motionBlur;
+		vkRenderPass_t ssr;				// DevoJK: screen-space reflections (trace and blur)
 	} render_pass;
 
 	struct {
@@ -1157,6 +1184,9 @@ typedef struct {
 		VkShaderModule motionblur_neighbor_fs;
 		VkShaderModule motionblur_gather_fs;
 		VkShaderModule motionblur_copy_fs;
+		VkShaderModule ssr_rays_fs;		// DevoJK: the ray-traced reflections' trace (tr_devo_rt.cpp)
+		VkShaderModule ssr_blur_fs;
+		VkShaderModule ssr_history_fs;
 #endif
 	} shaders;
 
@@ -1395,6 +1425,7 @@ enum {
 	DEVO_PROF_GLOW,			// dynamic glow
 	DEVO_PROF_VIEWS,		// other views: mirrors, portals, cubemaps, 3D models in the HUD
 	DEVO_PROF_POST,			// bloom and the final gamma pass
+	DEVO_PROF_RAYS,			// the ray-traced reflections' rays (r_devoRT)
 	DEVO_PROF_COUNT
 };
 void		vk_devo_profile_begin( void );
@@ -1521,6 +1552,17 @@ void		vk_ssao_blend( void );
 // motion blur
 void		vk_motion_blur( void );
 void		vk_ssr_capture( void );
+
+// DevoJK ray-traced reflections (tr_devo_rt.cpp)
+VkDescriptorSetLayout	vk_devo_rt_set_layout( void );
+qboolean	vk_devo_rt_ready( void );
+VkDescriptorSet	vk_devo_rt_set( void );
+VkDescriptorSet	vk_devo_rt_light_set( void );
+VkDescriptorSet	vk_devo_rt_models( uint32_t *offset );
+VkDescriptorSetLayout	vk_devo_rt_glass_layout( void );
+VkDescriptorSet	vk_devo_rt_glass_set( void );
+void		vk_devo_rt_destroy( void );
+void		vk_ssr_show_rays( void );
 
 // debug
 void		vk_set_object_name( uint64_t obj, const char *objName, VkDebugReportObjectTypeEXT objType );

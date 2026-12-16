@@ -242,8 +242,6 @@ cvar_t	*r_ssao_bias;
 cvar_t	*r_ssao_falloff;
 #endif
 cvar_t	*r_motionBlur;
-cvar_t	*r_devoSSR;
-cvar_t	*r_devoCubeRadius;
 cvar_t	*r_motionBlurShutter;
 cvar_t	*r_motionBlurSamples;
 cvar_t	*r_motionBlurRadius;
@@ -836,7 +834,7 @@ void R_Register( void )
 	r_DynamicGlowAllStages				= ri.Cvar_Get( "r_DynamicGlowAllStages",			"0",						CVAR_ARCHIVE_ND|CVAR_LATCH, "In Vanilla certain glow stages are skipped, render those anyway" );
 	r_DynamicGlowPasses					= ri.Cvar_Get( "r_DynamicGlowPasses",				"5",						CVAR_ARCHIVE_ND, "" );
 	r_DynamicGlowDelta					= ri.Cvar_Get( "r_DynamicGlowDelta",				"0.8f",						CVAR_ARCHIVE_ND, "" );
-	r_DynamicGlowIntensity				= ri.Cvar_Get( "r_DynamicGlowIntensity",			"0.8",					CVAR_ARCHIVE_ND, "" );
+	r_DynamicGlowIntensity				= ri.Cvar_Get( "r_DynamicGlowIntensity",			"0.4",					CVAR_ARCHIVE_ND, "" );
 	r_DynamicGlowSoft					= ri.Cvar_Get( "r_DynamicGlowSoft",					"1",						CVAR_ARCHIVE_ND, "" );
 	r_DynamicGlowWidth					= ri.Cvar_Get( "r_DynamicGlowWidth",				"0",						CVAR_ARCHIVE_ND|CVAR_LATCH, "" );
 	r_DynamicGlowHeight					= ri.Cvar_Get( "r_DynamicGlowHeight",				"0",						CVAR_ARCHIVE_ND|CVAR_LATCH, "" );
@@ -938,7 +936,7 @@ void R_Register( void )
 	r_offsetUnits						= ri.Cvar_Get( "r_offsetunits",						"-2",						CVAR_CHEAT, "" );
 	r_lockpvs							= ri.Cvar_Get( "r_lockpvs",							"0",						CVAR_CHEAT, "" );
 	r_noportals							= ri.Cvar_Get( "r_noportals",						"0",						CVAR_NONE, "" );
-	r_shadows							= ri.Cvar_Get( "cg_shadows",						"1",						CVAR_NONE, "" );
+	r_shadows							= ri.Cvar_Get( "cg_shadows",						"0",						CVAR_NONE, "" );
 	r_shadowRange						= ri.Cvar_Get( "r_shadowRange",						"1000",						CVAR_NONE, "" );
 	r_marksOnTriangleMeshes				= ri.Cvar_Get( "r_marksOnTriangleMeshes",			"1",						CVAR_ARCHIVE_ND, "" );
 	r_aspectCorrectFonts				= ri.Cvar_Get( "r_aspectCorrectFonts",				"0",						CVAR_ARCHIVE, "" );
@@ -982,7 +980,7 @@ void R_Register( void )
 	r_bloom_intensity					= ri.Cvar_Get("r_bloom_intensity",					"0.06",						CVAR_ARCHIVE_ND, "Final bloom blend factor, default is 0.06 (0.01 subtle, 0.25 very strong; screen-blended, never past white)");
 	ri.Cvar_CheckRange(r_bloom_intensity, 0.001f, 2, qfalse);
 	// DevoJK: where the highlight roll-off at the end of the frame (gamma.frag) starts
-	r_devoToneKnee						= ri.Cvar_Get("r_devoToneKnee",						"0.9",						CVAR_ARCHIVE_ND, "Highlight roll-off: brightness (share of white) where the soft shoulder starts; 1 = off, default 0.9");
+	r_devoToneKnee						= ri.Cvar_Get("r_devoToneKnee",						"1",						CVAR_ARCHIVE_ND, "Highlight roll-off: brightness (share of white) where the soft shoulder starts; 1 = off, default 0.9");
 	ri.Cvar_CheckRange(r_devoToneKnee, 0.3f, 1, qfalse);
 	r_bloom_modulate					= ri.Cvar_Get("r_bloom_modulate",					"0",						CVAR_ARCHIVE_ND, "Modulate extracted color:\n 0: off (color = color, i.e. no changes)\n 1: by itself (color = color * color)\n 2: by intensity (color = color * luma(color))");
 #ifdef HDR_DELUXE_LIGHTMAP
@@ -1043,12 +1041,14 @@ void R_Register( void )
 	r_ssao_bias							= ri.Cvar_Get("r_ssao_bias",						 "0.15",					CVAR_ARCHIVE, "" );
 	r_ssao_falloff						= ri.Cvar_Get("r_ssao_falloff",						 "0.08",					CVAR_ARCHIVE, "" );
 #endif
-	r_motionBlur						= ri.Cvar_Get("r_motionBlur",						"0",						CVAR_ARCHIVE | CVAR_LATCH, "Motion blur of the 3D view: each pixel is blurred along its own motion on screen (camera, players and NPCs), the HUD stays sharp (0 = off, 1 = on)" );
-	r_devoSSR							= ri.Cvar_Get("r_devoSSR",							"0",						CVAR_ARCHIVE | CVAR_LATCH, "Screen-space reflections: shiny floors and walls reflect what is on screen, so a lamp's reflection lies right under the lamp; what the screen doesn't show still comes from the room's cubemap (0 = off: cubemaps only, 1 = on; values up to 2 make them stronger)" );
-	r_devoCubeRadius					= ri.Cvar_Get("r_devoCubeRadius",					"1000",						CVAR_ARCHIVE, "How far away the room's reflection (cubemap) is taken to be from where it was photographed, in map units: a lamp at about that distance reflects right under itself, nearer and farther ones a little off (0 = endlessly far, as in 0.1.55)" );
+	r_motionBlur						= ri.Cvar_Get("r_motionBlur",						"1",						CVAR_ARCHIVE | CVAR_LATCH, "Motion blur of the 3D view: each pixel is blurred along its own motion on screen (camera, players and NPCs), the HUD stays sharp (0 = off, 1 = on)" );
+	r_devoRT							= ri.Cvar_Get("r_devoRT",							"1",							CVAR_ARCHIVE | CVAR_LATCH, "Ray-traced reflections: rays are shot into the map itself, so reflections never stop at the screen's edges; where a ray finds nothing, the map's cubemap shows (0 = cubemaps only, 1 = on; needs a vid_restart)" );
+	r_devoRTView						= ri.Cvar_Get("r_devoRTView",						"0",							CVAR_TEMP, "Ray-traced reflections, test views: 1 = how far each pixel's reflected ray went (blue near, red far, black nothing hit), 2 = how much work each ray was (blue little, red a lot), 3 = what each ray sees" );
+	r_devoRTQuality						= ri.Cvar_Get("r_devoRTQuality",					"0.5",							CVAR_ARCHIVE | CVAR_LATCH, "Ray-traced reflections, quality: how many rays, as a share of the screen's size each way (0.25 = a ray for every 4x4 pixels, the fastest; 0.5 = every 2x2; 1 = one for every pixel, the sharpest and slowest)" );
+	ri.Cvar_CheckRange( r_devoRTQuality, 0.25f, 1.0f, qfalse );
 	r_motionBlurShutter					= ri.Cvar_Get("r_motionBlurShutter",				"8",						CVAR_ARCHIVE, "Motion blur length: the motion during this many milliseconds, the same at any frame rate (8 is about a half-open shutter at 60 fps)" );
 	r_motionBlurSamples					= ri.Cvar_Get("r_motionBlurSamples",				"12",						CVAR_ARCHIVE, "Motion blur samples per pixel, 4 to 32: more is smoother and slower" );
-	r_motionBlurRadius					= ri.Cvar_Get("r_motionBlurRadius",					"48",						CVAR_ARCHIVE | CVAR_LATCH, "Longest motion blur in pixels at 1080p (scaled with the resolution), 8 to 64" );
+	r_motionBlurRadius					= ri.Cvar_Get("r_motionBlurRadius",					"32",						CVAR_ARCHIVE | CVAR_LATCH, "Longest motion blur in pixels at 1080p (scaled with the resolution), 8 to 64" );
 	r_motionBlurCamera					= ri.Cvar_Get("r_motionBlurCamera",					"0.5",						CVAR_ARCHIVE, "Motion blur from the camera's own moving and turning, 0 to 2 (1 = true to the shutter time)" );
 	r_motionBlurCharacters				= ri.Cvar_Get("r_motionBlurCharacters",				"3",						CVAR_ARCHIVE, "Motion blur from other players' and NPCs' own motion, 0 to 6 (1 = true to the shutter time)" );
 	r_motionBlurPlayer					= ri.Cvar_Get("r_motionBlurPlayer",					"0.1",						CVAR_ARCHIVE, "Motion blur of your own character in third person, 0 to 2" );
@@ -1076,7 +1076,7 @@ Ghoul2 Insert Start
 	r_noServerGhoul2					= ri.Cvar_Get( "r_noserverghoul2",					"0",						CVAR_CHEAT, "" );
 	r_Ghoul2AnimSmooth					= ri.Cvar_Get( "r_ghoul2animsmooth",				"0.3",						CVAR_NONE, "" );
 	r_Ghoul2UnSqashAfterSmooth			= ri.Cvar_Get( "r_ghoul2unsqashaftersmooth",		"1",						CVAR_NONE, "" );
-	broadsword							= ri.Cvar_Get( "broadsword",						"0",						CVAR_ARCHIVE_ND, "" );
+	broadsword							= ri.Cvar_Get( "broadsword",						"1",						CVAR_ARCHIVE_ND, "" );
 	broadsword_kickbones				= ri.Cvar_Get( "broadsword_kickbones",				"1",						CVAR_NONE, "" );
 	broadsword_kickorigin				= ri.Cvar_Get( "broadsword_kickorigin",				"1",						CVAR_NONE, "" );
 	broadsword_dontstopanim				= ri.Cvar_Get( "broadsword_dontstopanim",			"0",						CVAR_NONE, "" );

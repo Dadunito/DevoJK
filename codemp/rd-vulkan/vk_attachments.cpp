@@ -344,7 +344,8 @@ void vk_create_attachments( void )
 
     // cubemap
     if ( vk.cubemapActive ) {
-        usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+        // (DevoJK: and copied from - the live cubemap's sides are drawn here first)
+        usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
 
         create_color_attachment( REF_CUBEMAP_SIZE, REF_CUBEMAP_SIZE, VK_SAMPLE_COUNT_1_BIT, vk.color_format,
             usage, &vk.cubeMap.color_image, &vk.cubeMap.color_image_view[0], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, qfalse, VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT );
@@ -395,6 +396,7 @@ void vk_create_attachments( void )
         // screenmap depth
         create_depth_attachment( vk.screenMapWidth, vk.screenMapHeight, (VkSampleCountFlagBits)vk.screenMapSamples,
             &vk.screenMap.depth_image, &vk.screenMap.depth_image_view, qtrue, qfalse );
+
         
         // refraction
         if ( vk.refractionActive )
@@ -437,8 +439,7 @@ void vk_create_attachments( void )
     // depth extract
     if ( vk.depth.extract.enabled )
     {
-        // (DevoJK: copied from as well, for the screen-space reflections)
-        create_color_attachment( glConfig.vidWidth, glConfig.vidHeight, VK_SAMPLE_COUNT_1_BIT, VK_FORMAT_R32_SFLOAT, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT, 
+        create_color_attachment( glConfig.vidWidth, glConfig.vidHeight, VK_SAMPLE_COUNT_1_BIT, VK_FORMAT_R32_SFLOAT, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, 
             &vk.depth.extract.image, &vk.depth.extract.image_view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, qfalse, 0 );
     }
 
@@ -465,15 +466,32 @@ void vk_create_attachments( void )
         }
     #endif
 
-    // DevoJK: screen-space reflections - copies of the last frame's picture and eye depth
-    // (see vk_ssr_capture)
+    // DevoJK: screen-space reflections - the picture the rays look into, and the
+    // reflections made from it (see vk_ssr_capture)
     if ( vk.ssrActive )
     {
-        const VkImageUsageFlags ssrUsage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
-        create_color_attachment( glConfig.vidWidth, glConfig.vidHeight, VK_SAMPLE_COUNT_1_BIT, vk.color_format, ssrUsage,
+        // the picture at the rays' size (r_devoRTQuality: half the screen's by default), a
+        // half and a quarter of that: the largest on top, the other two side by side under
+        // it (see vk_ssr_capture). (Even sizes: the shaders find where the top part ends
+        // as two thirds of the image's height)
+        const float q = Com_Clamp( 0.25f, 1.0f, r_devoRTQuality->value );
+        vk.ssr.w1 = MAX( (int)( glConfig.vidWidth * q ) & ~1, 4 );  vk.ssr.h1 = MAX( (int)( glConfig.vidHeight * q ) & ~1, 4 );
+        vk.ssr.w2 = MAX( vk.ssr.w1 / 2, 2 );          vk.ssr.h2 = MAX( vk.ssr.h1 / 2, 2 );
+        vk.ssr.w3 = MAX( vk.ssr.w2 / 2, 1 );          vk.ssr.h3 = MAX( vk.ssr.h2 / 2, 1 );
+        create_color_attachment( vk.ssr.w1, vk.ssr.h1 + vk.ssr.h2, VK_SAMPLE_COUNT_1_BIT, vk.color_format,
+            VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
             &vk.ssr.color_image, &vk.ssr.color_image_view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, qfalse, 0 );
-        create_color_attachment( glConfig.vidWidth, glConfig.vidHeight, VK_SAMPLE_COUNT_1_BIT, VK_FORMAT_R32_SFLOAT, ssrUsage,
-            &vk.ssr.depth_image, &vk.ssr.depth_image_view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, qfalse, 0 );
+        // (four channels with a full alpha: how far each reflection is to be trusted)
+        create_color_attachment( vk.ssr.w1, vk.ssr.h1, VK_SAMPLE_COUNT_1_BIT, VK_FORMAT_R16G16B16A16_SFLOAT,
+            VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+            &vk.ssr.result.image, &vk.ssr.result.image_view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, qfalse, 0 );
+        create_color_attachment( vk.ssr.w1, vk.ssr.h1, VK_SAMPLE_COUNT_1_BIT, VK_FORMAT_R16G16B16A16_SFLOAT,
+            VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+            &vk.ssr.blur.image, &vk.ssr.blur.image_view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, qfalse, 0 );
+        for ( i = 0; i < 2; i++ )
+            create_color_attachment( vk.ssr.w1, vk.ssr.h1, VK_SAMPLE_COUNT_1_BIT, VK_FORMAT_R16G16B16A16_SFLOAT,
+                VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+                &vk.ssr.history[i].image, &vk.ssr.history[i].image_view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, qfalse, 0 );
         vk.ssr.valid = qfalse;
     }
 
@@ -678,7 +696,10 @@ void vk_destroy_attachments( void )
     }
 #endif
     vk_destroy_image( &vk.ssr.color_image, &vk.ssr.color_image_view );
-    vk_destroy_image( &vk.ssr.depth_image, &vk.ssr.depth_image_view );
+    vk_destroy_image( &vk.ssr.result.image, &vk.ssr.result.image_view );
+    vk_destroy_image( &vk.ssr.blur.image, &vk.ssr.blur.image_view );
+    vk_destroy_image( &vk.ssr.history[0].image, &vk.ssr.history[0].image_view );
+    vk_destroy_image( &vk.ssr.history[1].image, &vk.ssr.history[1].image_view );
     vk.ssr.valid = qfalse;
     vk_destroy_image( &vk.motionBlur.velocity.image, &vk.motionBlur.velocity.image_view );
     vk_destroy_image( &vk.motionBlur.tile.image, &vk.motionBlur.tile.image_view );

@@ -31,7 +31,9 @@ This file is part of DevoJK by Devoted, licensed under GPLv2.
 
 #include <algorithm>
 #include <array>
+#include <climits>
 #include <cstdio>
+#include <cstdlib>
 #include <string>
 #include <vector>
 
@@ -110,7 +112,7 @@ void R_DevoGI_Register( void )
 	r_devoGI_entityLights	= ri.Cvar_Get( "r_devoGI_entityLights",	"1",	CVAR_ARCHIVE | CVAR_LATCH, "DevoGI uses light entities kept in the BSP as light sources" );
 	r_devoGI_threads		= ri.Cvar_Get( "r_devoGI_threads",		"0",	CVAR_ARCHIVE, "DevoGI bake threads (0 = all CPU cores)" );
 	r_devoGI_progress		= ri.Cvar_Get( "r_devoGI_progress",		"1",	CVAR_ARCHIVE, "DevoGI: show a progress screen with a percentage while a map bakes" );
-	r_devoGI_live			= ri.Cvar_Get( "r_devoGI_live",			"0",	CVAR_ARCHIVE | CVAR_LATCH, "DevoGI performance mode\n 0: low spec - everything baked, fastest\n 1: high spec - live sun and light sources with real-time shadows, only bounce light is baked" );
+	r_devoGI_live			= ri.Cvar_Get( "r_devoGI_live",			"1",	CVAR_ARCHIVE | CVAR_LATCH, "DevoGI performance mode\n 0: low spec - everything baked, fastest\n 1: high spec - live sun and light sources with real-time shadows, only bounce light is baked" );
 	r_devoGI_prebake		= ri.Cvar_Get( "r_devoGI_prebake",		"1",	CVAR_ARCHIVE, "DevoGI: bake a map's lighting in the game when it has none yet (0 = never bake in the game, use the Precompile tool; maps without a baked file keep their original lighting)" );
 	r_devoGI_prebakeSet		= ri.Cvar_Get( "r_devoGI_prebakeSet",	"0",	CVAR_ARCHIVE, "DevoGI: which versions to bake when a map loads\n 0: only the one the current performance mode needs\n 1: high spec too\n 2: low spec too\n 3: both, so switching mode never waits" );
 	r_devoGI_movers			= ri.Cvar_Get( "r_devoGI_movers",		"1",	CVAR_ARCHIVE, "Lifts, doors, trains and other moving parts of the map are lit like the map itself: material maps, the live sun and lamps, and players' shadows on them (0 = only their texture and lightmap, as before)" );
@@ -118,7 +120,7 @@ void R_DevoGI_Register( void )
 	r_devoGI_sunStrength	= ri.Cvar_Get( "r_devoGI_sunStrength",	"1",	CVAR_ARCHIVE, "DevoGI live lighting (high spec): strength of the live sun, 1 = as baked (no rebake needed)" );
 	r_devoGI_lowShadows		= ri.Cvar_Get( "r_devoGI_lowShadows",	"1",	CVAR_ARCHIVE | CVAR_LATCH, "DevoGI low spec: characters cast soft real-time shadows from the sun and from light sources close by; everything else stays baked (0 = off)" );
 	r_devoGI_sunShadowSize	= ri.Cvar_Get( "r_devoGI_sunShadowSize",	"2048",	CVAR_ARCHIVE | CVAR_LATCH, "DevoGI live lighting: sun shadow map resolution (1024, 2048 or 4096 - sharper but slower)" );
-	r_devoGI_sunShadowRange	= ri.Cvar_Get( "r_devoGI_sunShadowRange",	"1024",	CVAR_ARCHIVE, "DevoGI live lighting: reach of the sharp sun shadow map around the player, in game units (256-2048; the coarser one takes over further away)" );
+	r_devoGI_sunShadowRange	= ri.Cvar_Get( "r_devoGI_sunShadowRange",	"1382",	CVAR_ARCHIVE, "DevoGI live lighting: reach of the sharp sun shadow map around the player, in game units (256-2048; the coarser one takes over further away)" );
 	r_devoGI_sunShadowRangeFar = ri.Cvar_Get( "r_devoGI_sunShadowRangeFar", "4096", CVAR_ARCHIVE, "DevoGI live lighting: reach of the second, coarser sun shadow map, in game units (up to 8192; beyond it the baked shadows take over)" );
 	r_devoGI_sunShadowFar	= ri.Cvar_Get( "r_devoGI_sunShadowFar",	"0",	CVAR_ARCHIVE, "DevoGI live lighting: distant live sun shadows - a second, coarser live sun shadow map beyond the sharp one\n 0: off - beyond the sharp live shadows around the player (r_devoGI_sunShadowRange) only the baked sun shadows (one sun view less per frame)\n 1: on, live out to r_devoGI_sunShadowRangeFar" );
 	r_devoGI_lampBoost		= ri.Cvar_Get( "r_devoGI_lampBoost",	"1.5",	CVAR_ARCHIVE | CVAR_LATCH, "DevoGI: how much brighter than the original map the light sources are (1 = the same, 1.5 = half again, up to 4); their reach grows with it. Needs a rebake" );
@@ -428,6 +430,129 @@ file is missing, the map is baked again and the file rewritten.
 */
 
 /*
+Bakes over 2 GB. The engine's file functions count bytes in a 32-bit number, so a file
+that big (a large map at scale 12 with four layers of lamp masks, mp/ffa5) has no size
+for them: it looked missing, the map was baked all over again, and saving that bake
+emptied the old file and then wrote nothing. Files of that size are read and written
+here directly; every other one still goes through the engine, pk3 files included.
+*/
+
+#ifndef _WIN32
+	#define _fseeki64 fseeko	// (64-bit there as it is)
+	#define _ftelli64 ftello
+#endif
+
+// the path on disk of a loose file over 2 GB, "" when the engine can handle the file: the
+// first one found in the engine's own order (mod folder, base mod, base; home path first)
+static std::string R_DevoGI_BigFile( const char *name, long long *size = NULL ) {
+	char mod[MAX_QPATH], baseMod[MAX_QPATH];
+	ri.Cvar_VariableStringBuffer( "fs_game", mod, sizeof( mod ) );
+	ri.Cvar_VariableStringBuffer( "fs_basegame", baseMod, sizeof( baseMod ) );
+	const char *dirs[] = { mod, baseMod, "base" };
+	const char *roots[] = { "fs_homepath", "fs_basepath", "fs_cdpath" };
+	for ( const char *dir : dirs ) {
+		if ( !dir[0] )
+			continue;
+		for ( const char *rootVar : roots ) {
+			char root[MAX_OSPATH];
+			ri.Cvar_VariableStringBuffer( rootVar, root, sizeof( root ) );
+			if ( !root[0] )
+				continue;
+			const std::string path = std::string( root ) + "/" + dir + "/" + name;
+			FILE *f = fopen( path.c_str(), "rb" );
+			if ( !f )
+				continue;
+			_fseeki64( f, 0, SEEK_END );
+			const long long bytes = _ftelli64( f );
+			fclose( f );
+			if ( size )
+				*size = bytes;
+			return bytes > INT_MAX ? path : std::string();
+		}
+	}
+	return std::string();
+}
+
+static bool R_DevoGI_BakeExists( const char *name ) {
+	return !R_DevoGI_BigFile( name ).empty() || ri.FS_ReadFile( name, NULL ) > 0;
+}
+
+// a bake file in memory, whatever its size; freed with the object. data NULL: no such file
+struct giBakeFile {
+	byte	*data = NULL;
+	size_t	size = 0;
+
+	explicit giBakeFile( const char *name ) {
+		long long bytes = 0;
+		const std::string big = R_DevoGI_BigFile( name, &bytes );
+		if ( big.empty() ) {
+			void *buffer = NULL;
+			const long len = ri.FS_ReadFile( name, &buffer );
+			data = (byte *)buffer;
+			size = len > 0 ? (size_t)len : 0;
+			return;
+		}
+		own = true;
+		FILE *f = fopen( big.c_str(), "rb" );
+		data = (byte *)malloc( (size_t)bytes );
+		if ( f && data && fread( data, 1, (size_t)bytes, f ) == (size_t)bytes ) {
+			size = (size_t)bytes;
+		} else {
+			ri.Printf( PRINT_WARNING, "DevoGI: couldn't read %s (%lld MB; enough free memory?)\n", name, bytes / ( 1024 * 1024 ) );
+			free( data );
+			data = NULL;
+		}
+		if ( f )
+			fclose( f );
+	}
+	~giBakeFile() { Free(); }
+	void Free( void ) {
+		if ( data && own )
+			free( data );
+		else if ( data )
+			ri.FS_FreeFile( data );
+		data = NULL;
+		size = 0;
+	}
+	giBakeFile( const giBakeFile & ) = delete;
+	giBakeFile &operator=( const giBakeFile & ) = delete;
+
+private:
+	bool	own = false;	// from malloc, not the engine
+};
+
+// saves a bake where the engine saves its files (home path, the current mod's folder). A big
+// one goes into a file next to it first, so an old bake is only replaced by a complete one
+static void R_DevoGI_SaveBake( const char *name, const std::vector<byte> &file ) {
+	if ( file.size() <= INT_MAX ) {
+		ri.FS_WriteFile( name, file.data(), (int)file.size() );
+		ri.Printf( PRINT_ALL, "DevoGI: saved %s\n", name );
+		return;
+	}
+	char root[MAX_OSPATH], mod[MAX_QPATH];
+	ri.Cvar_VariableStringBuffer( "fs_homepath", root, sizeof( root ) );
+	ri.Cvar_VariableStringBuffer( "fs_game", mod, sizeof( mod ) );
+	if ( !mod[0] )
+		ri.Cvar_VariableStringBuffer( "fs_basegame", mod, sizeof( mod ) );
+	if ( !mod[0] )
+		Q_strncpyz( mod, "base", sizeof( mod ) );
+	const std::string temp = std::string( name ) + ".part";
+	const std::string path = std::string( root ) + "/" + mod + "/" + name, tempPath = path + ".part";
+	ri.FS_WriteFile( temp.c_str(), "", 1 );		// (the engine makes the folders)
+	FILE *f = fopen( tempPath.c_str(), "wb" );
+	bool ok = f && fwrite( file.data(), 1, file.size(), f ) == file.size();
+	if ( f )
+		ok = fclose( f ) == 0 && ok;
+	if ( ok ) {
+		remove( path.c_str() );
+		ok = rename( tempPath.c_str(), path.c_str() ) == 0;
+	} else {
+		remove( tempPath.c_str() );
+	}
+	ri.Printf( ok ? PRINT_ALL : PRINT_WARNING, ok ? "DevoGI: saved %s\n" : "DevoGI: couldn't save %s (disk full?)\n", name );
+}
+
+/*
 The bake file of a map: <map>_HI_GI.DAT for high spec (r_devoGI_live 1), <map>_LO_GI.DAT
 for low spec. forReading also finds a bake saved under the old names (<map>.live.devogi,
 <map>.devogi) when there is no file with the new name; new bakes are always saved under
@@ -435,10 +560,10 @@ the new names.
 */
 static void R_DevoGI_BakeName( const char *base, bool live, char *out, int size, bool forReading ) {
 	Com_sprintf( out, size, live ? "%s_HI_GI.DAT" : "%s_LO_GI.DAT", base );
-	if ( forReading && ri.FS_ReadFile( out, NULL ) <= 0 ) {
+	if ( forReading && !R_DevoGI_BakeExists( out ) ) {
 		char old[MAX_QPATH];
 		Com_sprintf( old, sizeof( old ), live ? "%s.live.devogi" : "%s.devogi", base );
-		if ( ri.FS_ReadFile( old, NULL ) > 0 )
+		if ( R_DevoGI_BakeExists( old ) )
 			Q_strncpyz( out, old, size );
 	}
 }
@@ -625,7 +750,15 @@ byte *R_DevoGI_Process( const char *mapName, const byte *fileBase, const dheader
 		// read only the file's header to see whether it is still good
 		bool upToDate = false;
 		fileHandle_t f;
-		if ( ri.FS_FOpenFileRead( otherName, &f, qfalse ) > 0 && f ) {
+		const std::string big = R_DevoGI_BigFile( otherName );
+		if ( !big.empty() ) {
+			std::vector<byte> head( DG_CacheHeaderSize() );
+			FILE *bf = fopen( big.c_str(), "rb" );
+			upToDate = bf && fread( head.data(), 1, head.size(), bf ) == head.size()
+				&& DG_CacheHeaderMatches( head.data(), head.size(), DG_BspHash( fileBase ), otherHash );
+			if ( bf )
+				fclose( bf );
+		} else if ( ri.FS_FOpenFileRead( otherName, &f, qfalse ) > 0 && f ) {
 			std::vector<byte> head( DG_CacheHeaderSize() );
 			const int got = ri.FS_Read( head.data(), (int)head.size(), f );
 			ri.FS_FCloseFile( f );
@@ -637,8 +770,7 @@ byte *R_DevoGI_Process( const char *mapName, const byte *fileBase, const dheader
 			if ( DG_Bake( mapName, fileBase, other, otherScale, otherResult ) ) {
 				R_DevoGI_BakeName( base, !live, otherName, sizeof( otherName ), false );
 				const std::vector<byte> file = DG_WriteCache( DG_BspHash( fileBase ), otherHash, otherResult );
-				ri.FS_WriteFile( otherName, file.data(), (int)file.size() );
-				ri.Printf( PRINT_ALL, "DevoGI: saved %s\n", otherName );
+				R_DevoGI_SaveBake( otherName, file );
 			}
 		}
 	}
@@ -649,11 +781,9 @@ byte *R_DevoGI_Process( const char *mapName, const byte *fileBase, const dheader
 
 	// ---- 1. is there a baked file for exactly this map and these settings? ----
 	if ( !r_devoGI_rebuild->integer ) {
-		void *cache = NULL;
-		const int len = ri.FS_ReadFile( cacheName, &cache );
-		if ( cache ) {
-			const size_t cacheLen = len > 0 ? (size_t)len : 0;
-			haveResult = DG_ReadCache( (const byte *)cache, cacheLen, fileBase, bspHash, settingsHash, scale, result );
+		giBakeFile cache( cacheName );
+		if ( cache.data ) {
+			haveResult = DG_ReadCache( cache.data, cache.size, fileBase, bspHash, settingsHash, scale, result );
 			const char *question = NULL;
 			if ( haveResult && DG_MaterialsChanged( result.materials.data(), result.materials.size() ) )
 				question = "Texture and shader change detected. Rebake?";
@@ -661,13 +791,13 @@ byte *R_DevoGI_Process( const char *mapName, const byte *fileBase, const dheader
 				// it fits the map and the detail, only not the settings key: the lighting
 				// settings changed, or (bakes from before textures were tracked) the shaders
 				DG_SetAcceptAnySettings( true );
-				haveResult = DG_ReadCache( (const byte *)cache, cacheLen, fileBase, bspHash, settingsHash, scale, result );
+				haveResult = DG_ReadCache( cache.data, cache.size, fileBase, bspHash, settingsHash, scale, result );
 				DG_SetAcceptAnySettings( false );
 				if ( haveResult )
 					question = result.materials.empty() ? "Texture and shader change detected. Rebake?"
 						: "Lighting settings changed. Rebake?";
 			}
-			ri.FS_FreeFile( cache );
+			cache.Free();
 			if ( question ) {
 				ri.Printf( PRINT_ALL, "DevoGI: %s: %s\n", base, question );
 				if ( R_DevoGI_AskRebake( base, question ) ) {
@@ -698,8 +828,7 @@ byte *R_DevoGI_Process( const char *mapName, const byte *fileBase, const dheader
 			return NULL;
 		const std::vector<byte> file = DG_WriteCache( bspHash, settingsHash, result );
 		R_DevoGI_BakeName( base, r_devoGI_live->integer != 0, cacheName, sizeof( cacheName ), false );
-		ri.FS_WriteFile( cacheName, file.data(), (int)file.size() );
-		ri.Printf( PRINT_ALL, "DevoGI: saved %s\n", cacheName );
+		R_DevoGI_SaveBake( cacheName, file );
 	}
 
 	gi_vertexColors.swap( result.vertexColors );
@@ -710,6 +839,10 @@ byte *R_DevoGI_Process( const char *mapName, const byte *fileBase, const dheader
 	gi_lightmapMoves.swap( result.lightmapMoves );
 	*outNumPages = DG_NumPages( result );
 	gi_smoothMapNormals = true;
+
+	// the full bake's light, lamps and sun included, for what the ray-traced reflections hit
+	// (tr_devo_rt.cpp): live lighting hands the GPU only the bounce light below
+	R_DevoRT_SetBakedLight( result.lightmaps.data(), DG_NumPages( result ), result.pageSize );
 
 	// ---- 3a. real-time lighting: the GPU gets bounce light only, the lamps come live ----
 	const int numPages = (int)( result.lightmaps.size() / ( (size_t)result.pageSize * result.pageSize * 3 ) );
@@ -753,18 +886,17 @@ byte *R_DevoGI_Process( const char *mapName, const byte *fileBase, const dheader
 		} else if ( gi_live.lampsBaked && !gi_live.lampMask.empty() ) {
 			char lowName[MAX_QPATH];
 			R_DevoGI_BakeName( base, false, lowName, sizeof( lowName ), true );
-			void *lowFile = NULL;
-			const int lowLen = ri.FS_ReadFile( lowName, &lowFile );
-			if ( lowFile ) {
+			giBakeFile lowFile( lowName );
+			if ( lowFile.data ) {
 				dgSettings lowSet = settings;
 				lowSet.liveOnly = 0;
 				const int lowScale = DG_ChooseScale( lowSet, maxScale );
 				dgResult low;
 				DG_SetAcceptAnySettings( true );
-				const bool ok = DG_ReadCache( (const byte *)lowFile, lowLen > 0 ? (size_t)lowLen : 0, fileBase, bspHash,
+				const bool ok = DG_ReadCache( lowFile.data, lowFile.size, fileBase, bspHash,
 					DG_SettingsHash( lowSet, lowScale ), lowScale, low );
 				DG_SetAcceptAnySettings( false );
-				ri.FS_FreeFile( lowFile );
+				lowFile.Free();
 				const int lps = low.pageSize;
 				const bool fits = ok && lps > 0 && DG_NumPages( low ) == numPages && low.lightmapMoves.size() == gi_lightmapMoves.size()
 					&& low.lightmaps.size() == (size_t)numPages * lps * lps * 3;

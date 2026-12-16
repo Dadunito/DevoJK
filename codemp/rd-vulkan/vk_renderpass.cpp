@@ -912,6 +912,8 @@ void vk_create_render_passes()
         vk_create_motionblur_renderpass( &vk.render_pass.motionBlur.velocity, VK_FORMAT_R16G16_SFLOAT, "motion blur velocity" );
         vk_create_motionblur_renderpass( &vk.render_pass.motionBlur.result, vk.color_format, "motion blur result" );
     }
+    if ( vk.ssrActive )
+        vk_create_motionblur_renderpass( &vk.render_pass.ssr, VK_FORMAT_R16G16B16A16_SFLOAT, "screen-space reflections" );
 #endif
 }
 
@@ -964,6 +966,7 @@ void vk_destroy_render_passes( void )
 #endif
     vk_destroy_render_pass( &vk.render_pass.motionBlur.velocity );
     vk_destroy_render_pass( &vk.render_pass.motionBlur.result );
+    vk_destroy_render_pass( &vk.render_pass.ssr );
 #endif
 }
 

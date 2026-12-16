@@ -696,6 +696,7 @@ void RE_RenderScene( const refdef_t *fd ) {
 	}
 
 	R_RenderView(&parms);
+
 	if (tr.needScreenMap)
 	{
 		if (lastRenderCommand == RC_DRAW_BUFFER) {

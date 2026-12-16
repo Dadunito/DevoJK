@@ -373,7 +373,7 @@ static void vk_update_camera_constants( const trRefdef_t *refdef, const viewParm
 	Com_Memcpy( uniform.viewOrigin, refdef->vieworg, sizeof( vec3_t) );
 	uniform.viewOrigin[3] = refdef->floatTime;
 
-	// DevoJK: screen-space reflections look into the last frame's picture (vk_ssr_capture):
+	// DevoJK: screen-space reflections were made from the last frame (vk_ssr_capture):
 	// only in the player's own view of the same map - not while the cubemaps are taken, in
 	// a portal, a sky portal or a view without the map
 	if ( vk.ssrActive && vk.ssr.valid && vk.ssr.world == tr.world && tr.world
@@ -381,7 +381,7 @@ static void vk_update_camera_constants( const trRefdef_t *refdef, const viewParm
 		&& !( refdef->rdflags & ( RDF_NOWORLDMODEL | RDF_SKYBOXPORTAL ) ) ) {
 		Com_Memcpy( uniform.ssrPrevClip, vk.ssr.clip, sizeof( vk.ssr.clip ) );
 		uniform.ssrParams[0] = 1.0f;
-		uniform.ssrParams[1] = Com_Clamp( 0.0f, 2.0f, r_devoSSR->value );
+		uniform.ssrParams[1] = 1.0f;	// (their strength)
 	}
 
 	/*
@@ -951,6 +951,12 @@ void RB_AddDrawItem( Pass *pass, const DrawItem& drawItem )
 		if ( pass->numDrawItems >= pass->maxDrawItems )
 		{
 			assert(!"Ran out of space for pass");
+			// DevoJK: what this item would have bound is still missing on the graphics card,
+			// so the next one binds it along with its own
+			if ( drawItem.pipeline_layout == vk.pipeline_layout && drawItem.descriptor_set.start != ~0U ) {
+				vk.cmd->descriptor_set.start = drawItem.descriptor_set.start;
+				vk.cmd->descriptor_set.end = drawItem.descriptor_set.end;
+			}
 			return;
 		}
 
@@ -959,6 +965,28 @@ void RB_AddDrawItem( Pass *pass, const DrawItem& drawItem )
 	}
 
 	RB_DrawItems( 1, &drawItem ); // draw immidiate	
+}
+
+/*
+DevoJK: binds everything a draw item uses, not only what changed since the one before it.
+A pass drawn a second time (the depth pre-pass, then the lit one) starts over with the
+pictures of its last item still bound, while its first items only bind what differed when
+they were put in the list. With glass in view, which is drawn last, the floors then showed
+the picture meant for the glass.
+*/
+static void RB_BindAllDescriptorSets( const DrawItem& drawItem )
+{
+	if ( drawItem.pipeline_layout != vk.pipeline_layout )
+		return;		// (surface sprites bind all of theirs anyway)
+
+	const int sets = ( vk.maxBoundDescriptorSets >= VK_DESC_COUNT ) ? VK_DESC_COUNT : 4;
+	for ( int i = 0; i < sets; i++ ) {
+		if ( drawItem.descriptor_set.current[i] == VK_NULL_HANDLE )
+			continue;
+		DrawItem one = drawItem;
+		one.descriptor_set.start = one.descriptor_set.end = i;
+		RB_BindDescriptorSets( one );
+	}
 }
 
 static void RB_SubmitRenderPass( Pass& renderPass, Allocator& allocator )
@@ -977,6 +1005,7 @@ static void RB_SubmitRenderPass( Pass& renderPass, Allocator& allocator )
 			vk_devo_profile_mark( profPrev == DEVO_PROF_MAIN ? DEVO_PROF_PREPASS : profPrev );
 			RB_DrawItems( renderPass.numDrawItems, renderPass.drawItems, qtrue );
 			vk_devo_profile_mark( profPrev );
+			RB_BindAllDescriptorSets( renderPass.drawItems[0] );
 		}
 	}
 	RB_DrawItems ( renderPass.numDrawItems, renderPass.drawItems );
@@ -1476,8 +1505,8 @@ static void vk_postfx_pass(void)
 	// ~sunny, transition to z-prepass later
 	vk_depth_extract( glConfig.vidWidth, glConfig.vidHeight );
 
-	// DevoJK: this frame's picture and depth, for the next frame's screen-space
-	// reflections (before the SSAO and the motion blur change the picture)
+	// DevoJK: the screen-space reflections in this frame's picture, for the next frame's
+	// shiny surfaces (before the SSAO and the motion blur change the picture)
 	if ( mainView )
 		vk_ssr_capture();
 

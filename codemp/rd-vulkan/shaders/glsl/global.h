@@ -40,10 +40,10 @@
 #define VK_DESC_PBR_CUBEMAP				8
 #define VK_DESC_PBR_DELUXE				9
 #define VK_DESC_DEVO_MASK				10	// DevoJK: DevoGI lamp shadow masks of the lightmap
-#define VK_DESC_DEVO_SSR_COLOR			11	// DevoJK: the last frame's picture, for screen-space reflections
+#define VK_DESC_DEVO_SSR_COLOR			11	// DevoJK: the finished screen-space reflections of the last frame
 #define VK_DESC_DEVO_SSR_DEPTH			12	// DevoJK: the last frame's eye depth, for screen-space reflections
-//#define VK_DESC_PBR_IRRADIANCE		13
-#define VK_DESC_COUNT					13	// use 14 for irradiance testing
+#define VK_DESC_DEVO_SSR_PICTURE		13	// DevoJK: glass's own ray-traced reflections: the rays' data and the last frame's picture
+#define VK_DESC_COUNT					14
 #else
 #define VK_DESC_COUNT					5
 #endif
@@ -134,7 +134,7 @@ STRUCT(
 // DevoJK: ssrPrevClip takes a point in the world to where it was on the last frame's
 // screen (that frame's projection * view, y flipped as the pipelines draw it); ssrParams.x
 // is 1 when this view may use screen-space reflections (the player's own view, with a
-// last frame of the same map to look into), y = how strong they are (r_devoSSR)
+// last frame of the same map to look into), y = how strong they are
 STRUCT(
     VEC4( viewOrigin )
     MAT4( ssrPrevClip )
@@ -235,9 +235,6 @@ STRUCT (
 		// DevoJK: x = 1 for the map's own surfaces, which may use screen-space reflections
 		// (the shader needs the spot in world space, which a moving model doesn't give)
 		VEC4				( devoSSR )
-		// DevoJK: where this surface's cubemap was photographed (xyz) and how far away the
-		// room it shows is taken to be (w, r_devoCubeRadius; 0 = endlessly far)
-		VEC4				( devoCube )
     , vkUniformGlobal_t )
 
     #undef TCMOD_T
@@ -404,6 +401,33 @@ STRUCT (
 	VEC4	( strength )
 	VEC4	( params )
 , vkMotionBlur_t )
+
+/*
+DevoJK screen-space reflections (one push block for all their passes):
+eye        - x: ax, y: cx, z: ay (eye position from a pixel and its depth, as in the motion
+             blur above), w: where the half-size picture ends in the shrunk picture's image
+params     - xy: the blur's step between samples, in half-size pixels; z: shifts where the
+             rays' steps start, different every frame; w: how much of this frame goes into
+             the blend with the frames before (1 = all of it)
+prev_x/y/w - as in the motion blur: from this frame's eye space to the last frame's screen
+up         - xyz: the world's up direction in eye space; w: not used
+*/
+
+// The traced and the half blurred image carry a second number in their alpha: how far the
+// reflected thing lies behind the mirror, seen from the eye (0 = right at the surface, 1 =
+// far), in 16 steps. The blur needs it - see ssr_blur.frag. Sharp ones get the small
+// numbers, where a 16-bit float is finest.
+#define DEVO_SSR_PACK( trust, far )	( floor( clamp( far, 0.0, 1.0 ) * 15.0 + 0.5 ) * 2.0 + clamp( trust, 0.0, 1.0 ) )
+#define DEVO_SSR_FAR( a )			( floor( ( a ) * 0.5 ) / 15.0 )
+#define DEVO_SSR_TRUST( a )			( ( a ) - floor( ( a ) * 0.5 ) * 2.0 )
+STRUCT (
+	VEC4	( eye )
+	VEC4	( params )
+	VEC4	( prev_x )
+	VEC4	( prev_y )
+	VEC4	( prev_w )
+	VEC4	( up )
+, vkSSR_t )
 
 // moving-model spheres per frame in the motion blur buffer: eye-space centre and radius,
 // then eye-space motion since the previous frame (w: 1 = the player's own model)

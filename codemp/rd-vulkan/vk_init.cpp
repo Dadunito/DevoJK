@@ -534,7 +534,7 @@ void vk_initialize( void )
 	if ( r_specularMapping->integer )
 		vk.specularMappingActive = qtrue;
 
-	if ( ( !vk.normalMappingActive && !vk.specularMappingActive ) || vk.maxBoundDescriptorSets < 11 )
+	if ( ( !vk.normalMappingActive && !vk.specularMappingActive ) || vk.maxBoundDescriptorSets < VK_DESC_COUNT )
 		vk.useFastLight = qtrue;
 
 #ifdef VK_DLIGHT_GPU
@@ -588,10 +588,12 @@ void vk_initialize( void )
 	if ( r_motionBlur->integer && vk.fboActive )
 		vk.motionBlurActive = qtrue;
 
-	// DevoJK: screen-space reflections (the framebuffer path too: they copy the main
-	// colour buffer; and they add to the cubemap reflections, so they need those)
+	// DevoJK: the ray-traced reflections (tr_devo_rt.cpp; the framebuffer path too: they
+	// copy the main colour buffer; and they lie over the cubemap reflections, so they need
+	// those). Their passes still carry the "ssr" names of the screen-space reflections
+	// they grew out of
 #ifdef VK_CUBEMAP
-	if ( r_devoSSR->value > 0.0f && vk.fboActive && vk.cubemapActive )
+	if ( r_devoRT->integer && vk.fboActive && vk.cubemapActive )
 		vk.ssrActive = qtrue;
 #endif
 
@@ -730,6 +732,9 @@ void vk_shutdown( void )
 		qvkDestroyPipelineLayout(vk.device, vk.motionBlur.pipeline_layout, NULL);
 		qvkDestroyPipelineLayout(vk.device, vk.motionBlur.velocity_layout, NULL);
 	}
+	if ( vk.ssrActive )
+		qvkDestroyPipelineLayout(vk.device, vk.ssr.pipeline_layout, NULL);
+	vk_devo_rt_destroy();
 #endif
 
 #ifdef USE_VBO	

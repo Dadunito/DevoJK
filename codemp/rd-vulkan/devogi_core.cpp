@@ -251,6 +251,10 @@ struct lump_t {
 #define LUMP_LIGHTMAPS		14
 #define LUMP_LIGHTGRID		15
 #define LUMP_LIGHTARRAY		17
+#define LUMP_PLANES		2
+#define LUMP_NODES		3
+#define LUMP_LEAFS		4
+#define LUMP_VISIBILITY		16
 #define HEADER_LUMPS		18
 
 struct dheader_t {
@@ -328,6 +332,7 @@ static_assert( sizeof( dsurface_t ) == 148, "dsurface_t must match the BSP file"
 
 
 #include <algorithm>
+#include <array>
 #include <functional>
 #include <map>
 #include <queue>
@@ -343,7 +348,7 @@ static_assert( sizeof( dsurface_t ) == 148, "dsurface_t must match the BSP file"
 #include <vector>
 
 // Bump this whenever the bake changes in a way that should invalidate old bake files.
-#define DEVOGI_VERSION		55
+#define DEVOGI_VERSION		56
 // how far short of a flare its shadow rays stop (see devoLight_t::clearance)
 #define DEVOGI_FLARE_CLEARANCE	32.0f
 // the size of a flare's light (see devoLight_t::softRadius)
@@ -558,6 +563,8 @@ struct devoLight_t {
 	gvec3	rectCentre;
 	gvec3	axisU, axisV;
 	float	halfU = 0, halfV = 0;
+	bool	masked = false;			// a lit spot of a glow mask (see giGlowMask)
+	bool	fixedStrength = false;	// stays out of the calibration (see gi_calibrate)
 };
 
 static std::vector<devoLight_t>	gi_lights;
@@ -3216,6 +3223,15 @@ brightness - no more blown-out lamps next to dark ones.
 */
 
 /*
+How close two patches of one shader must be to count as one lamp. The spots of a glow
+mask are already whole lights of their own (a door's left and right status light), so
+they have to be nearly touching.
+*/
+static float gi_lamp_link( const devoLight_t &a, const devoLight_t &b ) {
+	return Q_max( a.size, b.size ) * 1.5f + ( a.masked && b.masked ? 2.0f : 8.0f );
+}
+
+/*
 The lamps: neighbouring glowing patches of one shader facing the same way belong
 to one lamp (the same rule gi_build_fixtures uses for the live lights). Returns
 each light's lamp number, -1 for light entities; 'count' gets the number of lamps.
@@ -3235,7 +3251,7 @@ static std::vector<int> gi_lamp_clusters( int &count ) {
 			if ( b.shader != a.shader || gdot( a.normal, b.normal ) < 0.9f )
 				continue;
 			const gvec3 d = a.origin - b.origin;
-			const float link = Q_max( a.size, b.size ) * 1.5f + 8.0f;
+			const float link = gi_lamp_link( a, b );
 			if ( gdot( d, d ) > link * link )
 				continue;
 			parent[root( i )] = root( j );
@@ -3257,7 +3273,134 @@ static std::vector<int> gi_lamp_clusters( int &count ) {
 struct giCalibSample {
 	float					target;		// old lightmap brightness at this texel
 	std::vector<std::pair<int, float>>	parts;	// (group, brightness at strength 1)
+	std::vector<std::pair<int, float>>	fixedParts;	// the same for the lights that aren't fitted
 };
+
+/*
+Coloured light, balanced by how much of one colour comes together.
+
+The fit in gi_calibrate compares brightness only, and the eye (and so the fit) takes a
+red light for much darker than a white one of the same strength: a red lamp standing in
+for the white light entities the old compile removed ends up several times too strong.
+Several of them in one small room drown it in red (mp/duel4), while the same strips
+spread through a big one barely show (mp/duel2).
+
+So after the fit, every coloured lamp looks at the surfaces it lights: how much light of
+its own colour falls there in all - from itself, from lamps of its type and from any other
+light of a similar hue, walls and shadows counted. That level is brought towards
+DG_HUE_LEVEL:
+
+    strength *= ( DG_HUE_LEVEL / level ) ^ ( part * colour )
+
+  part    how much of that light comes from lamps of its own type. The lamps that make
+          the flood are turned down; a small red button next to them keeps its glow.
+  colour  how saturated the lamp is: 0 for white and warm white (never touched), 1 from
+          a clear colour on, rising smoothly in between.
+
+Faint lights (below DG_HUE_FAINT_LO, a door's status light) are never turned up: they are
+meant to be small. Lights with a fixed strength count, and can be turned down, not up;
+fires and the sun count as well but keep their strength (fires have gi_share_fires).
+
+Levels are in lightmap steps (0-255) of the lamp's strongest channel above its weakest,
+before lampBoost.
+*/
+#define DG_HUE_LEVEL	60.0f	// the level lamps of one colour are brought to, together
+#define DG_HUE_NEAR		25.0f	// hues up to this far apart (degrees) count as the same colour,
+#define DG_HUE_FAR		50.0f	// less and less up to here
+#define DG_HUE_LOWEST	0.15f	// a lamp is never turned down further than this
+#define DG_HUE_HIGHEST	1.6f	// nor up further than this
+#define DG_HUE_FAINT_LO	3.0f	// no turning up at this level and below,
+#define DG_HUE_FAINT_HI	12.0f	// in full from here on
+
+// a colour's place on the colour wheel, in degrees (0 red, 120 green, 240 blue)
+static float gi_hue( const gvec3 &c ) {
+	const float hi = Q_max( c.x, Q_max( c.y, c.z ) ), lo = Q_min( c.x, Q_min( c.y, c.z ) ), d = hi - lo;
+	if ( d <= 1e-6f )
+		return 0.0f;
+	const float h = 60.0f * ( hi == c.x ? ( c.y - c.z ) / d : ( hi == c.y ? 2.0f + ( c.z - c.x ) / d : 4.0f + ( c.x - c.y ) / d ) );
+	return h < 0.0f ? h + 360.0f : h;
+}
+
+/*
+Balances the coloured lamps (see above). 'samples' are the fit's sample points with every
+light group's brightness there at strength 1; 'typeOf' gives the lamp type of a group,
+'keep' marks the groups with a fixed strength. Changes groupScale.
+*/
+static void gi_balance_colours( const std::vector<giCalibSample> &samples, const std::vector<int> &typeOf,
+	const std::vector<char> &keep, std::vector<float> &groupScale ) {
+	const int G = (int)groupScale.size();
+
+	// each group's colour: its lights' mix
+	std::vector<gvec3> mix( G );
+	for ( const devoLight_t &lt : gi_lights )
+		if ( lt.group >= 0 && lt.group < G )
+			mix[lt.group] += lt.color * lt.photons;
+	std::vector<float> hue( G, 0.0f ), chroma( G, 0.0f ), colour( G, 0.0f );
+	bool any = false;
+	for ( int g = 0; g < G; g++ ) {
+		const float hi = Q_max( mix[g].x, Q_max( mix[g].y, mix[g].z ) ), lo = Q_min( mix[g].x, Q_min( mix[g].y, mix[g].z ) );
+		const float luma = gi_luma( mix[g] );
+		if ( g == gi_sunGroup || hi <= 0 || luma <= 0 )
+			continue;
+		hue[g] = gi_hue( mix[g] );
+		chroma[g] = ( hi - lo ) / luma;		// brightness -> strongest channel above the weakest
+		colour[g] = Com_Clamp( 0.0f, 1.0f, ( 0.6f - lo / hi ) / 0.3f );
+		any |= colour[g] > 0;
+	}
+	if ( !any )
+		return;
+	auto alike = [&]( int a, int b ) {
+		float d = fabsf( hue[a] - hue[b] );
+		d = Q_min( d, 360.0f - d );
+		return Com_Clamp( 0.0f, 1.0f, ( DG_HUE_FAR - d ) / ( DG_HUE_FAR - DG_HUE_NEAR ) );
+	};
+
+	// what falls on the surfaces each lamp lights: all light of its colour, and its type's
+	// part of it. Averaged with the square root of the lamp's own light there, so the room
+	// counts and not only the bright spot right at the lamp
+	std::vector<double> weight( G, 0.0 ), level( G, 0.0 ), ofType( G, 0.0 );
+	std::vector<std::pair<int, float>> here;
+	for ( const giCalibSample &cs : samples ) {
+		here.clear();
+		for ( const auto *parts : { &cs.parts, &cs.fixedParts } )
+			for ( const auto &p : *parts )
+				if ( colour[p.first] > 0 && groupScale[p.first] > 0 )
+					here.push_back( std::make_pair( p.first, p.second * groupScale[p.first] * chroma[p.first] ) );
+		for ( const auto &a : here ) {
+			double all = 0, own = 0;
+			for ( const auto &b : here ) {
+				const double l = b.second * alike( a.first, b.first );
+				all += l;
+				if ( typeOf[a.first] == typeOf[b.first] )
+					own += l;
+			}
+			const double w = sqrt( (double)a.second );
+			weight[a.first] += w;
+			level[a.first] += w * all;
+			ofType[a.first] += w * own;
+		}
+	}
+
+	int down = 0, up = 0;
+	float lowest = 1.0f, highest = 1.0f;
+	for ( int g = 0; g < G; g++ ) {
+		if ( weight[g] <= 0 || level[g] <= 0 || g == gi_fireGroup )
+			continue;
+		const float lv = (float)( level[g] / weight[g] ), part = (float)( ofType[g] / level[g] );
+		float f = powf( DG_HUE_LEVEL / lv, part * colour[g] );
+		if ( f > 1.0f )
+			f = keep[g] ? 1.0f : 1.0f + ( Q_min( f, DG_HUE_HIGHEST ) - 1.0f )
+				* Com_Clamp( 0.0f, 1.0f, ( lv - DG_HUE_FAINT_LO ) / ( DG_HUE_FAINT_HI - DG_HUE_FAINT_LO ) );
+		f = Q_max( f, DG_HUE_LOWEST );
+		groupScale[g] *= f;
+		down += f < 0.95f;
+		up += f > 1.05f;
+		lowest = Q_min( lowest, f );
+		highest = Q_max( highest, f );
+	}
+	dg_print( "DevoGI: coloured light balanced: %d lamps turned down (the most to %d%%), %d turned up (the most to %d%%)\n",
+		down, (int)( lowest * 100.0f + 0.5f ), up, (int)( highest * 100.0f + 0.5f ) );
+}
 
 static void gi_calibrate( const giBake &bake, const giLightGrid &grid, const std::vector<float> &origLuma,
 	std::vector<float> &groupScale ) {
@@ -3299,9 +3442,14 @@ static void gi_calibrate( const giBake &bake, const giLightGrid &grid, const std
 	as strong as the map's average lamp (8x, the most a lamp type can get, and even 2x
 	washed rooms out).
 	*/
+	/*
+	Tiny glows (a door's two status lights, a row of diodes) stay out of it the same
+	way. They light too little of the old lightmap to be fitted: the fit would switch
+	them off, or worse, make a green diode answer for the light of the whole room.
+	*/
 	std::vector<char> flareGroup( G, 0 ), flareType( baseGroups, 0 );
 	for ( const devoLight_t &lt : gi_lights ) {
-		if ( lt.clearance <= 0 )
+		if ( lt.clearance <= 0 && !lt.fixedStrength )
 			continue;
 		if ( lt.group >= 0 && lt.group < G )
 			flareGroup[lt.group] = 1;
@@ -3333,12 +3481,14 @@ static void gi_calibrate( const giBake &bake, const giLightGrid &grid, const std
 		cs.target = origLuma[i];
 		gi_direct_point( bake, grid, tx.pos, tx.normal, tx.faceNormal, (uint32_t)i * 2654435761u, 0.0f,
 			[&]( int group, const gvec3 &rgb ) {
-				if ( group >= 0 && group < G && flareGroup[group] )
-					return;		// (flares: not fitted, see above)
+				if ( group < 0 || group >= G )
+					return;
+				// (flares: not fitted, see above - only the colour balance looks at them)
+				auto &parts = flareGroup[group] ? cs.fixedParts : cs.parts;
 				const float l = gi_luma( rgb );
-				for ( auto &p : cs.parts )
+				for ( auto &p : parts )
 					if ( p.first == group ) { p.second += l; return; }
-				cs.parts.push_back( std::make_pair( group, l ) );
+				parts.push_back( std::make_pair( group, l ) );
 			} );
 	}, true );
 
@@ -3442,6 +3592,8 @@ static void gi_calibrate( const giBake &bake, const giLightGrid &grid, const std
 	for ( int g = 0; g < baseGroups; g++ )
 		groupScale[g] = (float)typeScale[g];	// (the type groups themselves have no lights now)
 
+	// 4. coloured lamps: by how much light of one colour comes together in a room
+	gi_balance_colours( samples, typeOf, flareGroup, groupScale );
 
 	dg_print( "DevoGI: calibrated %d lamp types and %d lamps from %d samples (shared strength x%.3f): %d lamps brighter than their type, %d dimmer\n",
 		used, numLamps, (int)samples.size(), prior, raised, lowered );
@@ -3774,14 +3926,16 @@ short reach, and what is close by darkens it: the bounce light, the lamps baked 
 the live layer and the live sun (through its baked visibility). r_devoGI_ao sets
 how strongly.
 */
-static void gi_contact_ao( giBake &bake ) {
+static void gi_contact_ao( giBake &bake, const giSpatialHash &texelHash, float smoothRadius ) {
 	const size_t n = bake.texels.size();
 	bake.contact.assign( n, 1.0f );
-	const float strength = Com_Clamp( 0.0f, 2.0f, g_set.ao ) * 0.341f;	// ao 1.6 (the default): 0.55 (a quarter lighter than 0.73, same reach)
+	const float strength = Com_Clamp( 0.0f, 2.0f, g_set.ao ) * 0.273f;	// ao 1.6 (the default): 0.44
 	if ( !n || strength <= 0.0f )
 		return;
-	const float reach = 56.0f;		// game units
-	const int R = 24;				// rays per lightmap pixel
+	// short: a fine dark line where things touch. At 56 units it was a broad grey border
+	// along every wall, like cheap screen-space occlusion
+	const float reach = 30.0f;		// game units
+	const int R = 48;				// rays per lightmap pixel
 	const size_t perRound = 1u << 17;
 	std::vector<dgGpuRay> rays;
 	std::vector<dgGpuHit> hits;
@@ -3836,6 +3990,8 @@ static void gi_contact_ao( giBake &bake ) {
 			bake.contact[first + k] = Q_max( 0.12f, 1.0f - s * occlusion / R );
 		} );
 	}
+	// clean edges: the few rays' grain is smoothed over the neighbouring pixels
+	gi_world_smooth( bake, texelHash, bake.contact, smoothRadius );
 	// how much they darken, for the log
 	int below[4] = {};
 	double sum = 0;
@@ -4350,10 +4506,16 @@ static void gi_blur_grid( const giBake &bake, const std::vector<int> &gridPoints
 		memcpy( &gathered[(size_t)gridPoints[k] * 4], &value[k * 4], 4 * sizeof( float ) );
 }
 
+// counts the gathers of a bake, so that each starts from random numbers of its own. All of
+// them used the same ones: every bounce had the same grain in the same places, and instead
+// of evening out from bounce to bounce it added up to one clear pattern
+static uint32_t gi_gatherRound = 0;
+
 static void gi_gather( giBake &bake, const giSpatialHash &gridHash, const std::vector<int> &gridPoints,
 	const std::vector<gvec3> &texelPos, float radius, int rays ) {
 	const size_t n = bake.texels.size();
 	std::vector<float> gathered( n * 4, 0.0f );
+	const uint32_t round = gi_gatherRound++ * 0x9E3779B9u;
 
 	// 1. gather at the grid points (the expensive part)
 	{
@@ -4361,7 +4523,7 @@ static void gi_gather( giBake &bake, const giSpatialHash &gridHash, const std::v
 		for ( size_t k = 0; k < gridPoints.size(); k++ ) {
 			const int i = gridPoints[k];
 			const giTexel &tx = bake.texels[i];
-			jobs[k] = { tx.pos, tx.normal, tx.faceNormal, tx.styleValue, (uint32_t)i * 9781u + 1u, rays, true, &gathered[(size_t)i * 4] };
+			jobs[k] = { tx.pos, tx.normal, tx.faceNormal, tx.styleValue, (uint32_t)i * 9781u + 1u + round, rays, true, &gathered[(size_t)i * 4] };
 		}
 		gi_gather_many( bake, jobs, true );
 	}
@@ -4401,7 +4563,7 @@ static void gi_gather( giBake &bake, const giSpatialHash &gridHash, const std::v
 			if ( !lonely[i] )
 				continue;
 			const giTexel &tx = bake.texels[i];
-			jobs.push_back( { tx.pos, tx.normal, tx.faceNormal, tx.styleValue, (uint32_t)i * 9781u + 1u, rays, true, &bake.indirect[i * 4] } );
+			jobs.push_back( { tx.pos, tx.normal, tx.faceNormal, tx.styleValue, (uint32_t)i * 9781u + 1u + round, rays, true, &bake.indirect[i * 4] } );
 		}
 		gi_gather_many( bake, jobs, false );
 	}
@@ -5642,7 +5804,7 @@ static void gi_build_fixtures( dgLiveLighting &live, float exposure, const std::
 			if ( b.shader != a.shader || gdot( a.normal, b.normal ) < 0.9f )
 				continue;
 			const gvec3 d = a.origin - b.origin;
-			const float link = Q_max( a.size, b.size ) * 1.5f + 8.0f;
+			const float link = gi_lamp_link( a, b );
 			if ( gdot( d, d ) > link * link )
 				continue;
 			parent[root( i )] = root( j );
@@ -5662,10 +5824,11 @@ static void gi_build_fixtures( dgLiveLighting &live, float exposure, const std::
 		const devoLight_t &first = gi_lights[m[0]];
 		const float strength = scaleOf( first.group ) * exposure;
 		float photons = 0;
-		gvec3 centre, normal;
+		gvec3 centre, normal, colour;
 		for ( int i : m ) {
 			const devoLight_t &lt = gi_lights[i];
 			photons += lt.photons;
+			colour += lt.color * lt.photons;
 			centre += lt.origin * lt.photons;
 			normal += lt.normal * lt.photons;
 		}
@@ -5679,7 +5842,8 @@ static void gi_build_fixtures( dgLiveLighting &live, float exposure, const std::
 		fx.shader = first.shader;
 		if ( first.shader < 0 && first.clearance > 0 )
 			fx.shader = -2;		// a glowing effect (see DG_ExtractLights): its masks skip its own torch too
-		const gvec3 rgb = first.color * ( photons * strength );
+		// (one glow mask can have spots of several colours: the lamp gets their mix)
+		const gvec3 rgb = first.masked ? colour * strength : first.color * ( photons * strength );
 		fx.rgb[0] = rgb.x; fx.rgb[1] = rgb.y; fx.rgb[2] = rgb.z;
 
 		float reach = 0;
@@ -5688,12 +5852,23 @@ static void gi_build_fixtures( dgLiveLighting &live, float exposure, const std::
 			const gvec3 nn = gnorm( normal );
 			gvec3 u, v;
 			gi_basis( nn, u, v );
+			// the spots of a glow mask know their own shape: a thin line stays thin
+			const bool shaped = first.masked && first.halfU > 0;
+			if ( shaped ) {
+				u = gnorm( first.axisU - nn * gdot( first.axisU, nn ) );
+				v = gnorm( gcross( nn, u ) );
+			}
 			float hu = 0, hv = 0;
 			for ( int i : m ) {
 				const devoLight_t &lt = gi_lights[i];
 				const gvec3 d = lt.origin - centre;
-				hu = Q_max( hu, fabsf( gdot( d, u ) ) + lt.size * 0.5f );
-				hv = Q_max( hv, fabsf( gdot( d, v ) ) + lt.size * 0.5f );
+				float ru = lt.size * 0.5f, rv = ru;
+				if ( shaped && lt.halfU > 0 ) {
+					ru = fabsf( gdot( lt.axisU, u ) ) * lt.halfU + fabsf( gdot( lt.axisV, u ) ) * lt.halfV;
+					rv = fabsf( gdot( lt.axisU, v ) ) * lt.halfU + fabsf( gdot( lt.axisV, v ) ) * lt.halfV;
+				}
+				hu = Q_max( hu, fabsf( gdot( d, u ) ) + ru );
+				hv = Q_max( hv, fabsf( gdot( d, v ) ) + rv );
 				reach = Q_max( reach, sqrtf( gdot( d, d ) ) + lt.radius );
 			}
 			fx.normal[0] = nn.x; fx.normal[1] = nn.y; fx.normal[2] = nn.z;
@@ -6761,6 +6936,7 @@ bool DG_Bake( const char *mapName, const byte *fileBase, const dgSettings &setti
 	    the live layer is the sum of the two. The full bake's own chain is skipped.
 	*/
 	const bool liveOnly = relight && g_set.liveOnly;
+	gi_gatherRound = 0;
 	const int liveBounces = Com_Clampi( 1, 32, g_set.liveBounces );
 	const int sunBounces = 4;
 	const float fullSkyScale = gi_sky.scale;
@@ -6935,7 +7111,7 @@ bool DG_Bake( const char *mapName, const byte *fileBase, const dgSettings &setti
 
 		// small corners and ledges: contact shadows on all of it
 		gi_progress_stage( "Contact shadows", 0.915f, 0.005f );
-		gi_contact_ao( bake );
+		gi_contact_ao( bake, texelHash, directRadius );
 	}
 	sunDirect.clear();
 	sunDirect.shrink_to_fit();
@@ -7538,6 +7714,13 @@ struct giLightShader {
 	gvec3	color;
 	bool	unlit;		// no lightmap and no vertex light: it shows its texture as it is
 	char	texture[MAX_QPATH];	// its main texture
+	// a glowing stage: its mask picture, its colour on top, how often the stage repeats
+	// it, and whether it moves over the surface (then no spot of it is always lit)
+	char	mask[MAX_QPATH];
+	gvec3	maskTint;
+	float	maskScale[2];
+	bool	maskMoves;
+	bool	fixedStrength;		// a tiny glow, see gi_calibrate
 };
 
 // average colour of an image (brightest channel = 1), and optionally its average brightness 0..1
@@ -7571,6 +7754,104 @@ static bool gi_image_color( const char *name, gvec3 &out, float *brightness = NU
 	return true;
 }
 
+/*
+Glow masks. A glowing stage's picture is mostly black, with the parts that glow drawn
+in: a door's two green triangles, a row of diodes on a console. The light has to come
+from those parts, not evenly from the whole door. So the lit pixels are sorted into
+spots (lit pixels that touch), and every surface using the mask gets its lights where
+the spots are, in their colours and sizes (see DG_ExtractLights).
+*/
+#define DG_MASK_SIZE		128		// masks are shrunk to at most this many pixels a side
+#define DG_MASK_LIT			0.2f	// lit: at least this share of the mask's brightest pixel
+#define DG_MASK_FULL		0.6f	// more of it lit than this: simply the whole surface glows
+
+struct giGlowMask {
+	int					w = 0, h = 0;
+	std::vector<gvec3>	rgb;	// light per pixel, 0..1
+	std::vector<int>	spot;	// which spot a pixel belongs to, -1: dark
+};
+
+// false: no usable spots (no picture, or nearly all of it is lit)
+static bool gi_load_glow_mask( const char *name, const gvec3 &tint, giGlowMask &mask ) {
+	char texName[MAX_QPATH];
+	Q_strncpyz( texName, name, sizeof( texName ) );
+	COM_StripExtension( texName, texName, sizeof( texName ) );
+	byte *pic = NULL;
+	int w = 0, h = 0;
+	dg_load_image( texName, &pic, &w, &h );
+	if ( !pic || w <= 0 || h <= 0 ) {
+		if ( pic )
+			dg_free_image( pic );
+		return false;
+	}
+	// shrink by averaging, so thin lines and single pixels keep their light
+	mask.w = Q_min( w, DG_MASK_SIZE );
+	mask.h = Q_min( h, DG_MASK_SIZE );
+	mask.rgb.assign( (size_t)mask.w * mask.h, gvec3() );
+	double total = 0;
+	float peak = 0;
+	auto level = []( const gvec3 &c ) { return Q_max( c.x, Q_max( c.y, c.z ) ); };
+	for ( int y = 0; y < mask.h; y++ ) {
+		const int y0 = y * h / mask.h, y1 = ( y + 1 ) * h / mask.h;
+		for ( int x = 0; x < mask.w; x++ ) {
+			const int x0 = x * w / mask.w, x1 = ( x + 1 ) * w / mask.w;
+			gvec3 sum;
+			for ( int j = y0; j < y1; j++ )
+				for ( int i = x0; i < x1; i++ ) {
+					const byte *c = pic + ( (size_t)j * w + i ) * 4;
+					sum += gvec3( c[0], c[1], c[2] );
+				}
+			sum = sum * ( 1.0f / ( 255.0f * ( y1 - y0 ) * ( x1 - x0 ) ) );
+			const gvec3 c( sum.x * tint.x, sum.y * tint.y, sum.z * tint.z );
+			mask.rgb[(size_t)y * mask.w + x] = c;
+			total += level( c );
+			peak = Q_max( peak, level( c ) );
+		}
+	}
+	dg_free_image( pic );
+	if ( peak <= 0 )
+		return false;
+
+	// the spots: flood fill over the lit pixels, corners count as touching
+	const int n = mask.w * mask.h;
+	const float lit = peak * DG_MASK_LIT;
+	mask.spot.assign( n, -1 );
+	std::vector<int> stack;
+	int spots = 0, litPixels = 0;
+	double litTotal = 0;
+	for ( int start = 0; start < n; start++ ) {
+		if ( mask.spot[start] >= 0 || level( mask.rgb[start] ) < lit )
+			continue;
+		mask.spot[start] = spots;
+		stack.push_back( start );
+		while ( !stack.empty() ) {
+			const int at = stack.back();
+			stack.pop_back();
+			litPixels++;
+			litTotal += level( mask.rgb[at] );
+			for ( int dy = -1; dy <= 1; dy++ )
+				for ( int dx = -1; dx <= 1; dx++ ) {
+					const int x = at % mask.w + dx, y = at / mask.w + dy;
+					if ( x < 0 || y < 0 || x >= mask.w || y >= mask.h )
+						continue;
+					const int next = y * mask.w + x;
+					if ( mask.spot[next] < 0 && level( mask.rgb[next] ) >= lit ) {
+						mask.spot[next] = spots;
+						stack.push_back( next );
+					}
+				}
+		}
+		spots++;
+	}
+	if ( litPixels > n * DG_MASK_FULL )
+		return false;
+	// the soft halo around the spots is light too: the spots give it along with their own
+	const float share = (float)( total / litTotal );
+	for ( gvec3 &c : mask.rgb )
+		c = c * share;
+	return true;
+}
+
 // reads a shader: does it emit light, how strongly, in which colour?
 static bool gi_parse_light_shader( const char *shaderName, giLightShader &ls ) {
 	ls.value = 0;
@@ -7578,6 +7859,11 @@ static bool gi_parse_light_shader( const char *shaderName, giLightShader &ls ) {
 	ls.color = gvec3( 1, 1, 1 );
 	ls.unlit = false;
 	ls.texture[0] = 0;
+	ls.mask[0] = 0;
+	ls.maskTint = gvec3( 1, 1, 1 );
+	ls.maskScale[0] = ls.maskScale[1] = 1.0f;
+	ls.maskMoves = false;
+	ls.fixedStrength = false;
 	const char *p = R_DevoGI_FindShaderText( shaderName );
 	if ( !p )
 		return false;
@@ -7600,13 +7886,20 @@ static bool gi_parse_light_shader( const char *shaderName, giLightShader &ls ) {
 	char stMap[MAX_QPATH] = "";
 	bool stLightmap = false, stAdditive = false, stGlow = false, stEnv = false;
 	gvec3 stTint( 1, 1, 1 );
+	float stScale[2] = { 1, 1 };
+	bool stMoves = false, stOneShot = false, glowOneShot = false;
 	auto endStage = [&]() {
 		if ( stLightmap )
 			hasLightmapStage = true;
-		else if ( stMap[0] && !stEnv && ( stGlow || stAdditive ) && !glowMap[0] ) {
+		// (a stage marked "glow" is the glow mask, whatever additive layers come before it)
+		else if ( stMap[0] && !stEnv && ( stGlow || stAdditive ) && ( !glowMap[0] || ( stGlow && !glowKeyword ) ) ) {
 			Q_strncpyz( glowMap, stMap, sizeof( glowMap ) );
 			glowKeyword = stGlow;
 			glowTint = stTint;
+			glowOneShot = stOneShot;
+			ls.maskScale[0] = stScale[0];
+			ls.maskScale[1] = stScale[1];
+			ls.maskMoves = stMoves;
 		}
 	};
 	auto rememberMap = [&]( const char *name ) {
@@ -7626,6 +7919,8 @@ static bool gi_parse_light_shader( const char *shaderName, giLightShader &ls ) {
 				stMap[0] = 0;
 				stLightmap = stAdditive = stGlow = stEnv = false;
 				stTint = gvec3( 1, 1, 1 );
+				stScale[0] = stScale[1] = 1.0f;
+				stMoves = stOneShot = false;
 			}
 			continue;
 		}
@@ -7649,6 +7944,30 @@ static bool gi_parse_light_shader( const char *shaderName, giLightShader &ls ) {
 				token = COM_ParseExt( &p, qfalse );
 				if ( token[0] && token[0] != '$' )
 					rememberMap( token );
+			}
+			else if ( !Q_stricmp( token, "oneshotanimmap" ) ) {
+				// plays once and stays on its last picture (a door's red light turning
+				// green): that one is what the map shows
+				COM_ParseExt( &p, qfalse );	// frame rate
+				char last[MAX_QPATH] = "";
+				while ( 1 ) {
+					token = COM_ParseExt( &p, qfalse );
+					if ( !token[0] )
+						break;
+					Q_strncpyz( last, token, sizeof( last ) );
+				}
+				if ( last[0] && last[0] != '$' ) {
+					rememberMap( last );
+					stOneShot = true;
+				}
+			}
+			else if ( !Q_stricmp( token, "tcmod" ) ) {
+				const char *t = COM_ParseExt( &p, qfalse );
+				if ( !Q_stricmp( t, "scale" ) ) {
+					for ( int i = 0; i < 2; i++ )
+						stScale[i] *= (float)atof( COM_ParseExt( &p, qfalse ) );
+				} else
+					stMoves = true;	// scrolls, turns, stretches...
 			}
 			else if ( !Q_stricmp( token, "glow" ) )
 				stGlow = true;
@@ -7732,7 +8051,9 @@ static bool gi_parse_light_shader( const char *shaderName, giLightShader &ls ) {
 	if ( ls.value <= 0 && !autosprite && !decal && g_set.glow > 0 ) {
 		float brightness = 0;
 		gvec3 c;
-		if ( glowMap[0] && gi_image_color( glowMap, c, &brightness ) && brightness > 0.01f ) {
+		// (a mask marked "glow" always counts, however little of it is lit; an additive
+		// layer that is nearly black is more likely dirt or shine than light)
+		if ( glowMap[0] && gi_image_color( glowMap, c, &brightness ) && ( glowKeyword || brightness > 0.01f ) ) {
 			// the glow's colour is its texture's, tinted by the stage's own colour if it has one
 			const gvec3 tinted( c.x * glowTint.x, c.y * glowTint.y, c.z * glowTint.z );
 			const float m = Q_max( tinted.x, Q_max( tinted.y, tinted.z ) );
@@ -7746,6 +8067,9 @@ static bool gi_parse_light_shader( const char *shaderName, giLightShader &ls ) {
 			// matching the original may make it brighter, never dimmer than the shared strength
 			// (the original's dim hand-placed lights left wall lamps lighting almost nothing)
 			ls.declared = true;
+			Q_strncpyz( ls.mask, glowMap, sizeof( ls.mask ) );
+			ls.maskTint = glowTint;
+			ls.fixedStrength = glowKeyword && ( brightness <= 0.01f || glowOneShot );
 			return true;
 		}
 		/*
@@ -8135,6 +8459,114 @@ static void gi_model_lamps( const byte *fileBase, const dheader_t *header, std::
 }
 
 /*
+Fires that share a room share its light.
+
+Every fire has the same strength (see DG_ExtractLights and gi_calibrate), right for a room
+with a few of them: mp/ffa2 has 28 on the whole map, about four to a hall. kor1 has 292,
+typically sixteen to a hall and up to forty - their light added up and drowned every room in
+orange. So each fire counts the fires that share its room, itself included. Up to
+DG_FIRES_FULL keep their full strength; with more, each gets DG_FIRES_FULL / count of it, so
+the room as a whole is never lit by more than about DG_FIRES_FULL fires' worth.
+
+In the same room: the map's own visibility table says one can be seen from where the other
+is (a map without the table: distance alone). A fire within DG_FIRES_NEAR units counts fully
+and less and less up to DG_FIRES_FAR, so strengths change gradually along a long hall.
+
+Only the map file goes into it, so the game and the compiler get the same strengths. The
+lumps are read as plain numbers (plane: normal, distance; node: plane, two children, box;
+leaf: cluster first), as this file is shared by two programs with their own map headers.
+*/
+#define DG_FIRES_FULL	6.0f
+#define DG_FIRES_NEAR	512.0f
+#define DG_FIRES_FAR	1536.0f
+
+static int gi_map_int( const byte *p )
+{
+	int v;
+	memcpy( &v, p, sizeof( v ) );
+	return LittleLong( v );
+}
+
+static float gi_map_float( const byte *p )
+{
+	float v;
+	memcpy( &v, p, sizeof( v ) );
+	return LittleFloat( v );
+}
+
+// the visibility cluster a point lies in, -1 = none (inside a wall) or a broken tree
+static int gi_point_cluster( const byte *fileBase, const dheader_t *header, const gvec3 &p )
+{
+	const lump_t &planes = header->lumps[LUMP_PLANES], &nodes = header->lumps[LUMP_NODES], &leafs = header->lumps[LUMP_LEAFS];
+	const int planeSize = 16, nodeSize = 36, leafSize = 48;
+	const int numPlanes = planes.filelen / planeSize, numNodes = nodes.filelen / nodeSize, numLeafs = leafs.filelen / leafSize;
+	int n = 0;
+	for ( int step = 0; n >= 0; step++ ) {
+		if ( n >= numNodes || step > numNodes )
+			return -1;
+		const byte *node = fileBase + nodes.fileofs + (size_t)n * nodeSize;
+		const int pl = gi_map_int( node );
+		if ( pl < 0 || pl >= numPlanes )
+			return -1;
+		const byte *plane = fileBase + planes.fileofs + (size_t)pl * planeSize;
+		const float side = gi_map_float( plane ) * p.x + gi_map_float( plane + 4 ) * p.y + gi_map_float( plane + 8 ) * p.z
+			- gi_map_float( plane + 12 );
+		n = gi_map_int( node + ( side >= 0 ? 4 : 8 ) );	// (negative: a leaf, counted from -1 down)
+	}
+	const int leaf = -n - 1;
+	return leaf < numLeafs ? gi_map_int( fileBase + leafs.fileofs + (size_t)leaf * leafSize ) : -1;
+}
+
+static void gi_share_fires( const byte *fileBase, const dheader_t *header )
+{
+	std::vector<int> fires, clusters;
+	for ( int i = 0; i < (int)gi_lights.size(); i++ ) {
+		if ( gi_lights[i].group == gi_fireGroup ) {
+			fires.push_back( i );
+			clusters.push_back( gi_point_cluster( fileBase, header, gi_lights[i].origin ) );
+		}
+	}
+	if ( fires.size() <= (size_t)DG_FIRES_FULL )
+		return;
+
+	// the visibility table: for every cluster one row of bits, one bit per cluster
+	const lump_t &lv = header->lumps[LUMP_VISIBILITY];
+	const byte *vis = fileBase + lv.fileofs;
+	int numClusters = 0, rowBytes = 0;
+	if ( lv.filelen > 8 ) {
+		numClusters = gi_map_int( vis );
+		rowBytes = gi_map_int( vis + 4 );
+		if ( numClusters <= 0 || rowBytes < ( numClusters + 7 ) / 8 || (int64_t)numClusters * rowBytes > lv.filelen - 8 )
+			numClusters = 0;	// (not usable: distance alone)
+	}
+
+	int lowered = 0;
+	float lowest = 1.0f;
+	for ( size_t a = 0; a < fires.size(); a++ ) {
+		float sharing = 0;
+		for ( size_t b = 0; b < fires.size(); b++ ) {
+			const int ca = clusters[a], cb = clusters[b];
+			if ( ca >= 0 && ca < numClusters && cb >= 0 && cb < numClusters
+				&& !( vis[8 + (size_t)ca * rowBytes + ( cb >> 3 )] & ( 1 << ( cb & 7 ) ) ) )
+				continue;
+			const gvec3 d = gi_lights[fires[a]].origin - gi_lights[fires[b]].origin;
+			sharing += Com_Clamp( 0.0f, 1.0f, ( DG_FIRES_FAR - sqrtf( gdot( d, d ) ) ) / ( DG_FIRES_FAR - DG_FIRES_NEAR ) );
+		}
+		if ( sharing <= DG_FIRES_FULL )
+			continue;
+		const float share = DG_FIRES_FULL / sharing;
+		devoLight_t &lt = gi_lights[fires[a]];
+		lt.photons *= share;
+		lt.radius = Com_Clamp( 32.0f, 4096.0f, sqrtf( lt.photons ) );	// (it reaches less far, too)
+		lowest = Q_min( lowest, share );
+		lowered++;
+	}
+	if ( lowered )
+		dg_print( "DevoLights: %d of %d fires lowered, they share a room with many (the most to %d%%)\n",
+			lowered, (int)fires.size(), (int)( lowest * 100.0f + 0.5f ) );
+}
+
+/*
 A glowing effect's light (fx_runner, see DG_ExtractLights). An effect file
 (effects/<name>.efx) is a list of particles, each with its textures ("shaders [ ... ]")
 and the colour it is tinted with ("rgb { start r g b [r g b] }"). Particles flagged
@@ -8365,7 +8797,9 @@ void DG_ExtractLights( const char *mapName, const byte *fileBase, const dgSettin
 			}
 		}
 
-		struct accum_t { gvec3 c, n; float area; int shader; gvec3 mins, maxs; };
+		// (light: what a glow mask's lit pixels give, per colour; zero: the shader's own
+		// strength, the same all over the patch)
+		struct accum_t { gvec3 c, n; float area; int shader; gvec3 mins, maxs; gvec3 light; };
 		std::vector<accum_t> patches;
 		// a small hash table: (surface, cube of subdivide size) -> patch
 		std::vector<int> table( 1 << 16, -1 );
@@ -8401,7 +8835,7 @@ void DG_ExtractLights( const char *mapName, const byte *fileBase, const dgSettin
 					while ( table[slot] >= 0 ) slot = ( slot + 1 ) & ( table.size() - 1 );
 				}
 				idx = (int)patches.size();
-				patches.push_back( { gvec3(), gvec3(), 0.0f, sh, gvec3( 1e30f, 1e30f, 1e30f ), gvec3( -1e30f, -1e30f, -1e30f ) } );
+				patches.push_back( { gvec3(), gvec3(), 0.0f, sh, gvec3( 1e30f, 1e30f, 1e30f ), gvec3( -1e30f, -1e30f, -1e30f ), gvec3() } );
 				table[slot] = idx;
 				tableKeys[slot] = key;
 			}
@@ -8415,11 +8849,150 @@ void DG_ExtractLights( const char *mapName, const byte *fileBase, const dgSettin
 				a.maxs = gmax( a.maxs, v );
 			}
 		};
+		/*
+		Surfaces with a glow mask: their lights stand where the mask is lit. Each triangle
+		is walked in steps of about one mask pixel (half a unit at the least); a step on a lit spot adds its light to
+		that spot. A spot up to DG_SPOT_WHOLE units long is one light of its own shape. A
+		longer one (a trim's glowing line) keeps its pieces of the subdivide size, which
+		are joined into strips below. Little dots near each other, of one colour, share a
+		light: a console full of diodes must not become a hundred lamps. On a map with
+		thousands of them (walls full of little windows) neighbours share over a wider and
+		wider area, until DG_SPOT_BUDGET lights are enough: none of the light is dropped,
+		and the bake's time stays in hand.
+		*/
+		const float DG_SPOT_WHOLE = 48.0f;
+		const int DG_SPOT_BUDGET = 1000;
+		std::vector<giGlowMask> masks( numShaders );
+		for ( int i = 0; i < numShaders; i++ )
+			if ( emits[i] && lightShaders[i].mask[0] && !lightShaders[i].maskMoves
+				&& !gi_load_glow_mask( lightShaders[i].mask, lightShaders[i].maskTint, masks[i] ) )
+				masks[i].w = 0;
+		typedef std::array<int, 4> spotKey_t;	// surface, spot, and which repeat of the mask
+		typedef std::array<int, 3> cellKey_t;	// a cube of the subdivide size
+		std::map<spotKey_t, std::map<cellKey_t, accum_t>> spots;
+		const accum_t nothing = { gvec3(), gvec3(), 0.0f, 0, gvec3( 1e30f, 1e30f, 1e30f ), gvec3( -1e30f, -1e30f, -1e30f ), gvec3() };
+		auto addTo = []( accum_t &a, const accum_t &b ) {
+			a.c += b.c;
+			a.n += b.n;
+			a.area += b.area;
+			a.light += b.light;
+			a.mins = gmin( a.mins, b.mins );
+			a.maxs = gmax( a.maxs, b.maxs );
+		};
+		auto addMasked = [&]( const giTri &t, int sh ) {
+			const giGlowMask &mask = masks[sh];
+			const giLightShader &ls = lightShaders[sh];
+			float st[3][2];
+			for ( int k = 0; k < 3; k++ )
+				for ( int i = 0; i < 2; i++ )
+					st[k][i] = scene.verts[t.vert[k]].st[i] * ls.maskScale[i];
+			float pixels = 1.0f;
+			for ( int k = 0; k < 3; k++ ) {
+				const float dx = ( st[( k + 1 ) % 3][0] - st[k][0] ) * mask.w, dy = ( st[( k + 1 ) % 3][1] - st[k][1] ) * mask.h;
+				pixels = Q_max( pixels, sqrtf( dx * dx + dy * dy ) );
+			}
+			const gvec3 e3 = t.e2 - t.e1;
+			const float edge = sqrtf( Q_max( gdot( t.e1, t.e1 ), Q_max( gdot( t.e2, t.e2 ), gdot( e3, e3 ) ) ) );
+			const int steps = Com_Clampi( 4, 512, (int)ceilf( Q_min( pixels, edge * 2.0f ) ) );
+			const float area = 0.5f * sqrtf( gdot( gcross( t.e1, t.e2 ), gcross( t.e1, t.e2 ) ) ) / ( (float)steps * steps );
+			accum_t *last = NULL;		// the same spot and cube as the step before, mostly
+			spotKey_t lastSpot = {};
+			cellKey_t lastCell = {};
+			for ( int j = 0; j < steps; j++ ) {
+				// along each row: an upright little triangle, an upside-down one, and so on
+				for ( int i = 0; i < ( steps - j ) * 2 - 1; i++ ) {
+					const float third = ( i & 1 ) ? 2.0f / 3.0f : 1.0f / 3.0f;
+					const float a = ( ( i >> 1 ) + third ) / steps, b = ( j + third ) / steps;
+					const float s = st[0][0] + ( st[1][0] - st[0][0] ) * a + ( st[2][0] - st[0][0] ) * b;
+					const float v = st[0][1] + ( st[1][1] - st[0][1] ) * a + ( st[2][1] - st[0][1] ) * b;
+					const float fs = floorf( s ), fv = floorf( v );
+					const int px = Q_min( mask.w - 1, (int)( ( s - fs ) * mask.w ) );
+					const int py = Q_min( mask.h - 1, (int)( ( v - fv ) * mask.h ) );
+					const size_t pixel = (size_t)py * mask.w + px;
+					if ( mask.spot[pixel] < 0 )
+						continue;
+					const gvec3 pos = t.v0 + t.e1 * a + t.e2 * b;
+					const spotKey_t sk = { t.surf, mask.spot[pixel], (int)fs, (int)fv };
+					const cellKey_t ck = { (int)floorf( pos.x / ls.subdivide ), (int)floorf( pos.y / ls.subdivide ), (int)floorf( pos.z / ls.subdivide ) };
+					if ( !last || sk != lastSpot || ck != lastCell ) {
+						last = &spots[sk].emplace( ck, nothing ).first->second;
+						lastSpot = sk;
+						lastCell = ck;
+					}
+					last->shader = sh;
+					last->c += pos * area;
+					last->n += t.n * area;
+					last->area += area;
+					last->light += mask.rgb[pixel] * area;
+					last->mins = gmin( last->mins, pos );
+					last->maxs = gmax( last->maxs, pos );
+				}
+			}
+		};
 		for ( const giTri &t : scene.tris ) {
 			const int sh = scene.surfs[t.surf].shader;
 			if ( sh < 0 || sh >= numShaders || !emits[sh] )
 				continue;
-			addTri( t.v0, t.e1, t.e2, t.n, t.surf, sh );
+			if ( masks[sh].w )
+				addMasked( t, sh );
+			else
+				addTri( t.v0, t.e1, t.e2, t.n, t.surf, sh );
+		}
+		{
+			auto longest = []( const accum_t &a ) {
+				const gvec3 d = a.maxs - a.mins;
+				return Q_max( d.x, Q_max( d.y, d.z ) );
+			};
+			// the spots, whole or in pieces
+			std::vector<accum_t> found;
+			for ( const auto &spot : spots ) {
+				accum_t whole = nothing;
+				for ( const auto &cell : spot.second ) {
+					whole.shader = cell.second.shader;
+					addTo( whole, cell.second );
+				}
+				if ( longest( whole ) > DG_SPOT_WHOLE )
+					for ( const auto &cell : spot.second )
+						found.push_back( cell.second );
+				else
+					found.push_back( whole );
+			}
+			std::vector<accum_t> shared;
+			for ( float cube = 32.0f; ; cube *= 2.0f ) {
+				// what counts as a dot grows with the area they share
+				const float dot = cube > 32.0f ? cube * 0.5f : 8.0f;
+				std::map<std::array<int, 4>, std::vector<int>> dots;	// shader and cube -> its dots' lights
+				shared.clear();
+				for ( const accum_t &spot : found ) {
+					if ( longest( spot ) >= dot ) {
+						shared.push_back( spot );
+						continue;
+					}
+					const gvec3 c = spot.c * ( 1.0f / spot.area );
+					std::vector<int> &nearby = dots[{ spot.shader, (int)floorf( c.x / cube ), (int)floorf( c.y / cube ), (int)floorf( c.z / cube ) }];
+					bool joined = false;
+					for ( int i : nearby ) {
+						const accum_t &other = shared[i];
+						if ( gdot( gnorm( other.light ), gnorm( spot.light ) ) < 0.95f
+							|| gdot( gnorm( other.n ), gnorm( spot.n ) ) < 0.9f
+							|| fabsf( gdot( other.c * ( 1.0f / other.area ) - c, gnorm( other.n ) ) ) > 2.0f )
+							continue;	// another colour, facing elsewhere, or not in one plane
+						addTo( shared[i], spot );
+						joined = true;
+						break;
+					}
+					if ( !joined ) {
+						nearby.push_back( (int)shared.size() );
+						shared.push_back( spot );
+					}
+				}
+				if ( (int)shared.size() <= DG_SPOT_BUDGET || cube >= 256.0f )
+					break;
+			}
+			const size_t before = patches.size();
+			patches.insert( patches.end(), shared.begin(), shared.end() );
+			if ( !spots.empty() )
+				dg_print( "DevoLights: %d lit spots of glow masks turned into %d lights\n", (int)spots.size(), (int)( patches.size() - before ) );
 		}
 		// the lamp models' glowing triangles (their surfaces numbered after the map's)
 		for ( const giModelTri &m : modelTris )
@@ -8489,8 +9062,9 @@ void DG_ExtractLights( const char *mapName, const byte *fileBase, const dgSettin
 					joined.push_back( patches[g[0]] );
 					continue;
 				}
-				accum_t m = { gvec3(), gvec3(), 0.0f, patches[g[0]].shader, gvec3( 1e30f, 1e30f, 1e30f ), gvec3( -1e30f, -1e30f, -1e30f ) };
+				accum_t m = { gvec3(), gvec3(), 0.0f, patches[g[0]].shader, gvec3( 1e30f, 1e30f, 1e30f ), gvec3( -1e30f, -1e30f, -1e30f ), gvec3() };
 				for ( int i : g ) {
+					m.light += patches[i].light;
 					m.c += patches[i].c;
 					m.n += patches[i].n;
 					m.area += patches[i].area;
@@ -8537,7 +9111,8 @@ void DG_ExtractLights( const char *mapName, const byte *fileBase, const dgSettin
 		}
 
 		for ( const accum_t &a : patches ) {
-			if ( a.area < 1.0f )
+			const float light = Q_max( a.light.x, Q_max( a.light.y, a.light.z ) );
+			if ( light > 0 ? a.area < 0.01f : a.area < 1.0f )
 				continue;
 			devoLight_t lt;
 			lt.normal = gnorm( a.n );
@@ -8549,6 +9124,14 @@ void DG_ExtractLights( const char *mapName, const byte *fileBase, const dgSettin
 			lt.shader = a.shader;
 			lt.group = a.shader;
 			lt.declared = lightShaders[a.shader].declared;
+			lt.fixedStrength = lightShaders[a.shader].fixedStrength;
+			if ( light > 0 ) {
+				// a spot of a glow mask: its own colour, and as much light as its pixels give
+				lt.masked = true;
+				lt.color = a.light * ( 1.0f / light );
+				lt.photons = g_set.glow * light * 0.25f;
+				lt.radius = Com_Clamp( 32.0f, 4096.0f, sqrtf( lt.photons ) );
+			}
 
 			// its real rectangle: of the world axes lying in the lamp's plane, the one it is
 			// longest along is the rectangle's first edge (maps are mostly built on the grid)
@@ -8758,6 +9341,7 @@ void DG_ExtractLights( const char *mapName, const byte *fileBase, const dgSettin
 		}
 		if ( numEffects )
 			dg_print( "DevoLights: %d glowing effects turned into lights (%d kinds)\n", numEffects, (int)colours.size() );
+		gi_share_fires( fileBase, header );
 	}
 
 	/*

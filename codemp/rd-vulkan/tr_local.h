@@ -307,6 +307,8 @@ typedef struct image_s {
 	uint32_t				mipLevels;		// gl texture binding
 	VkSamplerAddressMode	wrapClampMode;	
 	struct image_s			*devoMask;		// DevoJK: a lightmap's DevoGI lamp shadow masks (live lighting), or NULL
+	float					devoAverage[4];	// DevoJK: its average colour, 0-1 (the ray-traced reflections' hits, tr_devo_rt.cpp)
+	qboolean				devoHasAverage;	// (only images made from plain 8-bit pictures have one)
 } image_t;
 
 typedef struct cubemap_s {
@@ -655,7 +657,7 @@ typedef struct shaderStage_s {
 #ifdef USE_VK_PBR
 	uint32_t		vk_pbr_flags;
 	uint32_t		vk_pbr_pipeline[2];
-	int				devoGloss;			// DevoJK: reflects the room (the cubemap): 1 = polished, in place of an old environment-map shine stage; 2 = glass
+	int				devoGloss;			// DevoJK: reflects the room (the cubemap): 1 = polished, in place of an old environment-map shine stage; 2 = glass; 3 = crystal; 4 = the shine of a tinted pane
 	image_t			*normalMap;
 	image_t			*physicalMap;
 
@@ -738,7 +740,7 @@ typedef struct shader_s {
 	fogPass_t	fogPass;							// draw a blended pass, possibly with depth test equals
 
 	qboolean	fogCollapse;
-	int			devoGloss;			// DevoJK: 1 = had an environment-map shine stage, now a cubemap reflection; 2 = glass
+	int			devoGloss;			// DevoJK: 1 = had an environment-map shine stage, now reflects the room
 	int			tessFlags;
 	
 	shaderStage_t	*stages[MAX_SHADER_STAGES];
@@ -935,6 +937,7 @@ typedef struct viewParms_s {
 	float			devoShadowRange;// sun: half the side of the square its view covers (orthographic);
 									// near lamp: how far its light reaches (the view's far plane)
 	qboolean		devoItemsOnly;	// near lamp view that draws only pickup items (see R_DevoGI_IsPickup)
+
 } viewParms_t;
 
 // DevoGI: which kind of shadow view a view is
@@ -2147,8 +2150,11 @@ extern cvar_t	*r_ssao_bias;
 extern cvar_t	*r_ssao_falloff;
 #endif
 extern cvar_t	*r_motionBlur;
-extern cvar_t	*r_devoSSR;
-extern cvar_t	*r_devoCubeRadius;
+extern cvar_t	*r_devoRT;
+extern cvar_t	*r_devoRTView;
+extern cvar_t	*r_devoRTQuality;
+void		R_DevoRT_BuildWorld( const world_t *w );
+void		R_DevoRT_SetBakedLight( const byte *rgb, int numPages, int pageSize );
 extern cvar_t	*r_motionBlurShutter;
 extern cvar_t	*r_motionBlurSamples;
 extern cvar_t	*r_motionBlurRadius;
@@ -2824,6 +2830,7 @@ typedef struct backEndData_s {
 	// else - see RB_DrawDevoShadowViews)
 	struct drawSurfsCommand_s	*devoShadowCmds[2 + DEVO_LAMP_SHADOW_MAX * 6];
 	int					numDevoShadowCmds;
+
 } backEndData_t;
 
 extern int max_polys;

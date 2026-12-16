@@ -737,8 +737,8 @@ void vk_update_attachment_descriptors( void ) {
 			qvkUpdateDescriptorSets( vk.device, 1, &desc, 0, NULL );
 		}
 #endif
-		// DevoJK: screen-space reflections - the picture blended between pixels (a
-		// reflection seldom lands on a pixel's centre), the depth read pixel by pixel
+		// DevoJK: screen-space reflections - blended between pixels (a reflection seldom
+		// lands on a pixel's centre)
 		if ( vk.ssrActive )
 		{
 			sd.gl_mag_filter = sd.gl_min_filter = GL_LINEAR;
@@ -750,11 +750,19 @@ void vk_update_attachment_descriptors( void ) {
 			desc.dstSet = vk.ssr.color_descriptor;
 			qvkUpdateDescriptorSets( vk.device, 1, &desc, 0, NULL );
 
-			sd.gl_mag_filter = sd.gl_min_filter = GL_NEAREST;
-			info.sampler = vk_find_sampler( &sd );
-			info.imageView = vk.ssr.depth_image_view;
-			desc.dstSet = vk.ssr.depth_descriptor;
+			info.imageView = vk.ssr.result.image_view;
+			desc.dstSet = vk.ssr.result.descriptor;
 			qvkUpdateDescriptorSets( vk.device, 1, &desc, 0, NULL );
+
+			info.imageView = vk.ssr.blur.image_view;
+			desc.dstSet = vk.ssr.blur.descriptor;
+			qvkUpdateDescriptorSets( vk.device, 1, &desc, 0, NULL );
+
+			for ( int h = 0; h < 2; h++ ) {
+				info.imageView = vk.ssr.history[h].image_view;
+				desc.dstSet = vk.ssr.history[h].descriptor;
+				qvkUpdateDescriptorSets( vk.device, 1, &desc, 0, NULL );
+			}
 		}
 
 		// motion blur (all read with texelFetch)
@@ -893,7 +901,10 @@ void vk_init_descriptors( void ) {
 		// DevoJK: screen-space reflections
 		if ( vk.ssrActive ) {
 			VK_CHECK( qvkAllocateDescriptorSets( vk.device, &alloc, &vk.ssr.color_descriptor ) );
-			VK_CHECK( qvkAllocateDescriptorSets( vk.device, &alloc, &vk.ssr.depth_descriptor ) );
+			VK_CHECK( qvkAllocateDescriptorSets( vk.device, &alloc, &vk.ssr.result.descriptor ) );
+			VK_CHECK( qvkAllocateDescriptorSets( vk.device, &alloc, &vk.ssr.blur.descriptor ) );
+			VK_CHECK( qvkAllocateDescriptorSets( vk.device, &alloc, &vk.ssr.history[0].descriptor ) );
+			VK_CHECK( qvkAllocateDescriptorSets( vk.device, &alloc, &vk.ssr.history[1].descriptor ) );
 		}
 		// motion blur
 		if ( vk.motionBlurActive ) {
@@ -3056,9 +3067,10 @@ void RB_StageIteratorGeneric( void )
 				uniform_global.specularScale[2] = 1.0f;		// no occlusion of its own
 				if ( pStage->devoGloss >= 2 ) {
 					// glass: smooth, a clear mirror image at grazing angles (reflectance 1.5 tells
-					// the shader it is glass, 1.75 a crystal - see the glass rule in gen_frag)
+					// the shader it is glass, 1.75 a crystal, 1.6 a pane with a colour of its own,
+					// which only gets the mirror image - see the glass rule in gen_frag)
 					uniform_global.specularScale[3] = 0.03f;	// roughness
-					uniform_global.specularScale[1] = pStage->devoGloss == 3 ? 1.75f : 1.5f;
+					uniform_global.specularScale[1] = pStage->devoGloss == 3 ? 1.75f : pStage->devoGloss == 4 ? 1.6f : 1.5f;
 				} else {
 					// once an old environment-map shine stage: polished, so the room's
 					// reflection shows instead of the fixed picture
@@ -3086,17 +3098,8 @@ void RB_StageIteratorGeneric( void )
 
 			if ( !has_cubemap || backEnd.viewParms.targetCube != nullptr )
 				vk_update_descriptor( VK_DESC_PBR_CUBEMAP, tr.emptyCubemap->descriptor_set );
-			else {
+			else
 				vk_update_descriptor( VK_DESC_PBR_CUBEMAP, tr.cubemaps[tess.cubemapIndex-1].prefiltered_image->descriptor_set );
-				// DevoJK: where the cubemap was photographed and how far away its room is taken
-				// to be, so the shader can look at the reflection from there (see gen_frag).
-				// Map surfaces only: the shader needs the spot in world space, which a moving
-				// model's surfaces don't give - they keep the plain look-up.
-				if ( backEnd.currentEntity == &tr.worldEntity && r_devoCubeRadius->value > 0.0f ) {
-					VectorCopy( tr.cubemaps[tess.cubemapIndex-1].origin, uniform_global.devoCube );
-					uniform_global.devoCube[3] = r_devoCubeRadius->value;
-				}
-			}
 		
 			if ( def.vk_light_flags & LIGHTDEF_USE_LIGHTMAP && def.vk_pbr_flags & PBR_HAS_DELUXEMAP )
 				vk_update_descriptor(  VK_DESC_PBR_DELUXE, pStage->bundle[1].deluxeMap->descriptor_set );
@@ -3112,19 +3115,23 @@ void RB_StageIteratorGeneric( void )
 			else
 				vk_update_descriptor(  VK_DESC_DEVO_MASK, tr.whiteImage->descriptor_set );
 
-			// DevoJK: the last frame's picture and depth for screen-space reflections (see
-			// vk_ssr_capture); white stand-ins without them - the camera's ssrParams.x then
+			// DevoJK: the last frame's finished screen-space reflections and its depth (see
+			// vk_ssr_capture; the depth image still holds that frame's, this frame's is put
+			// there once the world is drawn); white stand-ins without them - the camera's ssrParams.x then
 			// tells the shader not to look
 			if ( vk.ssrActive ) {
-				vk_update_descriptor( VK_DESC_DEVO_SSR_COLOR, vk.ssr.color_descriptor );
-				vk_update_descriptor( VK_DESC_DEVO_SSR_DEPTH, vk.ssr.depth_descriptor );
+				vk_update_descriptor( VK_DESC_DEVO_SSR_COLOR, vk.ssr.history[vk.ssr.current].descriptor );
+				vk_update_descriptor( VK_DESC_DEVO_SSR_DEPTH, vk.depth.extract.descriptor );
+				// (glass shoots its own rays: the rays' data, see vk_devo_rt_glass_set)
+				vk_update_descriptor( VK_DESC_DEVO_SSR_PICTURE, vk_devo_rt_glass_set() );
 			} else {
 				vk_update_descriptor( VK_DESC_DEVO_SSR_COLOR, tr.whiteImage->descriptor_set );
 				vk_update_descriptor( VK_DESC_DEVO_SSR_DEPTH, tr.whiteImage->descriptor_set );
+				vk_update_descriptor( VK_DESC_DEVO_SSR_PICTURE, vk_devo_rt_glass_set() );
 			}
-			// (the map's own surfaces only: the shader puts the spot back into the world
-			// from the view direction, which is in the model's own space on a moving model)
-			if ( backEnd.currentEntity == &tr.worldEntity )
+			// (the map's own surfaces: a moving one isn't where the last frame's reflections
+			// saw it. Glass shows its cubemap alone)
+			if ( backEnd.currentEntity == &tr.worldEntity && pStage->devoGloss < 2 )
 				uniform_global.devoSSR[0] = 1.0f;
 		}
 

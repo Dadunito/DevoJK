@@ -3192,10 +3192,30 @@ a single large text block that can be scanned for shader names
 =====================
 */
 #define	MAX_SHADER_FILES	4096
+/*
+DevoJK: skips a shader's body (its opening brace is already read) and returns how many braces
+are still open when the file ends: 0 for a whole shader. Some maps ship a shader file without
+its very last brace (tokyo.pk3). The original game reads such a file all the same; leaving it
+out took every shader in it away, the map's sky among them.
+*/
+static int R_SkipShaderBody( const char **p )
+{
+	int depth = 1;
+	while ( depth > 0 && *p ) {
+		const char *token = COM_ParseExt( p, qtrue );
+		if ( !token[0] )
+			break;
+		if ( token[1] == '\0' )
+			depth += token[0] == '{' ? 1 : token[0] == '}' ? -1 : 0;
+	}
+	return depth;
+}
+
 static void ScanAndLoadShaderFiles( void )
 {
 	char		**shaderFiles;
 	char		*buffers[MAX_SHADER_FILES];
+	int			openBraces[MAX_SHADER_FILES] = {};	// DevoJK: closing braces missing at the end of each file
 	const char	*p;
 	int			numShaderFiles;
 	int			i;
@@ -3287,23 +3307,24 @@ static void ScanAndLoadShaderFiles( void )
 				break;
 			}
 
-			if (!SkipBracedSection(&p, 1))
+			// DevoJK: the file ends inside this shader: kept, its missing braces are added
+			// below, so it can't run on into the next file
+			openBraces[i] = R_SkipShaderBody(&p);
+			if (openBraces[i] > 0)
 			{
-				vk_debug("WARNING: Ignoring shader file %s. Shader \"%s\" on line %d missing closing brace.\n",
+				ri.Printf( PRINT_DEVELOPER, "WARNING: Shader file %s: \"%s\" on line %d has no closing brace, adding it\n",
 					filename, shaderName, shaderLine);
-				ri.FS_FreeFile(buffers[i]);
-				buffers[i] = NULL;
 				break;
 			}
 		}
 
 
 		if (buffers[i])
-			sum += summand;
+			sum += summand + openBraces[i];
 	}
 
 	// build single large buffer
-	s_shaderText = (char*)ri.Hunk_Alloc(sum + numShaderFiles * 2, h_low);
+	s_shaderText = (char*)ri.Hunk_Alloc(sum + numShaderFiles * 3, h_low);
 	s_shaderText[0] = '\0';
 	textEnd = s_shaderText;
 
@@ -3315,6 +3336,10 @@ static void ScanAndLoadShaderFiles( void )
 
 		strcat(textEnd, buffers[i]);
 		strcat(textEnd, "\n");
+		for (int b = 0; b < openBraces[i]; b++)
+			strcat(textEnd, "}");
+		if (openBraces[i] > 0)
+			strcat(textEnd, "\n");
 		textEnd += strlen(textEnd);
 		ri.FS_FreeFile(buffers[i]);
 	}
@@ -4325,6 +4350,157 @@ static void ComputeStageIteratorFunc( void )
 }
 
 /*
+DevoJK: is this stage an old fake reflection - a fixed picture laid over the surface so that
+it slides along with the view (tcGen environment)? One that also moves by itself, or glows,
+is something else: a force field, a shield, an energy beam.
+*/
+static bool R_DevoFakeReflection( const shaderStage_t *st )
+{
+	if ( st->bundle[0].tcGen != TCGEN_ENVIRONMENT_MAPPED || st->bundle[0].isLightmap || st->glow )
+		return false;
+	for ( int i = 0; i < st->bundle[0].numTexMods; i++ )
+		if ( st->bundle[0].texMods[i].type != TMOD_SCALE )
+			return false;
+	return ( st->stateBits & ( GLS_SRCBLEND_BITS | GLS_DSTBLEND_BITS ) ) != 0;
+}
+
+/*
+DevoJK: is the stage's picture see-through all over, as a window pane's is? Most of it is
+then neither clear nor solid. A sign, a plant or a railing is solid with clear gaps around
+it.
+*/
+static bool R_DevoPanePicture( const image_t *image )
+{
+	byte *pic = NULL;
+	int width = 0, height = 0;
+
+	if ( !image || !image->imgName || image->imgName[0] == '$' || image->imgName[0] == '*' )
+		return false;
+	R_LoadImage( image->imgName, &pic, &width, &height );
+	if ( !pic )
+		return false;
+	int half = 0;
+	const int count = width * height;
+	for ( int i = 0; i < count; i++ )
+		if ( pic[i * 4 + 3] > 8 && pic[i * 4 + 3] < 230 )
+			half++;
+	ri.Z_Free( pic );
+	return count > 0 && half > count * 6 / 10;
+}
+
+/*
+DevoJK: glass reflects the room. What is glass shows in how the shader is written, not in
+its name: nothing in it is solid, nothing moves or glows, no lightmap lies on it, and
+
+ - one of its stages is an old fake reflection (common/glass, env_glass, the security
+   glass, duel_rishi2's windows, the face plates of helmets), or
+ - it is marked as glass (q3map_material) and has that shine laid on flat and faint, as
+   texture packs do it, or a picture that is see-through all over, or
+ - it is a see-through map surface that first takes colour out of what lies behind it and
+   then adds its own (duel_sundari's windows): stained glass.
+
+The fake reflection goes and the room's own takes its place (the glass rule in gen_frag
+draws it). The other stages are the map maker's: the tint, the frost, the wire mesh - they
+stay as they are. A pane with no colour of its own under the reflection is clear glass, and
+gets a faint body, so it can be seen (devoGloss 2; with a colour of its own: 4).
+*/
+static void R_DevoGlass( void )
+{
+	const int material = shader.surfaceFlags & MATERIAL_MASK;
+	const bool markedGlass = material == MATERIAL_GLASS || material == MATERIAL_SHATTERGLASS;
+	int count = 0, fakes = 0;
+
+	if ( ( shader.contentFlags & ( CONTENTS_WATER | CONTENTS_SLIME | CONTENTS_LAVA ) ) || shader.sort == SS_PORTAL
+		|| shader.polygonOffset || !Q_stricmpn( shader.name, "gfx/", 4 ) || !Q_stricmpn( shader.name, "powerups/", 9 ) )
+		return;		// (the last two: effects, shields and the like)
+
+	for ( ; count < MAX_SHADER_STAGES && stages[count].active; count++ ) {
+		const shaderStage_t *st = &stages[count];
+		if ( !( st->stateBits & ( GLS_SRCBLEND_BITS | GLS_DSTBLEND_BITS ) ) || st->glow
+			|| st->bundle[0].isLightmap || st->bundle[1].isLightmap || st->bundle[0].numImageAnimations > 1 )
+			return;
+		for ( int i = 0; i < st->bundle[0].numTexMods; i++ )
+			if ( st->bundle[0].texMods[i].type != TMOD_SCALE )
+				return;
+		if ( R_DevoFakeReflection( st ) )
+			fakes++;
+	}
+	if ( !count )
+		return;
+
+	const uint32_t blendBits = GLS_SRCBLEND_BITS | GLS_DSTBLEND_BITS;
+	const uint32_t through = GLS_SRCBLEND_SRC_ALPHA | GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA;
+	int coat = -1;			// the stage that becomes the reflection
+	bool ownColour = false;	// something of the map's own lies under it
+
+	if ( fakes ) {
+		// the first fake reflection becomes the real one, any others go
+		for ( int s = 0; s < count; ) {
+			if ( !R_DevoFakeReflection( &stages[s] ) || coat < 0 ) {
+				if ( R_DevoFakeReflection( &stages[s] ) )
+					coat = s;
+				else if ( coat < 0 )
+					ownColour = true;
+				s++;
+				continue;
+			}
+			memmove( &stages[s], &stages[s + 1], sizeof( shaderStage_t ) * ( MAX_SHADER_STAGES - s - 1 ) );
+			memset( &stages[MAX_SHADER_STAGES - 1], 0, sizeof( shaderStage_t ) );
+			count--;
+		}
+	} else if ( markedGlass ) {
+		// the shine laid on flat: one even, faint opacity for the whole pane
+		for ( int s = 0; s < count && coat < 0; s++ ) {
+			if ( ( stages[s].stateBits & blendBits ) == through && stages[s].bundle[0].alphaGen == AGEN_CONST
+				&& stages[s].bundle[0].constantColor[3] < 128 )
+				coat = s;
+			else
+				ownColour = true;
+		}
+		// (signs, plants and railings are marked as glass here and there, for the sound and
+		// the sparks: what their picture shows stays, and the air around it reflects nothing)
+		if ( coat < 0 && ( ( stages[0].stateBits & blendBits ) != through || !R_DevoPanePicture( stages[0].bundle[0].image[0] ) ) )
+			return;
+	} else {
+		const uint32_t filter = GLS_SRCBLEND_ZERO | GLS_DSTBLEND_ONE_MINUS_SRC_COLOR;
+		const uint32_t add = GLS_SRCBLEND_ONE | GLS_DSTBLEND_ONE;
+		if ( !( shader.contentFlags & CONTENTS_TRANSLUCENT ) || Q_stricmpn( shader.name, "textures/", 9 )
+			|| count != 2 || ( stages[0].stateBits & blendBits ) != filter || ( stages[1].stateBits & blendBits ) != add )
+			return;
+	}
+
+	if ( coat < 0 ) {
+		// nothing to replace: the reflection is a stage of its own on top
+		if ( count >= MAX_SHADER_STAGES )
+			return;
+		coat = count;
+		ownColour = true;
+		stages[coat] = stages[count - 1];
+	}
+
+	shaderStage_t *st = &stages[coat];
+	st->bundle[0].image[0] = tr.blackImage;
+	st->bundle[0].numImageAnimations = 0;
+	st->bundle[0].tcGen = TCGEN_TEXTURE;
+	st->bundle[0].numTexMods = 0;
+	// lit like the map around it (the light only tints the black: the reflection is what
+	// shows), by its vertex light on the map, by the light around a model
+	st->bundle[0].rgbGen = shader.lightmapIndex[0] == LIGHTMAP_NONE ? CGEN_LIGHTING_DIFFUSE : CGEN_EXACT_VERTEX;
+	st->physicalMap = NULL;
+	st->vk_pbr_flags &= ~( PBR_HAS_SPECULARMAP | PBR_HAS_PHYSICALMAP );
+	/*
+	Drawn over what lies behind it, by its own opacity (see the glass rule in gen_frag).
+	Added on top (as its old stages were), the reflection of a dim room was all there was
+	of it, and glass doors vanished. Until the shader says how opaque it is, it is fully
+	clear: without a reflection it stays invisible.
+	*/
+	st->stateBits = ( st->stateBits & ~( blendBits | GLS_DEPTHMASK_TRUE | GLS_ATEST_BITS ) ) | through;
+	st->bundle[0].alphaGen = AGEN_CONST;
+	st->bundle[0].constantColor[3] = 0;
+	st->devoGloss = ownColour ? 4 : 2;
+}
+
+/*
 =========================
 FinishShader
 
@@ -4424,15 +4600,6 @@ shader_t *FinishShader( void )
 	}
 
 	/*
-	DevoJK: glass reflects the room. A glass shader (q3map_material Glass, or one made
-	only of see-through environment-picture stages) drew a fixed shiny picture over
-	whatever is behind it - or, in texture packs, that picture laid flat at low opacity.
-	Its see-through stages now draw nothing of their own but a faint dark tint, lit like
-	the map around them, and the reflection of the room comes from the cubemap (see the
-	see-through rule in gen_frag and devoGloss 2 in vk_shade_geometry): the clearer the
-	glass, the more the reflection decides how it looks.
-	*/
-	/*
 	Crystals (a shader named so, e.g. ffa4's env_crystal) are not glass: they glow. Their
 	own bright, added picture is what makes them look lit from within, so it stays as
 	the map made it, and it shines into the glow (bloom) too, for the soft halo around
@@ -4454,51 +4621,8 @@ shader_t *FinishShader( void )
 		}
 	}
 
-	if ( r_cubeMapping && r_cubeMapping->integer && shader.lightmapIndex[0] != LIGHTMAP_2D && !shader.isSky && !devoCrystal ) {
-		const int material = shader.surfaceFlags & MATERIAL_MASK;
-		bool glass = material == MATERIAL_GLASS || material == MATERIAL_SHATTERGLASS;
-		if ( !glass ) {
-			int envStages = 0, others = 0;
-			for ( int s = 0; s < MAX_SHADER_STAGES && stages[s].active; s++ ) {
-				const shaderStage_t *st = &stages[s];
-				const bool blended = ( st->stateBits & ( GLS_SRCBLEND_BITS | GLS_DSTBLEND_BITS ) ) != 0;
-				if ( blended && st->bundle[0].tcGen == TCGEN_ENVIRONMENT_MAPPED && !st->bundle[0].isLightmap )
-					envStages++;
-				else
-					others++;
-			}
-			glass = envStages > 0 && others == 0;
-		}
-		for ( int s = 0; glass && s < MAX_SHADER_STAGES && stages[s].active; s++ ) {
-			shaderStage_t *st = &stages[s];
-			const uint32_t blend = st->stateBits & ( GLS_SRCBLEND_BITS | GLS_DSTBLEND_BITS );
-			if ( !blend || st->glow || st->bundle[0].isLightmap || st->bundle[1].isLightmap )
-				continue;
-			st->bundle[0].image[0] = tr.blackImage;
-			st->bundle[0].numImageAnimations = 0;
-			st->bundle[0].tcGen = TCGEN_TEXTURE;
-			st->bundle[0].numTexMods = 0;
-			// lit like the map around it (the light only tints the black: the reflection
-			// is what shows), by its vertex light on the map, by the light around a model
-			st->bundle[0].rgbGen = shader.lightmapIndex[0] == LIGHTMAP_NONE ? CGEN_LIGHTING_DIFFUSE : CGEN_EXACT_VERTEX;
-			st->physicalMap = NULL;
-			st->vk_pbr_flags &= ~( PBR_HAS_SPECULARMAP | PBR_HAS_PHYSICALMAP );
-			/*
-			Drawn over what lies behind it, by its own opacity (see the glass rule in
-			gen_frag): the room's colour through it, a mirror image of the room on it.
-			Added on top (as its old stages were), the reflection of a dim room was all
-			there was of it, and glass doors and crystals vanished. Until the shader says
-			how opaque it is, it is fully clear: without a reflection it stays invisible.
-			*/
-			st->stateBits = ( st->stateBits & ~( GLS_SRCBLEND_BITS | GLS_DSTBLEND_BITS | GLS_DEPTHMASK_TRUE ) )
-				| GLS_SRCBLEND_SRC_ALPHA | GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA;
-			st->bundle[0].alphaGen = AGEN_CONST;
-			st->bundle[0].constantColor[3] = 0;
-			st->devoGloss = 2;
-		}
-		if ( glass )
-			shader.devoGloss = 2;
-	}
+	if ( r_cubeMapping && r_cubeMapping->integer && shader.lightmapIndex[0] != LIGHTMAP_2D && !shader.isSky && !devoCrystal )
+		R_DevoGlass();
 
 	//
 	// set sky stuff appropriate

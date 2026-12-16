@@ -1591,6 +1591,25 @@ image_t *R_CreateImage( const char *name, byte *pic, int width, int height, imgF
 	image->descriptor_set = VK_NULL_HANDLE;
 	image->internalFormat = format;
 
+	// DevoJK: its average colour, what a reflected ray sees of it from afar (tr_devo_rt.cpp);
+	// every 4th pixel each way is plenty
+	if ( pic && format == 0 && !( image->flags & IMGFLAG_CUBEMAP ) && width > 0 && height > 0 ) {
+		double sum[4] = { 0, 0, 0, 0 };
+		int n = 0;
+		const int step = ( width * height > 4096 ) ? 4 : 1;
+		for ( int y = 0; y < height; y += step ) {
+			for ( int x = 0; x < width; x += step ) {
+				const byte *px = pic + ( (size_t)y * width + x ) * 4;
+				for ( int c = 0; c < 4; c++ )
+					sum[c] += px[c];
+				n++;
+			}
+		}
+		for ( int c = 0; c < 4; c++ )
+			image->devoAverage[c] = (float)( sum[c] / ( n * 255.0 ) );
+		image->devoHasAverage = qtrue;
+	}
+
 	if ( image->flags & IMGFLAG_CUBEMAP )
 		vk_upload_cube( image );
 	else
